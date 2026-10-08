@@ -41,6 +41,7 @@ import io.ktor.utils.io.CancellationException
 import io.ktor.utils.io.readUTF8Line
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -229,7 +230,7 @@ public class KtorKoogHttpClient internal constructor(
         requestBodyType: KClass<T>,
         parameters: Map<String, String>,
         headers: Map<String, String>,
-    ): Flow<String> = flow {
+    ): Flow<String> = channelFlow {
         logger.debug { "Opening lines flow for $clientName" }
 
         try {
@@ -257,7 +258,7 @@ public class KtorKoogHttpClient internal constructor(
                 while (!channel.isClosedForRead) {
                     val line = channel.readUTF8Line() ?: break
                     if (line.isBlank()) continue
-                    emit(line)
+                    send(line)
                 }
             }
         } catch (e: KoogHttpClientException) {
