@@ -19,7 +19,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-datetime = "0.8.0"
 kotlinx-serialization = "1.13.0"
 ktlint = "14.2.0"
-ktor = "3.6.2"
+ktor = "3.6.3"
 markdown-renderer = "0.46.0"
 
 [libraries]
