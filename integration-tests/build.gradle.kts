@@ -104,6 +104,15 @@ tasks.withType<Test> {
     }
 }
 
+// Newline-separated test filter patterns to exclude, e.g. -PtestExcludes="pkg.Class.method*"
+tasks.withType<Test>().configureEach {
+    providers.gradleProperty("testExcludes").orNull
+        ?.lineSequence()
+        ?.map(String::trim)
+        ?.filter(String::isNotEmpty)
+        ?.forEach { filter.excludeTestsMatching(it) }
+}
+
 // Try loading envs from file for integration tests only.
 tasks.withType<Test>()
     .matching { it.name in listOf("jvmIntegrationTest", "jvmOllamaTest") }
