@@ -11,9 +11,10 @@ on:
   workflow_dispatch:  # Manual trigger
   push:
     branches: [ "main", "develop" ]
+  pull_request:
 
 env:
-  OLLAMA_VERSION: "0.24.0"
+  OLLAMA_VERSION: "0.40.22"
 
 jobs:
   integration-tests:
@@ -107,10 +108,16 @@ jobs:
           ollama --version
 
           if systemctl is-active --quiet ollama; then
-            echo "=== Ollama systemd service is active ==="
+            echo "=== Ollama systemd service is active, limiting loaded models ==="
+            sudo mkdir -p /etc/systemd/system/ollama.service.d
+            printf '[Service]\nEnvironment="OLLAMA_MAX_LOADED_MODELS=1"\nEnvironment="OLLAMA_KEEP_ALIVE=30s"\nEnvironment="OLLAMA_NUM_PARALLEL=1"\n' \
+              | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+            sudo systemctl daemon-reload
+            sudo systemctl restart ollama
             echo "OLLAMA_PID=" >> $GITHUB_ENV
           else
             echo "=== Starting Ollama in background ==="
+            export OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30s OLLAMA_NUM_PARALLEL=1
             nohup ollama serve > /tmp/ollama.log 2>&1 &
             OLLAMA_PID=$!
             echo "OLLAMA_PID=$OLLAMA_PID" >> $GITHUB_ENV
@@ -124,21 +131,32 @@ jobs:
           curl -s http://localhost:11434
           curl -s http://localhost:11434/api/version
 
+      - name: Compile integration tests
+        run: ./gradlew :integration-tests:jvmTestClasses --no-daemon --stacktrace
+
+      - name: Free JVM memory before tests
+        run: |
+          ./gradlew --stop || true
+          pkill -f KotlinCompileDaemon || true
+          free -h
+
       - name: JvmOllamaTest with Gradle Wrapper
         env:
           OLLAMA_LOCAL_URL: http://localhost:11434
-          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx1g -XX:MaxMetaspaceSize=512m"
         run: |
           echo "=== Starting tests with available disk space ==="
           df -h / | tail -1
-          
-          ./gradlew jvmOllamaTest \
+          free -h
+
+          ./gradlew :integration-tests:jvmOllamaTest \
             --tests "${{ matrix.test-group }}" \
             --no-parallel \
             --no-daemon \
             --continue \
-            --stacktrace
-          
+            --stacktrace \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8"
+
           echo "=== Test completed, checking disk space ==="
           df -h / | tail -1
         timeout-minutes: 60
