@@ -84,11 +84,10 @@ internal object CacheControlSerializer : KSerializer<CacheControl> {
     }
 
     private fun serializerForName(typeName: String): KSerializer<CacheControl>? {
-        loadCacheControlSerializer(typeName)?.let { loaded ->
-            remember(typeName, loaded)
-            return loaded
-        }
-        return serializersByType.load()[typeName]
+        serializersByType.load()[typeName]?.let { return it }
+        val loaded = loadCacheControlSerializer(typeName) ?: return null
+        remember(typeName, loaded)
+        return loaded
     }
 
     private fun remember(typeName: String, serializer: KSerializer<CacheControl>) {
