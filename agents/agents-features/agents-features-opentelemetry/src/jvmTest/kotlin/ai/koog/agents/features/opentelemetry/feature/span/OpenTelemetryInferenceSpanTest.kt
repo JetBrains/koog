@@ -50,8 +50,10 @@ import io.ktor.client.request.HttpRequestPipeline
 import io.opentelemetry.kotlin.tracing.data.SpanData
 import io.opentelemetry.kotlin.tracing.export.simpleSpanProcessor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.params.ParameterizedTest
@@ -552,12 +554,13 @@ class OpenTelemetryInferenceSpanTest : OpenTelemetryTestBase() {
         assertNotNull(exception, "Unexpected successful result $result")
         assertFalse(exception is CancellationException, "Unexpected cancellation exception")
 
-        testData.collectedSpans = withTimeout(10.seconds) {
-            // Wait until the root create-agent span is exported (it ends last), so all child spans are
-            // present. `first()` would return the StateFlow's current value without waiting, racing the
-            // async export and intermittently leaving filterAgentInvokeSpans() empty (flaky on Windows CI).
-            spanExporter.isCollected.first { it }
-            spanExporter.collectedSpans
+        // Spans are exported asynchronously on Dispatchers.Default, so wait in real time:
+        // under runTest's virtual time an idle scheduler fires withTimeout immediately.
+        testData.collectedSpans = withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) {
+                spanExporter.isCollected.first { it }
+                spanExporter.collectedSpans
+            }
         }
 
         // CHECKS
