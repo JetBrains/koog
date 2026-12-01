@@ -7,7 +7,7 @@ exclude: true
 Ensure your environment and project meet the following requirements:
 
 - JDK 17+
-- Kotlin 2.2.0+
+- Kotlin 2.3.10+ on JVM, 2.4+ for JS, WasmJS and iOS
 - Gradle 8.0+ or Maven 3.8+
 # --8<-- [end:prerequisites]
 
