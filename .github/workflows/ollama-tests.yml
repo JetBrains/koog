@@ -11,9 +11,12 @@ on:
   workflow_dispatch:  # Manual trigger
   push:
     branches: [ "main", "develop" ]
+  pull_request:
 
 env:
-  OLLAMA_VERSION: "0.24.0"
+  OLLAMA_VERSION: "0.40.19"
+  JAVA_OPTS: "-Dfile.encoding=UTF-8 -Djava.awt.headless=true"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2g"
 
 jobs:
   integration-tests:
@@ -127,7 +130,6 @@ jobs:
       - name: JvmOllamaTest with Gradle Wrapper
         env:
           OLLAMA_LOCAL_URL: http://localhost:11434
-          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx1g -XX:MaxMetaspaceSize=512m"
         run: |
           echo "=== Starting tests with available disk space ==="
           df -h / | tail -1
@@ -136,6 +138,8 @@ jobs:
             --tests "${{ matrix.test-group }}" \
             --no-parallel \
             --no-daemon \
+            --max-workers=2 \
+            "-Pkotlin.daemon.jvmargs=-Xmx2g" \
             --continue \
             --stacktrace
           
