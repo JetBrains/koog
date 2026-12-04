@@ -116,8 +116,10 @@ public fun getToolDescriptor(
     val schema = createReflectionFunctionGenerator(jsonSchemaConfig)
         .generateSchema(callable)
 
-    // All parameters for function calling are considered required
-    val requiredParameters = schema.parameters.properties
+    // Parameters with a default value can be omitted by the caller, so they are reported as optional,
+    // the same way default-valued properties of nested objects are left out of their required list.
+    val optionalNames = callable.parameters.filter { it.isOptional }.mapNotNull { it.name }.toSet()
+    val (optionalParameters, requiredParameters) = schema.parameters.properties
         .orEmpty()
         .map { (name, property) ->
             val parameterInfo = property.toToolParameter(defs = null) // no defs in function calling schema
@@ -128,11 +130,13 @@ public fun getToolDescriptor(
                 type = parameterInfo.type
             )
         }
+        .partition { it.name in optionalNames }
 
     return ToolDescriptor(
         name = toolName ?: schema.name,
         description = toolDescription ?: schema.description.orEmpty(),
         requiredParameters = requiredParameters,
+        optionalParameters = optionalParameters,
     )
 }
 
