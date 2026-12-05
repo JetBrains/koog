@@ -1,5 +1,6 @@
 package ai.koog.a2a.transport.jsonrpc
 
+import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.GenericErrorData
@@ -30,7 +31,9 @@ import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.jsonrpc.serialization.SnakeCaseKeyNormalizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -45,6 +48,9 @@ import kotlin.uuid.Uuid
 /**
  * Abstract transport implementation for JSON-RPC-based client communication.
  * Handles sending JSON-RPC requests, processing responses, and mapping them to expected types.
+ *
+ * Implementations of [request] and [requestStreaming] may throw any exception: everything other than
+ * [A2AException] and cancellation reaches the caller wrapped in [A2AClientException].
  */
 public abstract class JSONRPCClientTransport : ClientTransport {
     /**
@@ -144,30 +150,55 @@ public abstract class JSONRPCClientTransport : ClientTransport {
 
     /**
      * Generic request processing that uses [toJSONRPCRequest] and [toResponse].
+     * Failures other than [A2AException] are wrapped in [A2AClientException].
      */
     protected suspend inline fun <reified TRequest, reified TResponse> request(
         method: A2AMethod,
         request: TRequest,
         ctx: ClientCallContext
-    ): TResponse {
+    ): TResponse = wrapClientFailures {
         val jsonrpcRequest = toJSONRPCRequest(request, serializer<TRequest>(), method)
         val jsonrpcResponse = request(jsonrpcRequest, ctx)
 
-        return toResponse(jsonrpcResponse, serializer<TResponse>())
+        toResponse(jsonrpcResponse, serializer<TResponse>())
     }
 
     /**
      * Generic streaming request processing that uses [toJSONRPCRequest] and [toResponse].
+     * Failures other than [A2AException] are wrapped in [A2AClientException]; exceptions thrown by the collector are
+     * rethrown unchanged.
      */
     protected inline fun <reified TRequest, reified TResponse> requestStreaming(
         method: A2AMethod,
         request: TRequest,
         ctx: ClientCallContext
     ): Flow<TResponse> {
-        val jsonrpcRequest = toJSONRPCRequest(request, serializer<TRequest>(), method)
-        val jsonrpcResponse = requestStreaming(jsonrpcRequest, ctx)
+        val jsonrpcResponse = wrapClientFailures {
+            requestStreaming(toJSONRPCRequest(request, serializer<TRequest>(), method), ctx)
+        }
 
-        return jsonrpcResponse.map { toResponse(it, serializer<TResponse>()) }
+        return jsonrpcResponse
+            .map { toResponse(it, serializer<TResponse>()) }
+            .catch { throw it.toClientFailure() }
+    }
+
+    @PublishedApi
+    internal inline fun <T> wrapClientFailures(block: () -> T): T =
+        try {
+            block()
+        } catch (e: Exception) {
+            throw e.toClientFailure()
+        }
+
+    /**
+     * Wraps this failure in [A2AClientException], unless it already is one, an [A2AException], a
+     * [CancellationException] or an [Error].
+     */
+    @PublishedApi
+    internal fun Throwable.toClientFailure(): Throwable = when (this) {
+        is A2AException, is A2AClientException, is CancellationException -> this
+        is Exception -> A2AClientException(toString(), this)
+        else -> this
     }
 
     override suspend fun getExtendedAgentCard(

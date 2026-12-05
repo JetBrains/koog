@@ -1,5 +1,6 @@
 package ai.koog.a2a.transport.client.jsonrpc.http
 
+import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AErrorReasons
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
@@ -53,6 +54,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -257,9 +259,11 @@ class HttpJSONRPCClientTransportTest {
                 respondText("Not an event stream", ContentType.Text.Plain)
             }
 
-            assertFailsWith<SSEClientException> {
+            val e = assertFailsWith<A2AClientException> {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
             }
+
+            assertIs<SSEClientException>(e.cause)
 
             transport.close()
         }
@@ -363,11 +367,12 @@ class HttpJSONRPCClientTransportTest {
                 }
             }
 
-            val e = assertFailsWith<IllegalArgumentException> {
+            val e = assertFailsWith<A2AClientException> {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
             }
 
-            assertEquals("SSE data must not be null", e.message)
+            val cause = assertIs<IllegalArgumentException>(e.cause)
+            assertEquals("SSE data must not be null", cause.message)
 
             transport.close()
         }
