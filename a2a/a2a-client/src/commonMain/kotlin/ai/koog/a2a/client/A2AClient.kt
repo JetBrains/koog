@@ -2,6 +2,7 @@ package ai.koog.a2a.client
 
 import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.consts.A2AVersions
+import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.A2APushNotificationNotSupportedException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
@@ -35,6 +36,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * Requests that don't set [Request.tenant] get it from the [AgentInterface.tenant] of the JSON-RPC interface in the
  * current [card]; see [prepareContext] for the other values the client fills in.
+ *
+ * Errors: calls throw [A2AException] for protocol errors (returned by the server or raised by the capability checks)
+ * and [A2AClientException] for every other failure, as described in [ClientTransport]. Cancellation is never wrapped.
  *
  * @param card The initial [AgentCard].
  * @param transport The transport implementation to be used for sending requests.

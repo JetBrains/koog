@@ -1,5 +1,6 @@
 package ai.koog.a2a.transport
 
+import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.CancelTaskRequest
@@ -18,18 +19,18 @@ import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import kotlinx.coroutines.flow.Flow
-import kotlinx.serialization.SerializationException
 
 /**
  * Client transport making requests to [A2A protocol methods](https://a2a-protocol.org/v1.0.1/specification/#31-core-operations)
  * and handling responses from the server.
  *
- * Client transport must handle error responses from the server and convert them to appropriate [A2AException]
- * (e.g. parsing error response data format like JSON error object and throwing corresponding [A2AException] based on the error code).
- * It must preserve the [A2AException.errorCode] received from the [ServerTransport].
+ * Errors: a client transport throws only these two types:
+ * - [A2AException] for a protocol error returned by the server, preserving the [A2AException.errorCode] received from
+ *   the [ServerTransport];
+ * - [A2AClientException] for every other failure (network, timeout, unexpected HTTP status, malformed response), with
+ *   the original failure as its cause.
  *
- * Client transport may throw exceptions other than [A2AException] for any transport-level errors (e.g. network failures, invalid responses, timeout),
- * e.g. [SerializationException]
+ * Cancellation is never wrapped.
  */
 public interface ClientTransport : AutoCloseable {
     /**

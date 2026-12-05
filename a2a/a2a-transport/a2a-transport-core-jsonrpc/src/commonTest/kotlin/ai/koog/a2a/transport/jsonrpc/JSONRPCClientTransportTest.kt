@@ -1,5 +1,7 @@
 package ai.koog.a2a.transport.jsonrpc
 
+import ai.koog.a2a.exceptions.A2AClientException
+import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.A2AInvalidParamsException
 import ai.koog.a2a.exceptions.A2AMethodNotFoundException
@@ -34,17 +36,24 @@ import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.ClientTransport
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
@@ -52,6 +61,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 class JSONRPCClientTransportTest {
     /**
@@ -228,6 +239,77 @@ class JSONRPCClientTransportTest {
             status = TaskStatus(state = TaskState.TASK_STATE_COMPLETED),
         )
         assertEquals(expected, transport.decodeResponse(responseJson))
+    }
+
+    /** Answers requests with [response] and streaming requests with [stream]. */
+    private class LambdaJSONRPCClientTransport(
+        private val response: suspend (JSONRPCRequest) -> JSONRPCResponse,
+        private val stream: (JSONRPCRequest) -> Flow<JSONRPCResponse> = { emptyFlow() },
+    ) : JSONRPCClientTransport() {
+        override suspend fun request(request: JSONRPCRequest, ctx: ClientCallContext): JSONRPCResponse = response(request)
+
+        override fun requestStreaming(request: JSONRPCRequest, ctx: ClientCallContext): Flow<JSONRPCResponse> = stream(request)
+
+        override fun close() = Unit
+    }
+
+    private val streamedTask = Task(id = "task-1", contextId = "ctx-1", status = TaskStatus(state = TaskState.TASK_STATE_WORKING))
+
+    @Test
+    fun testTransportFailuresAreWrapped() = runTest {
+        val failure = IllegalStateException("Connection lost")
+        val transport = LambdaJSONRPCClientTransport(
+            response = { throw failure },
+            stream = { request ->
+                flow {
+                    emit(JSONRPCSuccessResponse(id = request.id, result = json.encodeToJsonElement<Event>(streamedTask), jsonrpc = JSONRPC_VERSION))
+                    throw failure
+                }
+            },
+        )
+
+        val unary = assertFailsWith<A2AClientException> { transport.getTask(GetTaskRequest(id = "task-1")) }
+        assertSame(failure, unary.cause)
+
+        val received = mutableListOf<Event>()
+        val streaming = assertFailsWith<A2AClientException> {
+            transport.subscribeToTask(SubscribeToTaskRequest(id = "task-1")).collect { received += it }
+        }
+        assertSame(failure, streaming.cause)
+        assertEquals(listOf<Event>(streamedTask), received)
+    }
+
+    @Test
+    fun testUndecodableResultIsWrapped() = runTest {
+        val transport = TestJSONRPCClientTransport(result = JsonPrimitive("not a task"))
+
+        val e = assertFailsWith<A2AClientException> { transport.getTask(GetTaskRequest(id = "task-1")) }
+        assertIs<SerializationException>(e.cause)
+    }
+
+    @Test
+    fun testProtocolErrorsAndCancellationAreNotWrapped() = runTest {
+        val errorTransport = LambdaJSONRPCClientTransport(
+            response = { request ->
+                JSONRPCErrorResponse(
+                    id = request.id,
+                    error = JSONRPCError(code = A2AErrorCodes.TASK_NOT_FOUND, message = "Task not found"),
+                    jsonrpc = JSONRPC_VERSION,
+                )
+            }
+        )
+        assertFailsWith<A2ATaskNotFoundException> { errorTransport.getTask(GetTaskRequest(id = "task-1")) }
+
+        val cancellation = CancellationException("Cancelled")
+        val cancelledTransport = LambdaJSONRPCClientTransport(
+            response = { throw cancellation },
+            stream = { flow { throw cancellation } },
+        )
+        assertSame(cancellation, assertFailsWith<CancellationException> { cancelledTransport.getTask(GetTaskRequest(id = "task-1")) })
+        assertSame(
+            cancellation,
+            assertFailsWith<CancellationException> { cancelledTransport.subscribeToTask(SubscribeToTaskRequest(id = "task-1")).toList() }
+        )
     }
 
     private val json = JSONRPCJson
