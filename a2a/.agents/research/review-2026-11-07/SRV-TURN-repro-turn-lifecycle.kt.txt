@@ -1,0 +1,124 @@
+@file:OptIn(InternalA2AApi::class)
+
+package ai.koog.a2a.server.turn
+
+import ai.koog.a2a.annotations.InternalA2AApi
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.SendMessageConfiguration
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.server.CONTEXT_ID
+import ai.koog.a2a.server.TASK_ID
+import ai.koog.a2a.server.TEST_TIMEOUT
+import ai.koog.a2a.server.ctx
+import ai.koog.a2a.server.exceptions.TurnNotActiveException
+import ai.koog.a2a.server.read
+import ai.koog.a2a.server.statusUpdate
+import ai.koog.a2a.server.task
+import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import ai.koog.a2a.server.userMessage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SrvTurnReproTest {
+    private val taskStorage = InMemoryTaskStorage()
+
+    private fun kotlinx.coroutines.test.TestScope.manager() = TurnManager(
+        coroutineScope = backgroundScope,
+        taskStorage = taskStorage,
+        idGenerator = FixedMessageIdGenerator,
+    )
+
+    /**
+     * On shutdown, the monitor's own cancellation makes agentJob.await() throw at once, so the turn ends (processor
+     * closed, slot released, Turn.join() returns) while the cancelled agent is still running its cleanup.
+     */
+    @Test
+    fun testShutdownEndsTurnBeforeAgentStops() = runTest(timeout = TEST_TIMEOUT) {
+        val turnManager = manager()
+        taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
+        val agentStarted = CompletableDeferred<Unit>()
+        val cleanupResult = CompletableDeferred<Throwable?>()
+
+        val turn = turnManager.startTurn(
+            SendMessageRequest(userMessage("Hello", TASK_ID, CONTEXT_ID)),
+            ctx,
+            TASK_ID,
+        ) { _, processor ->
+            try {
+                agentStarted.complete(Unit)
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) {
+                    delay(100)
+                    cleanupResult.complete(
+                        runCatching { processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, "cleanup")) }
+                            .exceptionOrNull()
+                    )
+                }
+            }
+        }
+        agentStarted.await()
+
+        turnManager.shutdown()
+        turn.join()
+
+        // Turn.join() KDoc: "the agent job completed". It hasn't.
+        assertTrue(!turn.agentJob.isCompleted, "agent job still running (cancelling, not completed) after Turn.join()")
+        assertNull(turnManager.getTurn(TASK_ID))
+
+        // The agent's cancellation cleanup is rejected: the monitor closed the processor without waiting for it.
+        assertIs<TurnNotActiveException>(cleanupResult.await())
+        turn.agentJob.join()
+    }
+
+    /**
+     * startTurn throws after it launched the agent (here: the snapshot projection rejects a negative historyLength):
+     * the caller gets an exception, but the agent runs, invisible to getTurn/withTaskProcessor, so a CancelTask can't
+     * cancel it.
+     */
+    @Test
+    fun testStartTurnFailingAfterLaunchLeavesHeadlessAgent() = runTest(timeout = TEST_TIMEOUT) {
+        val turnManager = manager()
+        taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
+        val release = CompletableDeferred<Unit>()
+        val agentRan = CompletableDeferred<Unit>()
+
+        assertFailsWith<IllegalArgumentException> {
+            turnManager.startTurn(
+                SendMessageRequest(
+                    userMessage("Hello", TASK_ID, CONTEXT_ID),
+                    configuration = SendMessageConfiguration(historyLength = -1),
+                ),
+                ctx,
+                TASK_ID,
+            ) { _, processor ->
+                agentRan.complete(Unit)
+                release.await()
+                processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING))
+            }
+        }
+        runCurrent()
+        assertTrue(agentRan.isCompleted, "agent started although startTurn failed")
+        assertNull(turnManager.getTurn(TASK_ID))
+
+        // A CancelTask would see no running turn and no agent job.
+        val agentJob = turnManager.withTaskProcessor(GetTaskRequest(id = TASK_ID), ctx) { _, _, job, _ -> job }
+        assertNull(agentJob)
+
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(TaskState.TASK_STATE_WORKING, taskStorage.read(TASK_ID)?.status?.state)
+    }
+}

@@ -1,0 +1,46 @@
+package ai.koog.a2a.transport.client.jsonrpc.http
+
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import java.net.InetSocketAddress
+import java.util.concurrent.Executors
+import kotlin.test.Test
+
+/** Observation: idle gap of 11 s between events (no heartbeat) with engine-default socket timeouts. */
+class VClientIdleTest {
+    @Test
+    fun testIdleGap(): Unit = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool()
+            createContext("/") { ex ->
+                val req = JSONRPCJson.decodeFromString<JSONRPCRequest>(ex.requestBody.readBytes().decodeToString())
+                val event = """data: {"jsonrpc":"2.0","id":"${(req.id as ai.koog.a2a.transport.jsonrpc.model.RequestId.StringId).value}","result":{"message":{"messageId":"m","role":"ROLE_AGENT","parts":[{"text":"x"}]}}}""" + "\n\n"
+                runCatching {
+                    ex.responseHeaders.add("Content-Type", "text/event-stream")
+                    ex.sendResponseHeaders(200, 0)
+                    ex.responseBody.write(event.toByteArray())
+                    ex.responseBody.flush()
+                    Thread.sleep(11_000)
+                    ex.responseBody.write(event.toByteArray())
+                    ex.responseBody.flush()
+                }
+                ex.close()
+            }
+            start()
+        }
+        for ((name, client) in listOf("OkHttp" to HttpClient(OkHttp), "CIO" to HttpClient(CIO))) {
+            val transport = HttpJSONRPCClientTransport("http://127.0.0.1:${server.address.port}/", client)
+            val outcome = runCatching { transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList().size }
+            println("VCLIENT idle11s[$name]: $outcome")
+            client.close()
+        }
+        server.stop(0)
+    }
+}

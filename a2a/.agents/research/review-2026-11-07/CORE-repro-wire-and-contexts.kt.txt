@@ -1,0 +1,75 @@
+package ai.koog.a2a
+
+import ai.koog.a2a.exceptions.ErrorData
+import ai.koog.a2a.exceptions.ErrorInfo
+import ai.koog.a2a.model.AgentSkill
+import ai.koog.a2a.model.DataPart
+import ai.koog.a2a.model.ListTasksResponse
+import ai.koog.a2a.model.OAuthFlow
+import ai.koog.a2a.model.Part
+import ai.koog.a2a.model.TaskStatus
+import ai.koog.a2a.transport.StateKey
+import ai.koog.a2a.transport.withCaseInsensitiveNames
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlin.test.Test
+
+/** Mirrors JSONRPCJson from a2a-transport-core-jsonrpc. */
+private val wire = Json {
+    explicitNulls = false
+    encodeDefaults = false
+    ignoreUnknownKeys = true
+}
+
+class CoreReviewReproTest {
+    private fun attempt(name: String, block: () -> Any?) {
+        val result = runCatching(block)
+        println("REPRO $name -> " + result.fold({ "OK: $it" }, { "FAIL: ${it::class.simpleName}: ${it.message?.lineSequence()?.first()}" }))
+    }
+
+    @Test
+    fun repro() {
+        // ProtoJSON writers omit empty maps (scopes is a proto3 map with no presence).
+        attempt("clientCredentials without scopes") {
+            wire.decodeFromString<OAuthFlow>("""{"clientCredentials":{"tokenUrl":"https://x/token"}}""")
+        }
+        // ProtoJSON writers omit "" / 0 / [] by default.
+        attempt("ListTasksResponse with defaults omitted") {
+            wire.decodeFromString<ListTasksResponse>("""{"pageSize":50}""")
+        }
+        attempt("AgentSkill without tags") {
+            wire.decodeFromString<AgentSkill>("""{"id":"s","name":"n","description":"d"}""")
+        }
+        // ProtoJSON parsers must accept enum integer values.
+        attempt("TaskStatus with integer enum") {
+            wire.decodeFromString<TaskStatus>("""{"state":3}""")
+        }
+        // Proto comment: data may be any JSON value, including null.
+        attempt("DataPart(JsonNull) encode") { wire.encodeToString<Part>(DataPart(JsonNull)) }
+        attempt("DataPart null decode") { wire.decodeFromString<Part>("""{"data":null}""") }
+        // ErrorInfo domain is not a constructor parameter.
+        attempt("ErrorInfo foreign domain") {
+            val decoded = wire.decodeFromString<ErrorData>(
+                """{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA","domain":"example.com"}"""
+            ) as ErrorInfo
+            "domain=${decoded.domain}, equalsA2A=${decoded == ErrorInfo("QUOTA")}, reencoded=${wire.encodeToString<ErrorData>(decoded)}"
+        }
+        attempt("GetTaskRequest historyLength as string") {
+            wire.decodeFromString<ai.koog.a2a.model.GetTaskRequest>("""{"id":"t","historyLength":"5"}""")
+        }
+        attempt("TaskStatus unknown enum value") {
+            wire.decodeFromString<TaskStatus>("""{"state":"TASK_STATE_PAUSED"}""")
+        }
+        attempt("Message metadata null") {
+            wire.decodeFromString<ai.koog.a2a.model.Message>("""{"messageId":"m","role":"ROLE_USER","parts":[],"metadata":null}""")
+        }
+        attempt("CaseInsensitive headers equals symmetry") {
+            val plain = mapOf("A2A-Version" to listOf("1.0"))
+            val ciView = mapOf("a2a-version" to listOf("1.0")).withCaseInsensitiveNames()
+            "plain==ci:${plain == ciView}, ci==plain:${ciView == plain}, hash:${plain.hashCode() == ciView.hashCode()}"
+        }
+        // StateKey equality ignores T.
+        attempt("StateKey equality across types") { StateKey<String>("user") == StateKey<Int>("user") }
+        attempt("StateKey toString") { StateKey<String>("user").toString() }
+    }
+}

@@ -1,0 +1,55 @@
+    VCLIENT idle11s[OkHttp]: Failure(io.ktor.utils.io.ClosedByteChannelException: Socket timeout has expired [url=http://127.0.0.1:62337/, socket_timeout=unknown] ms)
+    VCLIENT idle11s[CIO]: Success(2)
+    VCLIENT alternative truncated[OkHttp, chunked-no-terminator]: outcome=Success(1)
+    VCLIENT cioEngineTimeout: stream=Success(5)
+    VCLIENT alternative cancelBeforeHeaders[CIO, bindJob=false]: serverStreamEnded=false
+    VCLIENT cancelBeforeHeaders[test engine]: serverStreamEnded=false
+    VCLIENT timeout[CIO]: stream=Success(5) unary=HttpRequestTimeoutException
+    VCLIENT timeout[OkHttp]: stream=Success(5) unary=HttpRequestTimeoutException
+    VCLIENT incremental[CIO, logging=false]: firstEventBeforeServerContinued=true events=2
+    VCLIENT incremental[CIO, logging=true]: firstEventBeforeServerContinued=true events=2
+    VCLIENT incremental[OkHttp, logging=false]: firstEventBeforeServerContinued=true events=2
+    VCLIENT incremental[OkHttp, logging=true]: firstEventBeforeServerContinued=true events=2
+    VCLIENT errors[expectSuccess=true, mode=0]: unary=ClientRequestException stream=ClientRequestException
+    VCLIENT errors[expectSuccess=true, mode=1]: unary=A2ATaskNotFoundException stream=A2ATaskNotFoundException
+    VCLIENT errors[expectSuccess=true, mode=2]: unary=ServerResponseException stream=ServerResponseException
+    VCLIENT errors[expectSuccess=false, mode=0]: unary=ClientRequestException stream=ClientRequestException
+    VCLIENT errors[expectSuccess=false, mode=1]: unary=A2ATaskNotFoundException stream=A2ATaskNotFoundException
+    VCLIENT errors[expectSuccess=false, mode=2]: unary=ServerResponseException stream=ServerResponseException
+    VCLIENT errors[refused]: unary=java.net.ConnectException stream=java.net.ConnectException
+    VCLIENT callerSettings: GetTask: auth=Bearer t0k3n x=d accept=[application/json] contentType=application/json
+    VCLIENT callerSettings: SubscribeToTask: auth=Bearer t0k3n x=d accept=[text/event-stream,application/json] contentType=application/json
+    VCLIENT ownership: owned engine job completed after close=true
+    VCLIENT ownership: passed-in client after transport.close(): Success(200), engine active=true
+    VCLIENT truncated[CIO, clean]: received=1 outcome=completed
+    VCLIENT truncated[CIO, chunked-no-terminator]: received=1 outcome=completed
+    VCLIENT truncated[CIO, mid-chunk]: received=2 outcome=io.ktor.utils.io.ClosedByteChannelException: Invalid chunk: content block of size 272 ended unexpectedly
+    VCLIENT truncated[CIO, content-length-short]: received=1 outcome=completed
+    VCLIENT truncated[CIO, reset]: received=1 outcome=io.ktor.utils.io.ClosedByteChannelException: Connection reset
+    VCLIENT truncated[OkHttp, clean]: received=1 outcome=completed
+    VCLIENT truncated[OkHttp, chunked-no-terminator]: received=1 outcome=io.ktor.utils.io.ClosedByteChannelException: null
+    VCLIENT truncated[OkHttp, mid-chunk]: received=2 outcome=io.ktor.utils.io.ClosedByteChannelException: unexpected end of stream
+    VCLIENT truncated[OkHttp, content-length-short]: received=1 outcome=io.ktor.utils.io.ClosedByteChannelException: unexpected end of stream
+    VCLIENT truncated[OkHttp, reset]: received=1 outcome=io.ktor.utils.io.ClosedByteChannelException: Connection reset
+    VCLIENT sseParsing: events=3
+    VCLIENT basePlugins: sse requests=1 outcome=Success(1)
+    VCLIENT basePlugins: unary with foreign json() = Success(Task(id=task-123, contextId=ctx, status=TaskStatus(state=TASK_STATE_WORKING, message=null, timestamp=null), history=null, artifacts=null, metadata=null))
+    VCLIENT cancelBeforeHeaders[CIO]: serverStreamEnded=true
+    VCLIENT cancelBeforeHeaders[OkHttp]: serverStreamEnded=true
+    INTWIRE cancelBeforeHeaders: collector result=null
+    INTWIRE cancelBeforeHeaders=true: transportErrorCauses=[] sends=[SSEServerContent, HttpStatusCode] callFailures=[io.ktor.utils.io.ClosedWriteChannelException: Cannot write to channel] streamCompletions=[kotlinx.coroutines.JobCancellationException] posts=1 serverStreamEndedWithin3s=true
+    INTWIRE cancelBeforeHeaders=false: transportErrorCauses=[] sends=[SSEServerContent] callFailures=[] streamCompletions=[kotlinx.coroutines.JobCancellationException] posts=1 serverStreamEndedWithin3s=true
+    INTWIRE disconnectMidStream[Netty]: transportErrorCauses=[io.ktor.util.cio.ChannelWriteException: Cannot write to channel] sends=[SSEServerContent, TextContent, TextContent] callFailures=[] streamCompletions=[java.util.concurrent.CancellationException] posts=2 first=Task agentDone=true finalTaskState=TASK_STATE_COMPLETED
+    INTWIRE baseClientSseReconnection: transportErrorCauses=[] sends=[SSEServerContent] callFailures=[] streamCompletions=[normal] posts=1 flowCompleted=true events=2
+    INTWIRE non2xx: unary=io.ktor.client.plugins.ClientRequestException | streaming=io.ktor.client.plugins.ClientRequestException: Client request(POST http://localhost:62450/a2a) invalid: 401 Unauthorized. Text: "denied"
+    INTWIRE emptyTenant: server tenants=['', null]
+    INTWIRE disconnectMidStream[CIO]: transportErrorCauses=[io.ktor.util.cio.ChannelWriteException: Cannot write to channel] sends=[SSEServerContent, TextContent, TextContent] callFailures=[] streamCompletions=[java.util.concurrent.CancellationException] posts=2 first=Task agentDone=true finalTaskState=TASK_STATE_COMPLETED
+    INTWIRE baseClientDefaultJsonConverter: transportErrorCauses=[ai.koog.a2a.exceptions.A2ATaskNotFoundException: Task 'missing' not found] sends=[TextContent, TextContent, TextContent] callFailures=[] streamCompletions=[] posts=3 unary=ok get=ok missing=A2ATaskNotFoundException
+    INTWIRE errorRoundTrip[boom]: unary=A2AInternalErrorException(code=-32603, message='Internal error: connect to db-prod-3:5432 as svc_user failed', reason=null, details=[]) | streaming=A2AInternalErrorException(code=-32603, message='Internal error: connect to db-prod-3:5432 as svc_user failed', reason=null, details=[])
+    INTWIRE errorRoundTrip[custom]: unary=A2AUnsupportedOperationException(code=-32004, message='nope', reason=UNSUPPORTED_OPERATION, details=[ErrorInfo(MY_REASON,a2a-protocol.org,{k=v})]) | streaming=A2AUnsupportedOperationException(code=-32004, message='nope', reason=UNSUPPORTED_OPERATION, details=[ErrorInfo(MY_REASON,a2a-protocol.org,{k=v})])
+    INTWIRE errorRoundTrip: transportErrorCauses=[java.lang.IllegalStateException: connect to db-prod-3:5432 as svc_user failed, java.lang.IllegalStateException: connect to db-prod-3:5432 as svc_user failed, ai.koog.a2a.exceptions.A2AUnsupportedOperationException: nope, ai.koog.a2a.exceptions.A2AUnsupportedOperationException: nope] sends=[TextContent, TextContent, TextContent, TextContent] callFailures=[] streamCompletions=[java.lang.IllegalStateException, ai.koog.a2a.exceptions.A2AUnsupportedOperationException] posts=4 
+    INTWIRE baseClientShowCommentEvents: transportErrorCauses=[] sends=[SSEServerContent] callFailures=[] streamCompletions=[normal] posts=1 result=2
+    INTWIRE sharedBaseClientClose[CIO]: second.getTask after first.close -> TaskNotFound (works); stream -> 2
+    INTWIRE sharedBaseClientClose[OkHttp]: second.getTask after first.close -> TaskNotFound (works); stream -> 2
+    VCLIENT [negative control, stream timeout capability disabled] cioEngineTimeout: stream=Failure(io.ktor.client.plugins.HttpRequestTimeoutException: Request timeout has expired [url=http://127.0.0.1:62249/, request_timeout=unknown ms])
+    VCLIENT [negative control, stream timeout capability disabled] timeout[CIO]: stream=Failure(io.ktor.client.plugins.HttpRequestTimeoutException: Request timeout has expired [url=http://127.0.0.1:62255/, request_timeout=300 ms]) unary=HttpRequestTimeoutException

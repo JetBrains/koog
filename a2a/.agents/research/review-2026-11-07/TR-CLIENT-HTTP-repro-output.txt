@@ -1,0 +1,14 @@
+    before close: java.net.ConnectException: Connection refused
+    after close: java.net.ConnectException: Connection refused
+    streaming Accept headers: [application/json,text/event-stream]
+    with user json(): io.ktor.serialization.JsonConvertException: Illegal input: Encountered an unknown key 'unknownTopLevel' at element: $
+    mid-stream failure outcome: Success([Message(messageId=m1, role=ROLE_AGENT, parts=[TextPart(text=x, filename=null, mediaType=null, metadata=null)], extensions=null, taskId=task-123, referenceTaskIds=null, contextId=null, metadata=null)])
+    stream ended after collector cancellation: false
+    before close: 200 OK
+    after close: 200 OK
+    base engine job active: true
+    sibling stream: events=31 outcome=Success(null) (null = still streaming at timeout)
+    engine job completed after transport.close(): false
+    engine job completed after base.close(): true
+    aborted chunked stream outcome (CIO): Success(1)
+    sse reconnection: requests=108 outcome=Success(null)

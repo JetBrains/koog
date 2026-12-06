@@ -1,0 +1,231 @@
+package ai.koog.a2a.server
+
+import ai.koog.a2a.exceptions.A2AInternalErrorException
+import ai.koog.a2a.exceptions.A2ATaskNotCancelableException
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskEvent
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatusUpdateEvent
+import ai.koog.a2a.server.exceptions.TurnNotActiveException
+import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import ai.koog.a2a.server.tasks.TaskStorage
+import ai.koog.a2a.server.turn.STREAM_INTERRUPTED_REASON
+import ai.koog.a2a.transport.ServerCallContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** V-STREAM: the fixed behavior, at server level. */
+class VStreamServerTest {
+    private val storage = InMemoryTaskStorage()
+
+    private class NotifyingStorage(private val delegate: TaskStorage) : TaskStorage by delegate {
+        val completedPersisted = CompletableDeferred<Unit>()
+
+        override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+            delegate.update(event, callContext)
+            if (event is TaskStatusUpdateEvent && event.status.state == TaskState.TASK_STATE_COMPLETED) {
+                completedPersisted.complete(Unit)
+            }
+        }
+    }
+
+    private fun server(
+        executor: ScriptedAgentExecutor,
+        scope: CoroutineScope,
+        taskStorage: TaskStorage = storage,
+        streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
+    ) = A2AServer(
+        agentExecutor = executor,
+        agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+        taskStorage = taskStorage,
+        idGenerator = FixedIdGenerator(messageId = "generated"),
+        coroutineScope = scope,
+        streamDelivery = streamDelivery,
+    )
+
+    /** Collects a subscription, recording events and the failure; reads the first event, then [afterFirst]. */
+    private fun CoroutineScope.record(
+        server: A2AServer,
+        afterFirst: suspend () -> Unit = {},
+    ): Triple<MutableList<Event>, CompletableDeferred<Throwable?>, CompletableDeferred<Unit>> {
+        val events = mutableListOf<Event>()
+        val failure = CompletableDeferred<Throwable?>()
+        val first = CompletableDeferred<Unit>()
+        launch {
+            failure.complete(
+                runCatching {
+                    server.onSubscribeToTask(SubscribeToTaskRequest(TASK_ID), ServerCallContext()).collect {
+                        events += it
+                        if (first.complete(Unit)) afterFirst()
+                    }
+                }.exceptionOrNull()
+            )
+        }
+        return Triple(events, failure, first)
+    }
+
+    /** INT-FLOWS-01: the canonical executor cancel can't overwrite COMPLETED; the slow subscriber gets COMPLETED. */
+    @Test
+    fun testCancelCannotOverwriteCompleted() = runTest(timeout = TEST_TIMEOUT) {
+        val notifying = NotifyingStorage(storage)
+        val started = CompletableDeferred<Unit>()
+        val finishNow = CompletableDeferred<Unit>()
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            finishNow.await()
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null))
+        }
+        var executorSendFailure: Throwable? = null
+        val canonicalCancel = CancelHandler { processor, agentJob ->
+            finishNow.complete(Unit)
+            notifying.completedPersisted.await()
+            delay(1.seconds)
+            agentJob?.cancelAndJoin()
+            executorSendFailure = runCatching {
+                processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_CANCELED, "canceled by executor"))
+            }.exceptionOrNull()
+            executorSendFailure?.let { throw it }
+        }
+        val server = server(
+            ScriptedAgentExecutor(mapOf("run" to script), canonicalCancel),
+            backgroundScope,
+            taskStorage = notifying,
+            streamDelivery = StreamDeliveryConfig.Suspend(),
+        )
+
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+        // Slow, not stuck: reads again after 10 s.
+        val (events, _, first) = record(server) { delay(10.seconds) }
+        first.await()
+
+        val cancelFailure = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }.exceptionOrNull()
+        val result = response.await()
+        advanceUntilIdle()
+
+        assertIs<TurnNotActiveException>(executorSendFailure)
+        assertIs<A2ATaskNotCancelableException>(cancelFailure)
+        assertEquals(TaskState.TASK_STATE_COMPLETED, (result as Task).status.state)
+        assertEquals(TaskState.TASK_STATE_COMPLETED, assertNotNull(storage.read(TASK_ID)).status.state)
+        assertEquals(TaskState.TASK_STATE_COMPLETED, (events.last() as TaskStatusUpdateEvent).status.state)
+    }
+
+    /** INT-FLOWS-03: an executor cancel that stops the agent and then fails marks the task FAILED. */
+    @Test
+    fun testFailedExecutorCancelMarksTaskFailed() = runTest(timeout = TEST_TIMEOUT) {
+        val started = CompletableDeferred<Unit>()
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val failingCancel = CancelHandler { _, agentJob ->
+            agentJob?.cancelAndJoin()
+            throw IllegalStateException("cleanup failed")
+        }
+        val server = server(ScriptedAgentExecutor(mapOf("run" to script), failingCancel), backgroundScope)
+
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+
+        val cancelFailure = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }.exceptionOrNull()
+        val blockingResult = response.await()
+        advanceUntilIdle()
+
+        assertIs<IllegalStateException>(cancelFailure)
+        assertEquals(TaskState.TASK_STATE_FAILED, (blockingResult as Task).status.state)
+        assertEquals(TaskState.TASK_STATE_FAILED, assertNotNull(storage.read(TASK_ID)).status.state)
+    }
+
+    /** INT-FLOWS-03 guard: the default executor cancel (not supported) leaves the running agent alone. */
+    @Test
+    fun testUnsupportedExecutorCancelLeavesAgentRunning() = runTest(timeout = TEST_TIMEOUT) {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            finish.await()
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null))
+        }
+        val server = server(ScriptedAgentExecutor(mapOf("run" to script)), backgroundScope)
+
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+
+        val cancelFailure = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }.exceptionOrNull()
+        finish.complete(Unit)
+
+        assertIs<A2ATaskNotCancelableException>(cancelFailure)
+        assertEquals(TaskState.TASK_STATE_COMPLETED, (response.await() as Task).status.state)
+    }
+
+    /** Applies every event, but throws after applying a terminal status update. */
+    private class ThrowsAfterTerminalCommit(val delegate: InMemoryTaskStorage = InMemoryTaskStorage()) :
+        TaskStorage by delegate {
+        override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+            delegate.update(event, callContext)
+            if (event is TaskStatusUpdateEvent && event.status.state.terminal) {
+                error("connection reset after commit")
+            }
+        }
+    }
+
+    /** INT-STORAGE-01: the subscriber ends with the resync error instead of hanging; the task stays terminal. */
+    @Test
+    fun testCommitThenThrowEndsSubscriberAndKeepsTaskTerminal() = runTest(timeout = TEST_TIMEOUT) {
+        val throwing = ThrowsAfterTerminalCommit()
+        var retryFailure: Throwable? = null
+        val start = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED, "start"))
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED))
+        }
+        val finish = AgentScript { _, processor ->
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING))
+            processor.sendTaskEvent(artifactChunk("result"))
+            // The agent swallows the storage failure and goes on.
+            runCatching { processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED)) }
+            retryFailure = runCatching { processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING)) }
+                .exceptionOrNull()
+        }
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(mapOf("start" to start, "finish" to finish)),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+            taskStorage = throwing,
+            idGenerator = FixedIdGenerator(),
+            coroutineScope = backgroundScope,
+        )
+        server.onSendMessage(request("start"), ctx)
+        val (events, failure, first) = record(server)
+        first.await()
+
+        val requesterFailure = runCatching { server.onSendMessage(request("finish", TASK_ID), ctx) }.exceptionOrNull()
+        advanceUntilIdle()
+
+        println("requester failure: $requesterFailure")
+        assertEquals(TaskState.TASK_STATE_COMPLETED, throwing.read(TASK_ID)!!.status.state)
+        val subscriberFailure = assertIs<A2AInternalErrorException>(failure.await())
+        assertEquals(STREAM_INTERRUPTED_REASON, subscriberFailure.details.filterIsInstance<ai.koog.a2a.exceptions.ErrorInfo>().single().reason)
+        assertEquals(3, events.size)
+        assertIs<TurnNotActiveException>(retryFailure)
+        assertTrue(requesterFailure is A2AInternalErrorException)
+    }
+}

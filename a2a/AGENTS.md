@@ -109,6 +109,7 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 - No narration of history or refactors ("previously...", "after M8...") and no slice, milestone, or decision ids (`D-3`)
 - Write longer explanations only for genuinely complex behavior: concurrency, lock order, protocol edge cases
 - The KDoc requirement for public APIs still applies; keep it short and informative
+- Use block comments (`/* ... */`) for multi-line comments instead of consecutive `//` lines
 
 ## Testing Requirements
 

@@ -1,0 +1,107 @@
+package ai.koog.a2a.server
+
+import ai.koog.a2a.exceptions.A2AInvalidParamsException
+import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.ListTasksRequest
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.model.TaskState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+
+/** SRV-TESTS repro: behaviors documented on A2AServer that no server test covers. */
+class SrvTestsGapReproTest {
+    private val alice = ownerContext("alice")
+    private val bob = ownerContext("bob")
+
+    @Test
+    fun testTaskOfAnotherOwnerIsInvisibleToEveryTaskOperation() = runTest(timeout = TEST_TIMEOUT) {
+        val storage = OwnerScopedTaskStorage()
+        var followUpRan = false
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(
+                mapOf(
+                    "ask" to AgentScript { _, p ->
+                        p.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED))
+                        p.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED))
+                    },
+                    "finish" to AgentScript { _, _ -> followUpRan = true },
+                ),
+                cancelHandler = { _, _ -> },
+            ),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+            taskStorage = storage,
+            idGenerator = FixedIdGenerator(),
+            coroutineScope = backgroundScope,
+        )
+        server.onSendMessage(request("ask"), alice)
+        val stored = assertNotNull(storage.get(GetTaskRequest(TASK_ID), alice))
+
+        assertFailsWith<A2ATaskNotFoundException> { server.onGetTask(GetTaskRequest(TASK_ID), bob) }
+        assertEquals(emptyList(), server.onListTasks(ListTasksRequest(), bob).tasks)
+        assertFailsWith<A2ATaskNotFoundException> { server.onCancelTask(CancelTaskRequest(TASK_ID), bob) }
+        assertFailsWith<A2ATaskNotFoundException> {
+            server.onSubscribeToTask(SubscribeToTaskRequest(TASK_ID), bob).toList()
+        }
+        assertFailsWith<A2ATaskNotFoundException> { server.onSendMessage(request("finish", TASK_ID), bob) }
+
+        assertFalse(followUpRan)
+        assertEquals(stored, storage.get(GetTaskRequest(TASK_ID), alice))
+    }
+
+    @Test
+    fun testEmptyPartsAreRejectedBeforeTheAgentRuns() = runTest(timeout = TEST_TIMEOUT) {
+        val executor = ScriptedAgentExecutor(emptyMap())
+        val server = A2AServer(
+            agentExecutor = executor,
+            agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+            coroutineScope = backgroundScope,
+        )
+        val empty = SendMessageRequest(userMessage("x").copy(parts = emptyList()))
+
+        assertFailsWith<A2AInvalidParamsException> { server.onSendMessage(empty, ctx) }
+        val (failure, received) = server.onSendMessageStreaming(empty, ctx).collectExpectingFailure()
+
+        assertEquals(A2AInvalidParamsException::class, failure::class)
+        assertEquals(emptyList(), received)
+        assertEquals(emptyList(), executor.executed)
+    }
+
+    @Test
+    fun testBlockingSendMessageReturnsAtAuthRequiredWhileAgentStillRunning() = runTest(timeout = TEST_TIMEOUT) {
+        val gate = CompletableDeferred<Unit>()
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(
+                mapOf(
+                    "auth" to AgentScript { _, p ->
+                        p.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED, "auth"))
+                        p.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_AUTH_REQUIRED))
+                        gate.await()
+                    }
+                )
+            ),
+            agentCard = testAgentCard(),
+            idGenerator = FixedIdGenerator(),
+            coroutineScope = backgroundScope,
+        )
+
+        val response = server.onSendMessage(request("auth"), ctx)
+
+        assertEquals(
+            task(TaskState.TASK_STATE_AUTH_REQUIRED, "auth")
+                .copy(status = statusUpdate(TaskState.TASK_STATE_AUTH_REQUIRED).status),
+            response,
+        )
+        assertFalse(gate.isCompleted)
+        gate.complete(Unit)
+    }
+}

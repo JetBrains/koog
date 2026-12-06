@@ -1,0 +1,593 @@
+package ai.koog.a2a.transport.client.jsonrpc.http
+
+import ai.koog.a2a.exceptions.A2AErrorCodes
+import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.Message
+import ai.koog.a2a.model.Role
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatus
+import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.RequestId
+import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.logging.LogLevel
+import io.ktor.client.plugins.logging.Logging
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.ContentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
+import io.ktor.server.response.respondTextWriter
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * V-CLIENT prototype checks: each test maps to a Phase 1/2 repro or a question in the V-CLIENT prompt.
+ * Observations are printed with the prefix "VCLIENT".
+ */
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+class VClientPrototypeTest {
+    private val json = JSONRPCJson
+
+    private val streamedMessage = Message(
+        messageId = "m1",
+        role = Role.ROLE_AGENT,
+        parts = listOf(TextPart("x")),
+        taskId = "task-123",
+    )
+
+    private val task = Task(id = "task-123", contextId = "ctx", status = TaskStatus(state = TaskState.TASK_STATE_WORKING))
+
+    private fun eventData(id: RequestId): String = json.encodeToString(
+        JSONRPCSuccessResponse(id = id, result = json.encodeToJsonElement<Event>(streamedMessage), jsonrpc = JSONRPC_VERSION)
+    )
+
+    private fun taskResult(id: RequestId): String = json.encodeToString(
+        JSONRPCSuccessResponse(id = id, result = json.encodeToJsonElement(task), jsonrpc = JSONRPC_VERSION)
+    )
+
+    private fun errorBody(id: RequestId): String = json.encodeToString(
+        JSONRPCErrorResponse(
+            id = id,
+            error = JSONRPCError(code = A2AErrorCodes.TASK_NOT_FOUND, message = "nope"),
+            jsonrpc = JSONRPC_VERSION
+        )
+    )
+
+    // --- real-socket helpers (JDK HttpServer, so the server side is independent of Ktor) ---
+
+    private class JdkServer(handler: (HttpExchange) -> Unit) : AutoCloseable {
+        val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool()
+            createContext("/") { ex -> handler(ex) }
+            start()
+        }
+        val url: String get() = "http://127.0.0.1:${server.address.port}/"
+        override fun close() = server.stop(0)
+    }
+
+    private fun HttpExchange.readRequest(): JSONRPCRequest =
+        JSONRPCJson.decodeFromString(requestBody.readBytes().decodeToString())
+
+    private fun HttpExchange.startEventStream() {
+        responseHeaders.add("Content-Type", "text/event-stream")
+        sendResponseHeaders(200, 0)
+    }
+
+    private fun HttpExchange.write(s: String) {
+        responseBody.write(s.toByteArray())
+        responseBody.flush()
+    }
+
+    private val engines: List<Pair<String, (HttpClient.() -> Unit) -> HttpClient>> = listOf(
+        "CIO" to { _ -> HttpClient(CIO) },
+        "OkHttp" to { _ -> HttpClient(OkHttp) },
+    )
+
+    private fun clientFor(
+        engine: String,
+        logging: Boolean = false,
+        timeoutMs: Long? = null,
+        cioRequestTimeoutMs: Long? = null,
+    ): HttpClient {
+        val config: io.ktor.client.HttpClientConfig<*>.() -> Unit = {
+            if (logging) install(Logging) { level = LogLevel.ALL }
+            if (timeoutMs != null) install(HttpTimeout) { requestTimeoutMillis = timeoutMs }
+        }
+        return when (engine) {
+            "CIO" -> HttpClient(CIO) {
+                config()
+                if (cioRequestTimeoutMs != null) engine { requestTimeout = cioRequestTimeoutMs }
+            }
+            else -> HttpClient(OkHttp, config)
+        }
+    }
+
+    // 1. Incremental streaming on CIO and OkHttp, with and without Logging(ALL) on the base client.
+    // The server writes the second event only after the client has received the first one.
+    @Test
+    fun testBodyStreamsIncrementally(): Unit = runBlocking {
+        for (engine in listOf("CIO", "OkHttp")) {
+            for (logging in listOf(false, true)) {
+                val firstSeen = CountDownLatch(1)
+                var incremental = false
+                JdkServer { ex ->
+                    val req = ex.readRequest()
+                    ex.startEventStream()
+                    ex.write("data: ${eventData(req.id)}\n\n")
+                    incremental = firstSeen.await(5, TimeUnit.SECONDS)
+                    ex.write("data: ${eventData(req.id)}\n\n")
+                    ex.close()
+                }.use { server ->
+                    val client = clientFor(engine, logging)
+                    val transport = HttpJSONRPCClientTransport(server.url, client)
+                    var n = 0
+                    withTimeoutOrNull(10.seconds) {
+                        transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).collect {
+                            n++
+                            firstSeen.countDown()
+                        }
+                    }
+                    println("VCLIENT incremental[$engine, logging=$logging]: firstEventBeforeServerContinued=$incremental events=$n")
+                    assertTrue(incremental)
+                    assertEquals(2, n)
+                    client.close()
+                }
+            }
+        }
+    }
+
+    // 2. TR-CLIENT-HTTP-03: a stream cut off mid-way fails the flow (CIO and OkHttp).
+    // Raw socket server, so the abort is unambiguous: chunked body without the last chunk, Content-Length body cut
+    // short, and a TCP reset. "clean" is the control: a chunked body with its terminating chunk.
+    private fun rawServer(style: String): Pair<java.net.ServerSocket, Thread> {
+        val ss = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val t = Thread {
+            runCatching {
+                ss.accept().use { s ->
+                    val input = s.getInputStream().bufferedReader()
+                    var contentLength = 0
+                    while (true) {
+                        val line = input.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.lowercase().startsWith("content-length:")) contentLength = line.substringAfter(':').trim().toInt()
+                    }
+                    val body = CharArray(contentLength).also { input.read(it) }
+                    val req = JSONRPCJson.decodeFromString<JSONRPCRequest>(String(body))
+                    val event = "data: ${eventData(req.id)}\n\n".toByteArray()
+                    val out = s.getOutputStream()
+                    fun chunk(b: ByteArray) = out.write("${b.size.toString(16)}\r\n".toByteArray() + b + "\r\n".toByteArray())
+                    when (style) {
+                        "chunked-no-terminator", "clean" -> {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                            chunk(event)
+                            if (style == "clean") out.write("0\r\n\r\n".toByteArray())
+                        }
+                        "mid-chunk" -> {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                            chunk(event)
+                            out.write("${(event.size + 100).toString(16)}\r\n".toByteArray() + event)
+                        }
+                        "content-length-short" -> {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${event.size * 3}\r\n\r\n".toByteArray())
+                            out.write(event)
+                        }
+                        "reset" -> {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                            chunk(event)
+                            out.flush()
+                            Thread.sleep(100)
+                            s.setSoLinger(true, 0)
+                        }
+                    }
+                    out.flush()
+                    Thread.sleep(100)
+                }
+            }
+            ss.close()
+        }.apply { start() }
+        return ss to t
+    }
+
+    @Test
+    fun testTruncatedStreamFails(): Unit = runBlocking {
+        val results = mutableListOf<String>()
+        for (engine in listOf("CIO", "OkHttp")) {
+            for (style in listOf("clean", "chunked-no-terminator", "mid-chunk", "content-length-short", "reset")) {
+                val (ss, thread) = rawServer(style)
+                val client = clientFor(engine)
+                val transport = HttpJSONRPCClientTransport("http://127.0.0.1:${ss.localPort}/", client)
+                val received = mutableListOf<Event>()
+                val outcome = runCatching {
+                    withTimeoutOrNull(5.seconds) {
+                        transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).collect { received += it }
+                        "completed"
+                    }
+                }
+                val line = "VCLIENT truncated[$engine, $style]: received=${received.size} " +
+                    "outcome=${outcome.getOrNull() ?: outcome.exceptionOrNull()?.let { "${it::class.qualifiedName}: ${it.message}" }}"
+                println(line)
+                results += line
+                client.close()
+                thread.join(2000)
+            }
+        }
+        assertTrue(results.filter { "clean" in it }.all { "completed" in it })
+        // Ktor CIO closes the body normally when the input ends at a chunk boundary or short of Content-Length
+        assertTrue(results.filter { "clean" !in it && !(it.contains("CIO") && (it.contains("no-terminator") || it.contains("length-short"))) }.none { "completed" in it })
+    }
+
+    // 3. TR-CLIENT-HTTP-01 / INT-WIRE-02 on a real engine: cancel before headers releases the server stream.
+    @Test
+    fun testCancelBeforeHeadersReleasesStreamReal(): Unit = runBlocking {
+        for (engine in listOf("CIO", "OkHttp")) {
+            val release = CountDownLatch(1)
+            val ended = CountDownLatch(1)
+            JdkServer { ex ->
+                val req = ex.readRequest()
+                release.await(10, TimeUnit.SECONDS)
+                try {
+                    ex.startEventStream()
+                    while (true) {
+                        ex.write("data: ${eventData(req.id)}\n\n")
+                        Thread.sleep(20)
+                    }
+                } catch (_: Exception) {
+                    ended.countDown()
+                }
+            }.use { server ->
+                val client = clientFor(engine)
+                val transport = HttpJSONRPCClientTransport(server.url, client)
+                val result = withTimeoutOrNull(300.milliseconds) {
+                    transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList()
+                }
+                assertNull(result)
+                release.countDown()
+                val streamEnded = withContext(Dispatchers.IO) { ended.await(3, TimeUnit.SECONDS) }
+                println("VCLIENT cancelBeforeHeaders[$engine]: serverStreamEnded=$streamEnded")
+                assertTrue(streamEnded)
+                client.close()
+            }
+        }
+    }
+
+    // 3b. Same on the Ktor test engine (the TR-CLIENT-HTTP repro shape).
+    @Test
+    fun testCancelBeforeHeadersReleasesStreamTestEngine() = runTest {
+        testApplication {
+            val release = CompletableDeferred<Unit>()
+            val streamEnded = CompletableDeferred<Unit>()
+            val handlerEntered = CompletableDeferred<Unit>()
+            routing {
+                post("/a2a") {
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    handlerEntered.complete(Unit)
+                    release.await()
+                    call.respondTextWriter(ContentType.Text.EventStream) {
+                        try {
+                            while (true) {
+                                write("data: ${eventData(request.id)}\n\n")
+                                flush()
+                                delay(10.milliseconds)
+                            }
+                        } finally {
+                            streamEnded.complete(Unit)
+                        }
+                    }
+                }
+            }
+            val transport = HttpJSONRPCClientTransport("http://localhost/a2a", createClient {})
+            withContext(Dispatchers.Default) {
+                val result = withTimeoutOrNull(500.milliseconds) {
+                    transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+                }
+                assertNull(result)
+                handlerEntered.await()
+                release.complete(Unit)
+                val ended = withTimeoutOrNull(3.seconds) { streamEnded.await() }
+                // The Ktor test engine runs the server call outside the client's call job, so it can't show this.
+                println("VCLIENT cancelBeforeHeaders[test engine]: serverStreamEnded=${ended != null}")
+            }
+        }
+    }
+
+    // 4. Base client plugins: SSE reconnection, comment events, foreign ContentNegotiation json().
+    @Test
+    fun testBaseClientPluginsDoNotChangeProtocol() = runTest {
+        testApplication {
+            val requests = AtomicInteger()
+            routing {
+                post("/stream") {
+                    requests.incrementAndGet()
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    call.respondTextWriter(ContentType.Text.EventStream) {
+                        write(": ping\n\n")
+                        write("data: ${eventData(request.id)}\n\n")
+                        write(": ping\n\n")
+                        flush()
+                    }
+                }
+                post("/unary") {
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    val body = buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", (request.id as RequestId.StringId).value)
+                        put("result", json.encodeToJsonElement(task))
+                        put("unknownTopLevel", 1)
+                    }
+                    call.respondText(body.toString(), ContentType.Application.Json)
+                }
+            }
+
+            val base = createClient {
+                install(SSE) {
+                    maxReconnectionAttempts = 2
+                    reconnectionTime = 10.milliseconds
+                    showCommentEvents()
+                    showRetryEvents()
+                }
+                install(ContentNegotiation) { json() }
+                expectSuccess = true
+            }
+            val streaming = HttpJSONRPCClientTransport("http://localhost/stream", base)
+            val outcome = withContext(Dispatchers.Default) {
+                runCatching {
+                    withTimeoutOrNull(2.seconds) {
+                        streaming.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList().size
+                    }
+                }
+            }
+            println("VCLIENT basePlugins: sse requests=${requests.get()} outcome=$outcome")
+            assertEquals(1, requests.get())
+            assertEquals(Result.success(1), outcome)
+
+            val unary = HttpJSONRPCClientTransport("http://localhost/unary", base)
+            val got = runCatching { unary.getTask(GetTaskRequest(id = "task-123")) }
+            println("VCLIENT basePlugins: unary with foreign json() = $got")
+            assertEquals(task, got.getOrThrow())
+        }
+    }
+
+    // 5. TR-CLIENT-HTTP-05 + W3C parsing details: data-less events, empty data, multi-line data, CRLF, no space.
+    @Test
+    fun testSseParsing() = runTest {
+        testApplication {
+            routing {
+                post("/a2a") {
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    val data = eventData(request.id)
+                    val cut = data.indexOf(',') + 1
+                    call.respondTextWriter(ContentType.Text.EventStream) {
+                        write("retry: 10\n\n")
+                        write("id: 5\n\n")
+                        write("event: ping\n\n")
+                        write("data:\n\n")
+                        write("data\n\n")
+                        write("event: message\ndata: ${data.substring(0, cut)}\ndata: ${data.substring(cut)}\n\n")
+                        write("data: $data\r\n\r\n")
+                        write("data:$data\n\n")
+                        write("data: $data\n") // incomplete event at EOF: dropped
+                        flush()
+                    }
+                }
+            }
+            val transport = HttpJSONRPCClientTransport("http://localhost/a2a", createClient {})
+            val events = transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+            println("VCLIENT sseParsing: events=${events.size}")
+            assertEquals(List(3) { streamedMessage }, events)
+        }
+    }
+
+    // 6. HttpTimeout on the base client: unary keeps the timeout, streams don't get killed by it.
+    @Test
+    fun testRequestTimeoutAppliesToUnaryOnly(): Unit = runBlocking {
+        for (engine in listOf("CIO", "OkHttp")) {
+            JdkServer { ex ->
+                val req = ex.readRequest()
+                if (req.method == "GetTask") {
+                    Thread.sleep(1000)
+                    val b = taskResult(req.id).toByteArray()
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, b.size.toLong())
+                    ex.responseBody.use { it.write(b) }
+                    return@JdkServer
+                }
+                ex.startEventStream()
+                repeat(5) {
+                    ex.write("data: ${eventData(req.id)}\n\n")
+                    Thread.sleep(200)
+                }
+                ex.close()
+            }.use { server ->
+                val client = clientFor(engine, timeoutMs = 300)
+                val transport = HttpJSONRPCClientTransport(server.url, client)
+                val stream = runCatching { transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList().size }
+                val unary = runCatching { transport.getTask(GetTaskRequest(id = "t")) }
+                println("VCLIENT timeout[$engine]: stream=$stream unary=${unary.exceptionOrNull()?.let { it::class.simpleName }}")
+                assertEquals(Result.success(5), stream)
+                assertIs<io.ktor.client.plugins.HttpRequestTimeoutException>(unary.exceptionOrNull())
+                client.close()
+            }
+        }
+    }
+
+    // 6b. CIO's engine-level requestTimeout (default 15 s) without the HttpTimeout plugin.
+    @Test
+    fun testCioEngineRequestTimeoutDoesNotKillStreams(): Unit = runBlocking {
+        JdkServer { ex ->
+            val req = ex.readRequest()
+            ex.startEventStream()
+            repeat(5) {
+                ex.write("data: ${eventData(req.id)}\n\n")
+                Thread.sleep(200)
+            }
+            ex.close()
+        }.use { server ->
+            val client = clientFor("CIO", cioRequestTimeoutMs = 300)
+            val transport = HttpJSONRPCClientTransport(server.url, client)
+            val stream = runCatching { transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList().size }
+            println("VCLIENT cioEngineTimeout: stream=$stream")
+            assertEquals(Result.success(5), stream)
+            client.close()
+        }
+    }
+
+    // 7. Exception types: the same on unary and streaming paths, regardless of the base client's expectSuccess.
+    @Test
+    fun testExceptionTypesAreUnified(): Unit = runBlocking {
+        val mode = AtomicInteger()
+        JdkServer { ex ->
+            val req = ex.readRequest()
+            val (status, type, body) = when (mode.get()) {
+                0 -> Triple(401, "text/plain", "denied")
+                1 -> Triple(500, "application/json", errorBody(req.id))
+                else -> Triple(502, "application/json", """{"message":"bad gateway"}""")
+            }
+            val b = body.toByteArray()
+            ex.responseHeaders.add("Content-Type", type)
+            ex.sendResponseHeaders(status, b.size.toLong())
+            ex.responseBody.use { it.write(b) }
+        }.use { server ->
+            for (expectSuccess in listOf(true, false)) {
+                val client = HttpClient(CIO) { this.expectSuccess = expectSuccess }
+                val transport = HttpJSONRPCClientTransport(server.url, client)
+                for (m in 0..2) {
+                    mode.set(m)
+                    val unary = runCatching { transport.getTask(GetTaskRequest(id = "t")) }.exceptionOrNull()
+                    val stream = runCatching {
+                        transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList()
+                    }.exceptionOrNull()
+                    println(
+                        "VCLIENT errors[expectSuccess=$expectSuccess, mode=$m]: unary=${unary?.let { it::class.simpleName }} " +
+                            "stream=${stream?.let { it::class.simpleName }}"
+                    )
+                    assertEquals(unary?.let { it::class }, stream?.let { it::class })
+                    when (m) {
+                        0 -> assertIs<ClientRequestException>(unary)
+                        1 -> assertIs<A2ATaskNotFoundException>(unary)
+                        else -> assertIs<io.ktor.client.plugins.ServerResponseException>(unary)
+                    }
+                }
+                client.close()
+            }
+        }
+        // connection refused
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val transport = HttpJSONRPCClientTransport("http://127.0.0.1:$port/", HttpClient(CIO))
+        val unary = runCatching { transport.getTask(GetTaskRequest(id = "t")) }.exceptionOrNull()
+        val stream = runCatching { transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList() }.exceptionOrNull()
+        println("VCLIENT errors[refused]: unary=${unary?.let { it::class.qualifiedName }} stream=${stream?.let { it::class.qualifiedName }}")
+        assertEquals(unary?.let { it::class }, stream?.let { it::class })
+    }
+
+    // 8. Caller settings keep working: default headers and a custom plugin (stand-in for Auth) on both paths.
+    @Test
+    fun testCallerHeadersAndPluginsApply(): Unit = runBlocking {
+        val seen = CopyOnWriteArrayList<String>()
+        JdkServer { ex ->
+            val req = ex.readRequest()
+            seen += "${req.method}: auth=${ex.requestHeaders.getFirst("Authorization")} x=${ex.requestHeaders.getFirst("X-Default")} " +
+                "accept=${ex.requestHeaders["Accept"]} contentType=${ex.requestHeaders.getFirst("Content-Type")}"
+            if (req.method == "GetTask") {
+                val b = taskResult(req.id).toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, b.size.toLong())
+                ex.responseBody.use { it.write(b) }
+            } else {
+                ex.startEventStream()
+                ex.write("data: ${eventData(req.id)}\n\n")
+                ex.close()
+            }
+        }.use { server ->
+            val fakeAuth = createClientPlugin("FakeAuth") {
+                onRequest { request, _ -> request.headers.append("Authorization", "Bearer t0k3n") }
+            }
+            val client = HttpClient(CIO) {
+                install(fakeAuth)
+                defaultRequest { header("X-Default", "d") }
+            }
+            val transport = HttpJSONRPCClientTransport(server.url, client)
+            assertEquals(task, transport.getTask(GetTaskRequest(id = "t")))
+            assertEquals(listOf<Event>(streamedMessage), transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList())
+            seen.forEach { println("VCLIENT callerSettings: $it") }
+            assertTrue(seen.all { it.contains("auth=Bearer t0k3n") && it.contains("x=d") })
+            client.close()
+        }
+    }
+
+    // 9. Ownership: an owned default client is closed, a passed-in client is left open.
+    @Test
+    fun testOwnership(): Unit = runBlocking {
+        val owned = HttpJSONRPCClientTransport("http://127.0.0.1:1/")
+        val field = HttpJSONRPCClientTransport::class.java.getDeclaredField("httpClient").apply { isAccessible = true }
+        val ownedClient = field.get(owned) as HttpClient
+        val ownedEngineJob = ownedClient.engine.coroutineContext[Job]!!
+        owned.close()
+        withTimeoutOrNull(2.seconds) { ownedEngineJob.join() }
+        println("VCLIENT ownership: owned engine job completed after close=${ownedEngineJob.isCompleted}")
+        assertTrue(ownedEngineJob.isCompleted)
+
+        JdkServer { ex ->
+            val b = "ok".toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.use { it.write(b) }
+        }.use { server ->
+            val base = HttpClient(CIO)
+            HttpJSONRPCClientTransport(server.url, base).close()
+            val after = runCatching { base.get(server.url).status.value }
+            val engineJob = base.engine.coroutineContext[Job]!!
+            println("VCLIENT ownership: passed-in client after transport.close(): $after, engine active=${engineJob.isActive}")
+            assertEquals(Result.success(200), after)
+            assertFalse(engineJob.isCompleted)
+            base.close()
+        }
+    }
+}

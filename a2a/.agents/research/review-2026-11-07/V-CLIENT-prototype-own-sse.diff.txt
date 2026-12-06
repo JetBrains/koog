@@ -1,0 +1,354 @@
+diff --git a/a2a/a2a-client/src/jvmTest/kotlin/ai/koog/a2a/client/A2AClientJsonRpcIntegrationTest.kt b/a2a/a2a-client/src/jvmTest/kotlin/ai/koog/a2a/client/A2AClientJsonRpcIntegrationTest.kt
+index f390a835a..b556407c3 100644
+--- a/a2a/a2a-client/src/jvmTest/kotlin/ai/koog/a2a/client/A2AClientJsonRpcIntegrationTest.kt
++++ b/a2a/a2a-client/src/jvmTest/kotlin/ai/koog/a2a/client/A2AClientJsonRpcIntegrationTest.kt
+@@ -46,7 +46,7 @@ class A2AClientJsonRpcIntegrationTest : BaseA2AProtocolTest() {
+     fun setUp() = runBlocking {
+         transport = HttpJSONRPCClientTransport(
+             url = agentUrl,
+-            baseHttpClient = httpClient
++            httpClient = httpClient
+         )
+ 
+         val cardResolver = UrlAgentCardResolver(
+diff --git a/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/build.gradle.kts b/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/build.gradle.kts
+index 84aa1b703..d4faf8b54 100644
+--- a/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/build.gradle.kts
++++ b/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/build.gradle.kts
+@@ -15,9 +15,6 @@ kotlin {
+                 api(libs.kotlinx.serialization.json)
+                 api(libs.kotlinx.coroutines.core)
+                 api(libs.ktor.client.core)
+-                api(libs.ktor.client.content.negotiation)
+-                api(libs.ktor.serialization.kotlinx.json)
+-                implementation(libs.oshai.kotlin.logging)
+             }
+         }
+ 
+@@ -32,6 +29,10 @@ kotlin {
+             dependencies {
+                 implementation(kotlin("test-junit5"))
+                 implementation(libs.ktor.client.cio)
++                implementation(libs.ktor.client.okhttp)
++                implementation(libs.ktor.client.logging)
++                implementation(libs.ktor.client.content.negotiation)
++                implementation(libs.ktor.serialization.kotlinx.json)
+                 implementation(libs.ktor.server.test.host)
+                 runtimeOnly(libs.logback.classic)
+             }
+diff --git a/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/commonMain/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransport.kt b/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/commonMain/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransport.kt
+index ae9348d74..029340ec5 100644
+--- a/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/commonMain/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransport.kt
++++ b/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/commonMain/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransport.kt
+@@ -6,124 +6,188 @@ import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+ import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
+ import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+ import io.ktor.client.HttpClient
+-import io.ktor.client.call.body
+-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+-import io.ktor.client.plugins.defaultRequest
+-import io.ktor.client.plugins.sse.SSE
+-import io.ktor.client.plugins.sse.SSEClientException
+-import io.ktor.client.plugins.sse.sseSession
++import io.ktor.client.plugins.ClientRequestException
++import io.ktor.client.plugins.HttpTimeoutCapability
++import io.ktor.client.plugins.HttpTimeoutConfig
++import io.ktor.client.plugins.RedirectResponseException
++import io.ktor.client.plugins.ResponseException
++import io.ktor.client.plugins.ServerResponseException
++import io.ktor.client.plugins.expectSuccess
++import io.ktor.client.plugins.timeout
++import io.ktor.client.request.HttpRequestBuilder
++import io.ktor.client.request.accept
+ import io.ktor.client.request.headers
+ import io.ktor.client.request.post
++import io.ktor.client.request.preparePost
+ import io.ktor.client.request.setBody
++import io.ktor.client.statement.HttpResponse
++import io.ktor.client.statement.bodyAsChannel
+ import io.ktor.client.statement.bodyAsText
+ import io.ktor.http.ContentType
+-import io.ktor.http.HttpMethod
++import io.ktor.http.content.TextContent
+ import io.ktor.http.contentType
+-import io.ktor.serialization.kotlinx.json.json
+-import kotlinx.coroutines.cancel
++import io.ktor.http.isSuccess
++import io.ktor.utils.io.ByteReadChannel
++import io.ktor.utils.io.readUTF8Line
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.serialization.SerializationException
+ 
+ /**
+- * Implementation of a JSON-RPC client transport using HTTP as the underlying communication protocol.
++ * JSON-RPC client transport over HTTP, with Server-Sent Events for streaming methods.
+  *
+- * This transport sends JSON-RPC requests over HTTP and processes the responses. It also supports
+- * both standard requests and Server-Sent Events (SSE) for streaming responses.
++ * Requests and responses are encoded with the A2A JSON configuration, and SSE is parsed by the transport itself,
++ * so the plugins of [httpClient] (auth, logging, proxy, engine and timeouts) apply, but its content negotiation,
++ * SSE settings and `expectSuccess` don't change the protocol behavior. Streaming requests have no request timeout.
++ *
++ * A streaming flow is cold: the request is sent when it is collected and cancelled when the collector stops.
++ * A stream that breaks off fails the flow with the I/O error instead of completing it.
++ *
++ * Errors: a JSON-RPC error becomes an [ai.koog.a2a.exceptions.A2AException]. A non-2xx response without a JSON-RPC
++ * body throws a Ktor [ResponseException], network failures throw the engine's I/O exceptions, and a malformed body
++ * throws [SerializationException]. Unary and streaming calls behave the same.
+  *
+  * @param url The URL of the JSON-RPC server endpoint.
+- * @param baseHttpClient The base [HttpClient] instance, which will be configured internally.
++ * @param httpClient The client to send requests with. It stays owned by the caller and is not closed by [close].
++ * When `null`, the transport creates its own client (the platform's default engine) and closes it in [close].
+  */
+ public open class HttpJSONRPCClientTransport(
+-    url: String,
+-    baseHttpClient: HttpClient = HttpClient()
++    private val url: String,
++    httpClient: HttpClient? = null,
+ ) : JSONRPCClientTransport() {
+-    private val httpClient: HttpClient = baseHttpClient.config {
+-        defaultRequest {
+-            url(url)
+-            contentType(ContentType.Application.Json)
+-        }
+-
+-        install(ContentNegotiation) {
+-            json(JSONRPCJson)
+-        }
+-
+-        install(SSE)
+-
+-        expectSuccess = true
+-    }
++    private val ownsHttpClient: Boolean = httpClient == null
++    private val httpClient: HttpClient = httpClient ?: HttpClient()
+ 
+     override suspend fun request(
+         request: JSONRPCRequest,
+         ctx: ClientCallContext
+     ): JSONRPCResponse {
+-        val response = httpClient.post {
+-            headers {
+-                ctx.headers.forEach { (key, values) ->
+-                    appendAll(key, values)
+-                }
+-            }
+-
+-            setBody(request)
++        val response = httpClient.post(url) {
++            setUp(request, ctx)
++            accept(ContentType.Application.Json)
+         }
+ 
+-        return response.body<JSONRPCResponse>()
++        return response.readJSONRPCResponse()
+     }
+ 
+     override fun requestStreaming(
+         request: JSONRPCRequest,
+         ctx: ClientCallContext
+     ): Flow<JSONRPCResponse> = flow {
+-        val session = try {
+-            httpClient.sseSession {
+-                method = HttpMethod.Post
+-
+-                headers {
+-                    ctx.headers.forEach { (key, values) ->
+-                        appendAll(key, values)
+-                    }
+-                }
++        // The call runs in the collector's coroutine, so cancelling the collector cancels the request at any point.
++        httpClient.preparePost(url) {
++            setUp(request, ctx)
++            accept(ContentType.Text.EventStream)
++            accept(ContentType.Application.Json)
++            // The HttpTimeout plugin and engine defaults (CIO: 15 s) exempt only Ktor's own SSE requests from the
++            // request timeout. Socket and connect timeouts still apply.
++            if (HttpTimeoutCapability in httpClient.engine.supportedCapabilities) {
++                timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
++            }
++        }.execute { response ->
++            if (!response.isEventStream()) {
++                // Errors raised before the stream starts are sent as a plain JSON-RPC response
++                emit(response.readJSONRPCResponse())
++                return@execute
++            }
+ 
+-                setBody(request)
++            if (!response.status.isSuccess()) {
++                throw response.toResponseException("")
+             }
+-        } catch (e: SSEClientException) {
+-            // Errors raised before the stream starts are sent as a plain JSON-RPC response instead of an SSE stream
+-            val errorResponse = e.toJSONRPCResponse() ?: throw e
+-            emit(errorResponse)
+-            return@flow
+-        }
+ 
+-        // Collected outside Ktor's `sse {}` block, which would wrap every downstream exception in SSEClientException
+-        try {
+-            session.incoming.collect { event ->
+-                val data = requireNotNull(event.data) { "SSE data must not be null" }
++            response.bodyAsChannel().forEachSSEData { data ->
+                 emit(JSONRPCJson.decodeFromString<JSONRPCResponse>(data))
+             }
+-        } finally {
+-            session.cancel()
+         }
+     }
+ 
++    private fun HttpRequestBuilder.setUp(request: JSONRPCRequest, ctx: ClientCallContext) {
++        // Status handling is part of the protocol mapping below, so the client's expectSuccess must not apply
++        expectSuccess = false
++
++        headers {
++            ctx.headers.forEach { (key, values) ->
++                appendAll(key, values)
++            }
++        }
++
++        setBody(TextContent(JSONRPCJson.encodeToString(request), ContentType.Application.Json))
++    }
++
+     /**
+-     * Decodes the [JSONRPCResponse] from the response attached to this exception if it is an `application/json`
+-     * response, e.g., a JSON-RPC error returned before the SSE stream has started. Returns `null` otherwise.
++     * Decodes a JSON-RPC response from the body. A non-2xx response is decoded only when it carries a JSON-RPC
++     * body, otherwise it throws a [ResponseException].
+      */
+-    private suspend fun SSEClientException.toJSONRPCResponse(): JSONRPCResponse? {
+-        val response = response ?: return null
++    private suspend fun HttpResponse.readJSONRPCResponse(): JSONRPCResponse {
++        val text = bodyAsText()
++        val isJson = contentType()?.match(ContentType.Application.Json) ?: true
+ 
+-        if (response.contentType()?.match(ContentType.Application.Json) != true) {
+-            return null
++        if (status.isSuccess()) {
++            if (!isJson) throw SerializationException("Expected a JSON-RPC response, got content type ${contentType()}")
++            return JSONRPCJson.decodeFromString<JSONRPCResponse>(text)
+         }
+ 
+-        return try {
+-            JSONRPCJson.decodeFromString<JSONRPCResponse>(response.bodyAsText())
+-        } catch (e: SerializationException) {
+-            addSuppressed(e)
+-            null
++        if (isJson) {
++            try {
++                return JSONRPCJson.decodeFromString<JSONRPCResponse>(text)
++            } catch (e: SerializationException) {
++                throw toResponseException(text).apply { addSuppressed(e) }
++            }
++        }
++
++        throw toResponseException(text)
++    }
++
++    /** The exception Ktor's default response validation would throw for this status. */
++    private fun HttpResponse.toResponseException(text: String): ResponseException = when (status.value) {
++        in 300..399 -> RedirectResponseException(this, text)
++        in 400..499 -> ClientRequestException(this, text)
++        in 500..599 -> ServerResponseException(this, text)
++        else -> ResponseException(this, text)
++    }
++
++    private fun HttpResponse.isEventStream(): Boolean =
++        contentType()?.match(ContentType.Text.EventStream) == true
++
++    /**
++     * Calls [block] with the data of each SSE event, following the W3C event stream format: `data` lines are joined
++     * with `\n`, and comments, other fields and events without data are skipped. An incomplete event at the end of
++     * the stream is dropped. A read failure, e.g., a connection closed mid-stream, is rethrown.
++     */
++    private suspend fun ByteReadChannel.forEachSSEData(block: suspend (String) -> Unit) {
++        val data = StringBuilder()
++        var hasData = false
++
++        while (true) {
++            val line = readUTF8Line() ?: return
++
++            if (line.isEmpty()) {
++                if (hasData && data.isNotEmpty()) {
++                    block(data.toString())
++                }
++                data.clear()
++                hasData = false
++                continue
++            }
++
++            if (line.startsWith(':')) continue
++
++            val field = line.substringBefore(':')
++            if (field != "data") continue
++
++            val value = line.substringAfter(':', missingDelimiterValue = "").removePrefix(" ")
++            if (hasData) data.append('\n')
++            data.append(value)
++            hasData = true
+         }
+     }
+ 
++    /**
++     * Closes the HTTP client if the transport created it. A client passed to the constructor is left open.
++     */
+     override fun close() {
+-        httpClient.close()
++        if (ownsHttpClient) {
++            httpClient.close()
++        }
+     }
+ }
+diff --git a/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/jvmTest/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransportTest.kt b/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/jvmTest/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransportTest.kt
+index 0ff7e5219..5cb47d587 100644
+--- a/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/jvmTest/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransportTest.kt
++++ b/a2a/a2a-transport/a2a-transport-client-jsonrpc-http/src/jvmTest/kotlin/ai/koog/a2a/transport/client/jsonrpc/http/HttpJSONRPCClientTransportTest.kt
+@@ -24,7 +24,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+ import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
+ import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+ import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+-import io.ktor.client.plugins.sse.SSEClientException
+ import io.ktor.http.ContentType
+ import io.ktor.http.HttpMethod
+ import io.ktor.server.application.ApplicationCall
+@@ -47,6 +46,7 @@ import kotlinx.coroutines.flow.toList
+ import kotlinx.coroutines.test.runTest
+ import kotlinx.coroutines.withContext
+ import kotlinx.coroutines.withTimeout
++import kotlinx.serialization.SerializationException
+ import kotlinx.serialization.json.JsonElement
+ import kotlinx.serialization.json.decodeFromJsonElement
+ import kotlinx.serialization.json.encodeToJsonElement
+@@ -257,7 +257,7 @@ class HttpJSONRPCClientTransportTest {
+                 respondText("Not an event stream", ContentType.Text.Plain)
+             }
+ 
+-            assertFailsWith<SSEClientException> {
++            assertFailsWith<SerializationException> {
+                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+             }
+ 
+@@ -354,7 +354,7 @@ class HttpJSONRPCClientTransportTest {
+     }
+ 
+     @Test
+-    fun testStreamingEventWithoutDataFails() = runTest {
++    fun testStreamingEventWithoutDataIsIgnored() = runTest {
+         testApplication {
+             val transport = createTransport {
+                 respondTextWriter(ContentType.Text.EventStream) {
+@@ -363,11 +363,7 @@ class HttpJSONRPCClientTransportTest {
+                 }
+             }
+ 
+-            val e = assertFailsWith<IllegalArgumentException> {
+-                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+-            }
+-
+-            assertEquals("SSE data must not be null", e.message)
++            assertEquals(emptyList(), transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList())
+ 
+             transport.close()
+         }

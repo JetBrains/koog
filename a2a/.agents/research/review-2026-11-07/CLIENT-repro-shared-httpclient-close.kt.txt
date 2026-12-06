@@ -1,0 +1,28 @@
+package ai.koog.a2a.client
+
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.test.utils.DockerAvailableCondition
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.extension.ExtendWith
+import kotlin.test.Test
+import kotlin.test.assertFails
+
+/** CLIENT-repro: closing one A2AClient closes the engine of the HttpClient the user passed in and shared. */
+@ExtendWith(DockerAvailableCondition::class)
+class ClientReviewSharedHttpClientReproTest {
+    @Test
+    fun testClosingOneClientBreaksSharedHttpClient() = runBlocking {
+        @Suppress("HttpUrlsUsage")
+        val url = "http://${TestA2AServerContainer.host}:${TestA2AServerContainer.port}"
+        val shared = HttpClient()
+        val resolver = UrlAgentCardResolver(baseUrl = url, baseHttpClient = shared)
+        val card = resolver.resolve()
+
+        val clientA = A2AClient(card, HttpJSONRPCClientTransport(url, shared))
+        clientA.close()
+
+        val error = assertFails { resolver.resolve() }
+        println("resolve after closing another A2AClient failed: ${error::class.qualifiedName}: ${error.message}")
+    }
+}

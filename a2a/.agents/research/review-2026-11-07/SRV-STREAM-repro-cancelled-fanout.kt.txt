@@ -1,0 +1,115 @@
+package ai.koog.a2a.server.turn
+
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.server.StreamDeliveryConfig
+import ai.koog.a2a.server.TASK_ID
+import ai.koog.a2a.server.TEST_TIMEOUT
+import ai.koog.a2a.server.ctx
+import ai.koog.a2a.server.read
+import ai.koog.a2a.server.statusUpdate
+import ai.koog.a2a.server.task
+import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
+
+class SrvStreamReproTest {
+    private val taskStorage = InMemoryTaskStorage()
+    private val stream = TaskEventStream(TASK_ID, taskStorage, FixedMessageIdGenerator)
+
+    private suspend fun subscribe(delivery: StreamDeliveryConfig): ReceiveChannel<Event> =
+        stream.subscribe(delivery) { taskStorage.read(TASK_ID) }.second.events
+
+    /** Evict: a publisher cancelled while waiting for a full queue leaves that subscriber with a silent gap. */
+    @Test
+    fun reproEvictCancelledPublisherLeavesSilentGap() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val slow = subscribe(StreamDeliveryConfig.Evict(capacity = 1, timeout = 1.hours))
+        val e1 = statusUpdate(TaskState.TASK_STATE_WORKING, "step-1")
+        val e2 = statusUpdate(TaskState.TASK_STATE_WORKING, "step-2")
+        val e3 = statusUpdate(TaskState.TASK_STATE_WORKING, "step-3")
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
+
+        stream.publish(e1, ctx) // fills the queue
+        val publisher = launch { stream.publish(e2, ctx) } // waits in awaitOrEvict
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        publisher.cancelAndJoin() // e.g. CancelTask cancels the agent, or the agent's own withTimeout
+
+        val received = async { slow.toList() }
+        stream.publish(e3, ctx)
+        stream.publish(completed, ctx)
+
+        // e2 is persisted but the subscriber never receives it, and is never told: no error, stream completes normally.
+        assertEquals(listOf(e1, e3, completed), received.await())
+        assertEquals(completed.status, assertNotNull(taskStorage.read(TASK_ID)).status)
+    }
+
+    /** Suspend: a publisher cancelled while waiting for a stuck subscriber leaves the next subscriber with a gap. */
+    @Test
+    fun reproSuspendCancelledPublisherLeavesSilentGapForOthers() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val stuck = subscribe(StreamDeliveryConfig.Suspend())
+        val other = subscribe(StreamDeliveryConfig.Suspend())
+        val otherEvents = async { other.toList() }
+        val e1 = statusUpdate(TaskState.TASK_STATE_WORKING, "step-1")
+        val e2 = statusUpdate(TaskState.TASK_STATE_WORKING, "step-2")
+
+        val publisher = launch { stream.publish(e1, ctx) }
+        advanceUntilIdle()
+        publisher.cancelAndJoin()
+        stream.unsubscribe(stuck)
+
+        stream.publish(e2, ctx)
+        stream.publish(statusUpdate(TaskState.TASK_STATE_COMPLETED), ctx)
+
+        assertEquals(listOf<Event>(e2, statusUpdate(TaskState.TASK_STATE_COMPLETED)), otherEvents.await())
+    }
+
+    /**
+     * A terminal event whose fan-out is interrupted leaves the processor open, so a later event is applied to the
+     * terminal task, moving it out of the terminal state.
+     */
+    @Test
+    fun reproInterruptedTerminalSendLeavesProcessorOpenAndTaskCanLeaveTerminalState() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val processor = TurnEventProcessor(
+            contextId = ai.koog.a2a.server.CONTEXT_ID,
+            taskId = TASK_ID,
+            stream = stream,
+            callContext = ctx,
+            taskExists = true,
+        )
+        // A slow but live SubscribeToTask client on a Suspend server.
+        val slow = subscribe(StreamDeliveryConfig.Suspend())
+
+        val agent = async {
+            // The agent bounds how long it waits for delivery, e.g. with its own timeout.
+            val sent = withTimeoutOrNull(5.seconds) {
+                processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED))
+            }
+            assertNull(sent)
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, "resumed"))
+        }
+        agent.await()
+
+        // The task was COMPLETED in the storage and its subscribers were closed, yet it is WORKING again.
+        assertEquals(TaskState.TASK_STATE_WORKING, assertNotNull(taskStorage.read(TASK_ID)).status.state)
+        assertTrue(slow.receiveCatching().isClosed)
+    }
+}

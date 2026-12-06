@@ -1,0 +1,230 @@
+diff --git a/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/A2AServer.kt b/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/A2AServer.kt
+index 2dbe75414..067deb0f7 100644
+--- a/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/A2AServer.kt
++++ b/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/A2AServer.kt
+@@ -24,6 +24,7 @@ import ai.koog.a2a.model.ListTasksRequest
+ import ai.koog.a2a.model.ListTasksResponse
+ import ai.koog.a2a.model.Message
+ import ai.koog.a2a.model.ResponseEvent
++import ai.koog.a2a.model.Role
+ import ai.koog.a2a.model.SendMessageRequest
+ import ai.koog.a2a.model.SubscribeToTaskRequest
+ import ai.koog.a2a.model.Task
+@@ -818,6 +819,28 @@ public open class A2AServer(
+                 null
+             } catch (e: TurnNotActiveException) {
+                 e
++            } catch (e: Exception) {
++                if (e !is CancellationException && agentJob != null && agentJob.isCancelled) {
++                    // The executor stopped the agent and then failed: don't leave the task running without one.
++                    agentJob.join()
++                    val stored = taskStorage.get(lookup, ctx)
++                    if (stored != null && !stored.status.state.terminal) {
++                        val contextId = stored.contextId ?: eventProcessor.contextId
++                        val message = try {
++                            failureMessage(taskId, contextId, e)
++                        } catch (_: Exception) {
++                            idGenerator.genericFailureMessage(taskId, contextId)
++                        }.copy(taskId = taskId, contextId = contextId, role = Role.ROLE_AGENT)
++                        publish(
++                            TaskStatusUpdateEvent(
++                                taskId = taskId,
++                                contextId = contextId,
++                                status = TaskStatus(TaskState.TASK_STATE_FAILED, message, Clock.System.now()),
++                            )
++                        )
++                    }
++                }
++                throw e
+             }
+ 
+             var current = taskStorage.get(lookup, ctx)
+diff --git a/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TaskEventStream.kt b/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TaskEventStream.kt
+index 9fc30a2de..5ca6f1746 100644
+--- a/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TaskEventStream.kt
++++ b/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TaskEventStream.kt
+@@ -14,6 +14,8 @@ import ai.koog.a2a.model.TaskStatus
+ import ai.koog.a2a.model.TaskStatusUpdateEvent
+ import ai.koog.a2a.model.TextPart
+ import ai.koog.a2a.server.StreamDeliveryConfig
++import ai.koog.a2a.server.exceptions.TaskOperationException
++import ai.koog.a2a.server.exceptions.TurnNotActiveException
+ import ai.koog.a2a.server.tasks.STATUS_ONLY
+ import ai.koog.a2a.server.tasks.TaskStorage
+ import ai.koog.a2a.server.tasks.isTerminal
+@@ -70,10 +72,14 @@ import kotlin.time.Clock
+  *
+  * A subscriber whose consumer has gone away must cancel its channel (see [unsubscribe]); on shutdown, [TurnManager]
+  * ends every subscriber with [Subscriber.endOnShutdown]. Neither needs the stream lock, so they work even while the
+- * fan-out waits for that subscriber: the pending delivery fails and the fan-out drops the subscriber and goes on. If
+- * the publisher itself is cancelled mid-fan-out, the event is already persisted but the subscribers not reached yet
+- * don't receive it. A terminal event still closes every subscriber, so none of them waits for an event that will never
+- * come.
++ * fan-out waits for that subscriber: the pending delivery fails and the fan-out drops the subscriber and goes on.
++ *
++ * Once its write has started, a [TaskEvent] is published to the end even if the publisher is cancelled: stored,
++ * reported, and delivered to every subscriber (or evicted), so no stream has a gap. A cancelled publisher therefore still
++ * waits for a full [StreamDeliveryConfig.Suspend] queue. If the write fails other than with [TaskOperationException],
++ * it may still have been applied, so every subscriber is ended with [streamInterruptedError].
++ *
++ * Once the task is known to be terminal, [publish] rejects every event with [TurnNotActiveException].
+  *
+  * ## Push notifications
+  *
+@@ -182,6 +188,9 @@ internal class TaskEventStream(
+ 
+     private val subscribers = mutableListOf<Subscriber>()
+ 
++    /** Whether the task is known to be terminal: set once a terminal event is stored. Guarded by [mutex]. */
++    private var isTerminated = false
++
+     /**
+      * Held by [TurnManager] while a processor from [TurnManager.withTaskProcessor] is in use, a turn is starting, or a
+      * turn is finishing. Keeps a turn from finishing while another party (e.g. a cancellation handler) still publishes
+@@ -257,6 +266,8 @@ internal class TaskEventStream(
+         userMessage: Message? = null,
+         followUpMessage: Message? = null,
+     ): Boolean = mutex.withLock {
++        if (isTerminated) throw TurnNotActiveException("Task '$taskId' is in a terminal state, can't publish events")
++
+         when (event) {
+             is Task -> {
+                 if (read(callContext) != null) {
+@@ -293,27 +304,47 @@ internal class TaskEventStream(
+     /** Reads the task's status, scoped to [callContext]. */
+     private suspend fun read(callContext: ServerCallContext): Task? = taskStorage.get(taskId, STATUS_ONLY, callContext)
+ 
+-    private suspend fun persistAndDeliver(event: TaskEvent, callContext: ServerCallContext) {
+-        persist(event, callContext)
++    /**
++     * Stores [event], reports it to [onPersisted], and delivers it to every subscriber, see "Delivery" above. Must be
++     * called under the stream lock. Not cancellable: the storage may commit the write and still throw on return to a
++     * cancelled publisher, and a stored event must reach every subscriber and be reported anyway.
++     */
++    private suspend fun persistAndDeliver(event: TaskEvent, callContext: ServerCallContext): Unit =
++        withContext(NonCancellable) {
++            try {
++                taskStorage.update(event, callContext)
++            } catch (e: Exception) {
++                if (e !is TaskOperationException) interruptAll(event, callContext)
++                throw e
++            }
++
++            if (event.isTerminal()) isTerminated = true
++            onPersisted?.invoke(event)
+ 
+-        try {
+-            fanOut(event) { true }
+-        } finally {
+-            // Even if the publisher is cancelled mid-fan-out: the task is terminal, so nothing else would close them.
+-            if (event.isTerminal()) {
+-                closeAll()
++            try {
++                fanOut(event) { true }
++            } finally {
++                if (event.isTerminal()) closeAll()
+             }
+         }
+-    }
+ 
+     /**
+-     * Stores [event] and reports it to [onPersisted]. Must be called under the stream lock. Not cancellable: the
+-     * storage may commit the write and still throw on return to a cancelled publisher, and the stored event must be
+-     * reported anyway.
++     * After a failed write of [event] that may have been applied anyway: ends every subscriber with
++     * [streamInterruptedError], since each may have missed it, and, for a terminal [event], reads the task to learn
++     * whether it is terminal now.
+      */
+-    private suspend fun persist(event: TaskEvent, callContext: ServerCallContext): Unit = withContext(NonCancellable) {
+-        taskStorage.update(event, callContext)
+-        onPersisted?.invoke(event)
++    private suspend fun interruptAll(event: TaskEvent, callContext: ServerCallContext) {
++        subscribers.forEach { it.close(streamInterruptedError(taskId)) }
++        subscribers.clear()
++
++        if (event.isTerminal()) {
++            isTerminated = try {
++                read(callContext)?.status?.state?.terminal == true
++            } catch (e: Exception) {
++                logger.warn(e) { "Failed to read taskId='$taskId' after a failed write" }
++                false
++            }
++        }
+     }
+ 
+     /**
+@@ -466,6 +497,19 @@ internal fun slowConsumerError(taskId: String): A2AInternalErrorException = A2AI
+ /** The [ErrorInfo.reason] of [slowConsumerError]. */
+ internal const val SLOW_CONSUMER_REASON = "SLOW_CONSUMER"
+ 
++/**
++ * The error every subscriber of a task fails with after a write of the task failed: the event may have been stored
++ * without reaching the subscriber.
++ */
++internal fun streamInterruptedError(taskId: String): A2AInternalErrorException = A2AInternalErrorException(
++    message = "Stream closed because an event of the task could not be stored reliably; resubscribe with " +
++        "SubscribeToTask or call GetTask",
++    details = listOf(ErrorInfo(reason = STREAM_INTERRUPTED_REASON, metadata = mapOf("taskId" to taskId))),
++)
++
++/** The [ErrorInfo.reason] of [streamInterruptedError]. */
++internal const val STREAM_INTERRUPTED_REASON = "STREAM_INTERRUPTED"
++
+ /**
+  * The status message of a task marked failed by the server when no custom one is given. Deliberately generic:
+  * exception details must not leak to clients.
+diff --git a/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TurnManager.kt b/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TurnManager.kt
+index df4037b7e..3bf8a5fc2 100644
+--- a/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TurnManager.kt
++++ b/a2a/a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TurnManager.kt
+@@ -559,6 +559,9 @@ public class TurnManager(
+             e
+         }
+ 
++        // The monitor itself was cancelled (server shutdown) while the cancelled agent may still be stopping.
++        val isAgentStopping = !agentJob.isCompleted
++
+         if (failure != null && failure !is CancellationException) {
+             // The requester may have got its response already, so the failure must not go unnoticed.
+             logger.warn(failure) { "Agent execution failed for taskId='$taskId'" }
+@@ -574,13 +577,14 @@ public class TurnManager(
+             withContext(NonCancellable) {
+                 try {
+                     /*
+-                     Waits for any withTaskProcessor block still publishing through this turn's processor; the agent job
+-                     has completed, so no supported send is in flight. Then closes the processor, decides the outcome
+-                     before the view can complete, closes the view (endTurn closes it even if it fails) and removes the
+-                     turn. Removal under the gate means a block never gets the closed processor of an ended turn.
++                     Waits for any withTaskProcessor block still publishing through this turn's processor; unless the
++                     agent is still stopping (see below), its job has completed, so no supported send is in flight. Then
++                     closes the processor, decides the outcome before the view can complete, closes the view (endTurn
++                     closes it even if it fails) and removes the turn. Removal under the gate means a block never gets
++                     the closed processor of an ended turn.
+                      */
+                     stream.processorGate.withLock {
+-                        processor.close()
++                        if (!isAgentStopping) processor.close()
+ 
+                         try {
+                             // A FAILED update may wait here for a slow collector, see "Delivery" and "Shutdown" above.
+@@ -593,12 +597,19 @@ public class TurnManager(
+                     }
+                 } finally {
+                     try {
++                        if (isAgentStopping) {
++                            // Shut down: a turn waiting for the slot is rejected now, not after this agent stops.
++                            turnSlots.unlock(taskId)
++                            // The agent's cleanup may still send; the stream stays held until it stops.
++                            agentJob.join()
++                            processor.close()
++                        }
+                         // After the turn has ended nothing can create the task anymore; Turn.join() still waits for this.
+                         if (deletesPushConfigsIfTaskAbsent) deletePushConfigsIfTaskAbsent(taskId, ctx)
+                         release(stream)
+                     } finally {
+                         // The next turn of the task may start from here on.
+-                        turnSlots.unlock(taskId)
++                        if (!isAgentStopping) turnSlots.unlock(taskId)
+                     }
+                 }
+             }
