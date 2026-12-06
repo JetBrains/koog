@@ -91,7 +91,7 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             baseUrl = serverUrl,
             path = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
             baseHttpClient = httpClient,
-        ).resolve()
+        ).use { it.resolve() }
 
         client = A2AClient(
             card = resolvedAgentCard,
@@ -101,6 +101,7 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
 
     open fun tearDown() = runBlocking {
         clientTransport.close()
+        httpClient.close()
         serverTransport.stop()
     }
 

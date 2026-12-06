@@ -1,0 +1,67 @@
+package ai.koog.a2a.server
+
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.Message
+import ai.koog.a2a.server.messages.InMemoryMessageStorage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class SrvMsgReproTest {
+    /** SRV-MSG-01: the agent can't save the incoming message when the client omitted contextId. */
+    @Test
+    fun testSaveOfIncomingMessageWithoutContextIdFails() = runTest(timeout = TEST_TIMEOUT) {
+        val storage = InMemoryMessageStorage()
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(
+                mapOf(
+                    "remember" to AgentScript { context, processor ->
+                        context.messageStorage.save(context.params.message)
+                        processor.sendMessage(agentMessage("ok", taskId = null, contextId = context.contextId))
+                    }
+                )
+            ),
+            agentCard = testAgentCard(AgentCapabilities()),
+            messageStorage = storage,
+            coroutineScope = backgroundScope,
+        )
+
+        val failure = runCatching { server.onSendMessage(request("remember", contextId = null), ctx) }.exceptionOrNull()
+
+        println("SRV-MSG-01 failure: $failure")
+        assertIs<IllegalArgumentException>(failure)
+    }
+
+    /** SRV-MSG-02: two turns of one context run concurrently; get + replace loses an update. */
+    @Test
+    fun testConcurrentTurnsOfOneContextLoseReplaceUpdate() = runTest(timeout = TEST_TIMEOUT) {
+        val storage = InMemoryMessageStorage()
+        val reads = MutableStateFlow(0)
+        val script = AgentScript { context, processor ->
+            val all = context.messageStorage.getAll()
+            reads.update { it + 1 }
+            // Deadlocks (test timeout) if turns of one context were serialized.
+            reads.first { it == 2 }
+            context.messageStorage.replaceAll(all + context.params.message)
+            processor.sendMessage(agentMessage("ok", taskId = null, contextId = context.contextId))
+        }
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(mapOf("a" to script, "b" to script)),
+            agentCard = testAgentCard(AgentCapabilities()),
+            messageStorage = storage,
+            coroutineScope = backgroundScope,
+        )
+
+        listOf("a", "b").map { text -> async { server.onSendMessage(request(text), ctx) } }.awaitAll()
+
+        val stored: List<Message> = storage.getByContext(CONTEXT_ID, ctx)
+        println("SRV-MSG-02 stored: ${stored.map { it.messageId }}")
+        assertEquals(1, stored.size)
+    }
+}

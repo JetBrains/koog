@@ -1,0 +1,215 @@
+package ai.koog.a2a.transport.server.jsonrpc.http
+
+import ai.koog.a2a.annotations.InternalA2AApi
+import ai.koog.a2a.consts.A2AHeaders
+import ai.koog.a2a.consts.A2AVersions
+import ai.koog.a2a.model.AgentCard
+import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.GetExtendedAgentCardRequest
+import ai.koog.a2a.model.GetTaskPushNotificationConfigRequest
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
+import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
+import ai.koog.a2a.model.ListTasksRequest
+import ai.koog.a2a.model.ListTasksResponse
+import ai.koog.a2a.model.Message
+import ai.koog.a2a.model.ResponseEvent
+import ai.koog.a2a.model.Role
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.transport.A2AMethod
+import ai.koog.a2a.transport.RequestHandler
+import ai.koog.a2a.transport.ServerCallContext
+import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.RequestId
+import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.options
+import io.ktor.http.HttpHeaders
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.encodeToJsonElement
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import io.ktor.client.engine.cio.CIO as ClientCIO
+
+/** Temporary repro tests of reviewer TR-SERVER-HTTP. Not product tests. */
+@OptIn(InternalA2AApi::class)
+class TrServerHttpReproTest {
+    private class Handler(val streaming: Flow<Event>) : RequestHandler {
+        override suspend fun onGetExtendedAgentCard(r: GetExtendedAgentCardRequest, ctx: ServerCallContext): AgentCard = error("")
+        override suspend fun onSendMessage(r: SendMessageRequest, ctx: ServerCallContext): ResponseEvent = error("")
+        override fun onSendMessageStreaming(r: SendMessageRequest, ctx: ServerCallContext): Flow<Event> = streaming
+        override suspend fun onGetTask(r: GetTaskRequest, ctx: ServerCallContext): Task = error("")
+        override suspend fun onListTasks(r: ListTasksRequest, ctx: ServerCallContext): ListTasksResponse = error("")
+        override suspend fun onCancelTask(r: CancelTaskRequest, ctx: ServerCallContext): Task = error("")
+        override fun onSubscribeToTask(r: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> = error("")
+        override suspend fun onCreateTaskPushNotificationConfig(r: TaskPushNotificationConfig, ctx: ServerCallContext): TaskPushNotificationConfig = error("")
+        override suspend fun onGetTaskPushNotificationConfig(r: GetTaskPushNotificationConfigRequest, ctx: ServerCallContext): TaskPushNotificationConfig = error("")
+        override suspend fun onListTaskPushNotificationConfigs(r: ListTaskPushNotificationConfigsRequest, ctx: ServerCallContext): ListTaskPushNotificationConfigsResponse = error("")
+        override suspend fun onDeleteTaskPushNotificationConfig(r: DeleteTaskPushNotificationConfigRequest, ctx: ServerCallContext) = error("")
+    }
+
+    private class RecordingTransport(handler: RequestHandler) : JSONRPCServerTransport(handler) {
+        val errors = CopyOnWriteArrayList<Exception>()
+        override fun toJSONRPCErrorResponse(e: Exception, requestId: RequestId?): JSONRPCErrorResponse {
+            errors += e
+            return super.toJSONRPCErrorResponse(e, requestId)
+        }
+    }
+
+    private fun msg(i: Int) = Message(messageId = "m-$i", role = Role.ROLE_AGENT, parts = listOf(TextPart("event $i")))
+
+    /** A streaming client disconnects; with no heartbeat, the next event write fails on a committed SSE response. */
+    @Test
+    fun reproDisconnectWithoutHeartbeatGoesToErrorResponsePath() = runBlocking {
+        val completion = CompletableDeferred<Throwable?>()
+        val handler = Handler(
+            flow {
+                emit(msg(0))
+                repeat(200) {
+                    delay(50.milliseconds)
+                    emit(msg(it + 1))
+                }
+            }.onCompletion { completion.complete(it) }
+        )
+        val transport = RecordingTransport(handler)
+        val routeFailures = CopyOnWriteArrayList<Throwable>()
+        val port = ServerSocket(0).use { it.localPort }
+
+        val sendAttempts = CopyOnWriteArrayList<String>()
+        val server = embeddedServer(CIO, port) {
+            install(SSE)
+            sendPipeline.intercept(io.ktor.server.response.ApplicationSendPipeline.Before) {
+                sendAttempts += subject.toString().take(80)
+                try {
+                    proceed()
+                } catch (t: Throwable) {
+                    sendAttempts += "FAILED: ${t::class.qualifiedName}: ${t.message}"
+                    throw t
+                }
+            }
+            routing {
+                route("/") {
+                    intercept(ApplicationCallPipeline.Call) {
+                        try {
+                            proceed()
+                        } catch (t: Throwable) {
+                            routeFailures += t
+                            throw t
+                        }
+                    }
+                    a2aJsonRpcTransportRoute("/a2a", transport)
+                }
+            }
+        }.startSuspend()
+
+        try {
+            val body = JSONRPCJson.encodeToString(
+                JSONRPCRequest(
+                    id = RequestId.StringId("s"),
+                    method = A2AMethod.SendMessageStreaming.value,
+                    params = JSONRPCJson.encodeToJsonElement(
+                        SendMessageRequest(Message(messageId = "u", role = Role.ROLE_USER, parts = listOf(TextPart("hi"))))
+                    ),
+                    jsonrpc = JSONRPC_VERSION,
+                )
+            ).toByteArray()
+            val socket = Socket("localhost", port).apply { soTimeout = 5000 }
+            socket.getOutputStream().apply {
+                write(
+                    (
+                        "POST /a2a HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" +
+                            "Accept: text/event-stream\r\n${A2AHeaders.A2A_VERSION}: ${A2AVersions.VERSION_1_0}\r\n" +
+                            "Content-Length: ${body.size}\r\n\r\n"
+                        ).toByteArray()
+                )
+                write(body)
+                flush()
+            }
+            val reader = socket.getInputStream().bufferedReader()
+            while (!reader.readLine().startsWith("data:")) Unit
+            socket.close()
+
+            val cause = withTimeoutOrNull(10.seconds) { completion.await() }
+            delay(500.milliseconds)
+            println("REPRO-A handler flow completion cause: $cause")
+            println("REPRO-A exceptions passed to toJSONRPCErrorResponse: ${transport.errors.map { it::class.qualifiedName + ": " + it.message }}")
+            println("REPRO-A respond attempts: $sendAttempts")
+            println("REPRO-A exceptions escaping the route: ${routeFailures.map { it::class.qualifiedName + ": " + it.message }}")
+        } finally {
+            server.stopSuspend(100, 500)
+        }
+    }
+
+    /** `start(wait = true)` holds the mutex while the server runs, so `stop()` cannot stop it. */
+    @Test
+    fun reproStopHangsAfterStartWithWait() = runBlocking {
+        val transport = HttpJSONRPCServerTransport(Handler(flow { }))
+        val port = ServerSocket(0).use { it.localPort }
+
+        thread(isDaemon = true) {
+            runBlocking { transport.start(CIO, port, "/a2a", wait = true) }
+        }
+        // Wait until the server listens
+        withTimeoutOrNull(10.seconds) {
+            while (runCatching { Socket("localhost", port).close() }.isFailure) delay(50.milliseconds)
+        }
+
+        val stopped = withTimeoutOrNull(3.seconds) { transport.stop() }
+        println("REPRO-B stop() completed within 3s: ${stopped != null}")
+        val stillListening = runCatching { Socket("localhost", port).close() }.isSuccess
+        println("REPRO-B server still listening after stop attempt: $stillListening")
+    }
+
+    /** The standalone server's CORS config rejects the preflight of a browser request carrying `A2A-Version`. */
+    @Test
+    fun reproCorsPreflightRejectsA2AVersionHeader() = runBlocking {
+        val transport = HttpJSONRPCServerTransport(Handler(flow { }))
+        val port = ServerSocket(0).use { it.localPort }
+        transport.start(CIO, port, "/a2a")
+        try {
+            HttpClient(ClientCIO).use { client ->
+                listOf("content-type", "content-type, a2a-version", "content-type, authorization").forEach { requested ->
+                    val response = client.options("http://localhost:$port/a2a") {
+                        header(HttpHeaders.Origin, "http://example.com")
+                        header(HttpHeaders.AccessControlRequestMethod, "POST")
+                        header(HttpHeaders.AccessControlRequestHeaders, requested)
+                    }
+                    println(
+                        "REPRO-C preflight [$requested] -> ${response.status}, " +
+                            "allow-headers=${response.headers[HttpHeaders.AccessControlAllowHeaders]}"
+                    )
+                }
+            }
+        } finally {
+            transport.stop()
+        }
+    }
+}

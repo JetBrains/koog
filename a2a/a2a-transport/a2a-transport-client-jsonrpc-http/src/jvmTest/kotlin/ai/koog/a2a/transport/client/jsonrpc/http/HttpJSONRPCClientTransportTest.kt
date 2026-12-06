@@ -25,63 +25,118 @@ import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.HttpClientEngineConfig
+import io.ktor.client.engine.HttpClientEngineFactory
+import io.ktor.client.engine.apache5.Apache5
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.cio.CIOEngineConfig
+import io.ktor.client.engine.java.Java
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.SSEClientException
 import io.ktor.http.ContentType
-import io.ktor.http.HttpMethod
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.contentType
-import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
-import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.InternalAPI
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
+import io.ktor.server.cio.CIO as ServerCIO
 
+/**
+ * Runs every test against a real server with the client [engine].
+ */
 @OptIn(ExperimentalUuidApi::class)
-class HttpJSONRPCClientTransportTest {
+abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngineFactory<*>) {
 
     private val json = JSONRPCJson
 
     /**
-     * Starts a fake JSON-RPC server at `/a2a` in [ApplicationTestBuilder] and returns a transport connected to it.
-     * [handler] is invoked for each request with the decoded [JSONRPCRequest].
+     * Skips the test on the Java engine, which does not abort the JDK exchange when the client cancels.
+     * Remove the call once Ktor is bumped to a version containing [fixedIn] for [issue].
      */
-    private fun ApplicationTestBuilder.createTransport(
-        handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit,
-    ): HttpJSONRPCClientTransport {
-        routing {
-            post("/a2a") {
-                assertEquals(HttpMethod.Post, call.request.httpMethod)
-                assertEquals(ContentType.Application.Json, call.request.contentType().withoutParameters())
+    private fun skipOnJavaEngine(issue: String, fixedIn: String) =
+        assumeFalse(engine === Java, "Ktor Java engine: $issue, re-enable after bumping Ktor to >= $fixedIn")
 
-                call.handler(json.decodeFromString<JSONRPCRequest>(call.receiveText()))
+    /**
+     * Runs [block] with a transport connected to a JSON-RPC server at `/a2a` on a real CIO server, see [withServer].
+     * The transport's base client uses [engine] and is configured with [configureClient].
+     */
+    private suspend fun withTransport(
+        handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit,
+        configureClient: HttpClientConfig<*>.() -> Unit = {},
+        block: suspend (HttpJSONRPCClientTransport) -> Unit,
+    ) {
+        withServer(handler) { url ->
+            HttpClient(engine, configureClient).use { client ->
+                HttpJSONRPCClientTransport(url, client).use { block(it) }
             }
         }
+    }
 
-        return HttpJSONRPCClientTransport("http://localhost/a2a", createClient {})
+    /**
+     * Runs [block] against a JSON-RPC server at `/a2a` on a real CIO server, passing the endpoint URL.
+     */
+    protected suspend fun withServer(
+        handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit,
+        block: suspend (url: String) -> Unit,
+    ) {
+        val server = embeddedServer(ServerCIO, host = "127.0.0.1", port = 0) {
+            routing {
+                post("/a2a") {
+                    assertEquals(ContentType.Application.Json, call.request.contentType().withoutParameters())
+                    call.handler(json.decodeFromString<JSONRPCRequest>(call.receiveText()))
+                }
+            }
+        }.startSuspend()
+
+        try {
+            val port = server.engine.resolvedConnectors().first().port
+            withContext(Dispatchers.Default) {
+                block("http://127.0.0.1:$port/a2a")
+            }
+        } finally {
+            server.stopSuspend(gracePeriodMillis = 100, timeoutMillis = 1000)
+        }
     }
 
     private suspend fun ApplicationCall.respondJsonRpcSuccess(
@@ -114,63 +169,55 @@ class HttpJSONRPCClientTransportTest {
             JSONRPCSuccessResponse(id = request.id, result = json.encodeToJsonElement<Event>(event), jsonrpc = JSONRPC_VERSION)
         )
 
-    private inline fun <reified TRequest, reified TResponse> testAPIMethod(
+    private suspend inline fun <reified TRequest, reified TResponse> testAPIMethod(
         method: A2AMethod,
         request: TRequest,
         expectedResponse: TResponse,
         noinline invoke: suspend ClientTransport.(TRequest) -> TResponse,
     ) {
-        testApplication {
-            var receivedRequest: JSONRPCRequest? = null
+        var receivedRequest: JSONRPCRequest? = null
 
-            val transport = createTransport { jsonRpcRequest ->
-                receivedRequest = jsonRpcRequest
-                respondJsonRpcSuccess(jsonRpcRequest, json.encodeToJsonElement<TResponse>(expectedResponse))
-            }
-
+        withTransport({ jsonRpcRequest ->
+            receivedRequest = jsonRpcRequest
+            respondJsonRpcSuccess(jsonRpcRequest, json.encodeToJsonElement<TResponse>(expectedResponse))
+        }) { transport ->
             val actualResponse = transport.invoke(request)
 
             assertEquals(method.value, receivedRequest?.method)
             assertEquals(request, json.decodeFromJsonElement<TRequest>(receivedRequest!!.params))
             assertEquals(expectedResponse, actualResponse)
-
-            transport.close()
         }
     }
 
-    private inline fun <reified TRequest> testAPIMethodStreaming(
+    private suspend inline fun <reified TRequest> testAPIMethodStreaming(
         method: A2AMethod,
         request: TRequest,
         expectedEvents: List<Event>,
         noinline invoke: ClientTransport.(TRequest) -> Flow<Event>,
     ) {
-        testApplication {
-            var receivedRequest: JSONRPCRequest? = null
+        var receivedRequest: JSONRPCRequest? = null
 
-            val transport = createTransport { jsonRpcRequest ->
-                receivedRequest = jsonRpcRequest
+        withTransport({ jsonRpcRequest ->
+            receivedRequest = jsonRpcRequest
 
-                respondTextWriter(ContentType.Text.EventStream) {
-                    expectedEvents.forEach { event ->
-                        val response = JSONRPCSuccessResponse(
-                            id = jsonRpcRequest.id,
-                            result = json.encodeToJsonElement<Event>(event),
-                            jsonrpc = JSONRPC_VERSION,
-                        )
+            respondTextWriter(ContentType.Text.EventStream) {
+                expectedEvents.forEach { event ->
+                    val response = JSONRPCSuccessResponse(
+                        id = jsonRpcRequest.id,
+                        result = json.encodeToJsonElement<Event>(event),
+                        jsonrpc = JSONRPC_VERSION,
+                    )
 
-                        write("data: ${json.encodeToString(response)}\n\n")
-                        flush()
-                    }
+                    write("data: ${json.encodeToString(response)}\n\n")
+                    flush()
                 }
             }
-
+        }) { transport ->
             val actualEvents = transport.invoke(request).toList()
 
             assertEquals(method.value, receivedRequest?.method)
             assertEquals(request, json.decodeFromJsonElement<TRequest>(receivedRequest!!.params))
             assertEquals(expectedEvents, actualEvents)
-
-            transport.close()
         }
     }
 
@@ -235,37 +282,29 @@ class HttpJSONRPCClientTransportTest {
             ErrorInfo(reason = A2AErrorReasons.UNSUPPORTED_OPERATION)
         )
 
-        testApplication {
-            val transport = createTransport { jsonRpcRequest ->
-                assertEquals(A2AMethod.SubscribeToTask.value, jsonRpcRequest.method)
-                respondJsonRpcError(jsonRpcRequest, A2AErrorCodes.UNSUPPORTED_OPERATION, "Task is terminal", expectedDetails)
-            }
-
+        withTransport({ jsonRpcRequest ->
+            assertEquals(A2AMethod.SubscribeToTask.value, jsonRpcRequest.method)
+            respondJsonRpcError(jsonRpcRequest, A2AErrorCodes.UNSUPPORTED_OPERATION, "Task is terminal", expectedDetails)
+        }) { transport ->
             val e = assertFailsWith<A2AUnsupportedOperationException> {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
             }
 
             assertEquals("Task is terminal", e.message)
             assertEquals(expectedDetails, e.details)
-
-            transport.close()
         }
     }
 
     @Test
     fun testStreamingNonJsonNonSseResponseFails() = runTest {
-        testApplication {
-            val transport = createTransport {
-                respondText("Not an event stream", ContentType.Text.Plain)
-            }
-
+        withTransport({
+            respondText("Not an event stream", ContentType.Text.Plain)
+        }) { transport ->
             val e = assertFailsWith<A2AClientException> {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
             }
 
             assertIs<SSEClientException>(e.cause)
-
-            transport.close()
         }
     }
 
@@ -276,6 +315,12 @@ class HttpJSONRPCClientTransportTest {
         role = Role.ROLE_AGENT,
         parts = listOf(TextPart("Still working...")),
         taskId = "task-123"
+    )
+
+    protected val task: Task = Task(
+        id = "task-123",
+        contextId = "context-456",
+        status = TaskStatus(state = TaskState.TASK_STATE_WORKING),
     )
 
     /**
@@ -305,10 +350,11 @@ class HttpJSONRPCClientTransportTest {
 
     @Test
     fun testStreamingCollectorExceptionPropagatesUnchanged() = runTest {
-        testApplication {
-            val streamEnded = CompletableDeferred<Unit>()
-            val transport = createTransport { jsonRpcRequest -> respondEndlessStream(jsonRpcRequest, streamEnded) }
+        skipOnJavaEngine("KTOR-9102", "3.4.0")
 
+        val streamEnded = CompletableDeferred<Unit>()
+
+        withTransport({ jsonRpcRequest -> respondEndlessStream(jsonRpcRequest, streamEnded) }) { transport ->
             val thrown = CollectorStop()
             val e = assertFailsWith<CollectorStop> {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).collect { throw thrown }
@@ -316,8 +362,6 @@ class HttpJSONRPCClientTransportTest {
 
             assertSame(thrown, e)
             awaitStreamsEnded(listOf(streamEnded))
-
-            transport.close()
         }
     }
 
@@ -325,25 +369,23 @@ class HttpJSONRPCClientTransportTest {
     fun testStreamingErrorEventThrowsA2AException() = runTest {
         val expectedDetails = listOf<ErrorData>(ErrorInfo(reason = A2AErrorReasons.TASK_NOT_FOUND))
 
-        testApplication {
-            val transport = createTransport { jsonRpcRequest ->
-                val error = JSONRPCErrorResponse(
-                    id = jsonRpcRequest.id,
-                    error = JSONRPCError(
-                        code = A2AErrorCodes.TASK_NOT_FOUND,
-                        message = "Task not found",
-                        data = json.encodeToJsonElement(expectedDetails),
-                    ),
-                    jsonrpc = JSONRPC_VERSION,
-                )
+        withTransport({ jsonRpcRequest ->
+            val error = JSONRPCErrorResponse(
+                id = jsonRpcRequest.id,
+                error = JSONRPCError(
+                    code = A2AErrorCodes.TASK_NOT_FOUND,
+                    message = "Task not found",
+                    data = json.encodeToJsonElement(expectedDetails),
+                ),
+                jsonrpc = JSONRPC_VERSION,
+            )
 
-                respondTextWriter(ContentType.Text.EventStream) {
-                    write("data: ${successEventData(jsonRpcRequest, streamedMessage)}\n\n")
-                    write("data: ${json.encodeToString(error)}\n\n")
-                    flush()
-                }
+            respondTextWriter(ContentType.Text.EventStream) {
+                write("data: ${successEventData(jsonRpcRequest, streamedMessage)}\n\n")
+                write("data: ${json.encodeToString(error)}\n\n")
+                flush()
             }
-
+        }) { transport ->
             val received = mutableListOf<Event>()
             val e = assertFailsWith<A2ATaskNotFoundException> {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).collect { received += it }
@@ -352,47 +394,184 @@ class HttpJSONRPCClientTransportTest {
             assertEquals(listOf<Event>(streamedMessage), received)
             assertEquals("Task not found", e.message)
             assertEquals(expectedDetails, e.details)
-
-            transport.close()
         }
     }
 
     @Test
-    fun testStreamingEventWithoutDataFails() = runTest {
-        testApplication {
-            val transport = createTransport {
+    fun testStreamingEventsWithoutDataAreIgnored() = runTest {
+        withTransport({ jsonRpcRequest ->
+            respondTextWriter(ContentType.Text.EventStream) {
+                write("event: no-data\n\n")
+                write("id: 1\n\n")
+                write("data:\n\n")
+                write("data: ${successEventData(jsonRpcRequest, streamedMessage)}\n\n")
+                flush()
+            }
+        }) { transport ->
+            assertEquals(
+                listOf<Event>(streamedMessage),
+                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+            )
+        }
+    }
+
+    @Test
+    fun testBaseClientPluginsDoNotChangeProtocolBehavior() = runTest {
+        var streamingRequests = 0
+
+        val handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+            if (request.method == A2AMethod.GetTask.value) {
+                // JSONRPCJson ignores unknown keys, a default `json()` converter would fail on it
+                val response = json.parseToJsonElement(
+                    json.encodeToString(
+                        JSONRPCSuccessResponse(id = request.id, result = json.encodeToJsonElement(task), jsonrpc = JSONRPC_VERSION)
+                    )
+                ).jsonObject
+                respondText(
+                    JsonObject(response + ("unknownKey" to JsonPrimitive(1))).toString(),
+                    ContentType.Application.Json,
+                )
+            } else {
+                streamingRequests++
                 respondTextWriter(ContentType.Text.EventStream) {
-                    write("event: no-data\n\n")
+                    write(": heartbeat\n\n")
+                    write("retry: 10\n\n")
+                    write("data: ${successEventData(request, streamedMessage)}\n\n")
                     flush()
                 }
             }
+        }
 
-            val e = assertFailsWith<A2AClientException> {
-                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+        withTransport(handler, configureClient = {
+            install(SSE) {
+                maxReconnectionAttempts = 2
+                reconnectionTime = 10.milliseconds
+                showCommentEvents()
+                showRetryEvents()
             }
-
-            val cause = assertIs<IllegalArgumentException>(e.cause)
-            assertEquals("SSE data must not be null", cause.message)
-
-            transport.close()
+            install(ContentNegotiation) {
+                json()
+            }
+        }) { transport ->
+            assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
+            assertEquals(
+                listOf<Event>(streamedMessage),
+                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+            )
+            assertEquals(1, streamingRequests)
         }
     }
 
     @Test
     fun testStreamingFirstAndTakeCloseTheConnection() = runTest {
-        testApplication {
-            val streamsEnded = List(2) { CompletableDeferred<Unit>() }
-            var call = 0
-            val transport = createTransport { jsonRpcRequest -> respondEndlessStream(jsonRpcRequest, streamsEnded[call++]) }
+        skipOnJavaEngine("KTOR-9102", "3.4.0")
 
+        val streamsEnded = List(2) { CompletableDeferred<Unit>() }
+        var call = 0
+
+        withTransport({ jsonRpcRequest -> respondEndlessStream(jsonRpcRequest, streamsEnded[call++]) }) { transport ->
             assertEquals(streamedMessage, transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).first())
             assertEquals(
                 listOf<Event>(streamedMessage),
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).take(1).toList()
             )
             awaitStreamsEnded(streamsEnded)
+        }
+    }
 
+    @Test
+    fun testCancelBeforeFirstEventReleasesServerCall() = runTest {
+        skipOnJavaEngine("KTOR-9970", "3.6.1")
+
+        val requestReceived = CompletableDeferred<Unit>()
+        val firstEventReleased = CompletableDeferred<Unit>()
+        val streamEnded = CompletableDeferred<Unit>()
+
+        // Like the Koog server, sends the response headers only together with the first event
+        val handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+            try {
+                requestReceived.complete(Unit)
+                firstEventReleased.await()
+                respondEndlessStream(request, streamEnded)
+            } finally {
+                // An engine that aborts the connection may get the call cancelled before the first event
+                streamEnded.complete(Unit)
+            }
+        }
+
+        withTransport(handler) { transport ->
+            val collector = launch { transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).collect() }
+            withTimeout(5.seconds) { requestReceived.await() }
+
+            collector.cancelAndJoin()
+            firstEventReleased.complete(Unit)
+
+            awaitStreamsEnded(listOf(streamEnded))
+        }
+    }
+
+    protected val respondTask: suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+        respondJsonRpcSuccess(request, json.encodeToJsonElement(task))
+    }
+
+    @OptIn(InternalAPI::class)
+    private class CloseTrackingEngine(private val delegate: HttpClientEngine) : HttpClientEngine by delegate {
+        var closed = false
+
+        override fun close() {
+            closed = true
+            delegate.close()
+        }
+    }
+
+    @Test
+    fun testBorrowedHttpClientAndItsEngineStayOpen() = runTest {
+        withServer(respondTask) { url ->
+            val trackingEngine = CloseTrackingEngine(engine.create())
+            // Created through a factory, so the base client owns its engine
+            val baseHttpClient = HttpClient(
+                object : HttpClientEngineFactory<HttpClientEngineConfig> {
+                    override fun create(block: HttpClientEngineConfig.() -> Unit): HttpClientEngine = trackingEngine
+                }
+            )
+
+            val transport = HttpJSONRPCClientTransport(url, baseHttpClient)
+            assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
             transport.close()
+
+            assertFalse(trackingEngine.closed)
+            HttpJSONRPCClientTransport(url, baseHttpClient).use {
+                assertEquals(task, it.getTask(GetTaskRequest(id = "task-123")))
+            }
+
+            // The engine finishes once its owner closes it, so the transports left nothing running on it
+            baseHttpClient.close()
+            assertTrue(trackingEngine.closed)
+            withTimeout(5.seconds) { trackingEngine.coroutineContext.job.join() }
         }
     }
 }
+
+class CIOHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(CIO) {
+    /**
+     * The transport's own client uses the default engine, the first one on the classpath, so this runs once.
+     */
+    @Test
+    fun testOwnedHttpClientIsClosedWithItsEngine() = runTest {
+        withServer(respondTask) { url ->
+            val transport = HttpJSONRPCClientTransport(url)
+            assertIs<CIOEngineConfig>(transport.httpClient.engine.config)
+            assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
+
+            transport.close()
+
+            withTimeout(5.seconds) { transport.httpClient.engine.coroutineContext.job.join() }
+        }
+    }
+}
+
+class OkHttpHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(OkHttp)
+
+class Apache5HttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(Apache5)
+
+class JavaHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(Java)

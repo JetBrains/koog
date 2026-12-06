@@ -1,0 +1,13 @@
+REPRO clientCredentials without scopes -> FAIL: MissingFieldException: Field 'scopes' is required for type with serial name 'ai.koog.a2a.model.ClientCredentialsOAuthFlow', but it was missing at path: $
+REPRO ListTasksResponse with defaults omitted -> FAIL: MissingFieldException: Fields [tasks, nextPageToken, totalSize] are required for type with serial name 'ai.koog.a2a.model.ListTasksResponse', but they were missing at path: $
+REPRO AgentSkill without tags -> FAIL: MissingFieldException: Field 'tags' is required for type with serial name 'ai.koog.a2a.model.AgentSkill', but it was missing at path: $
+REPRO TaskStatus with integer enum -> FAIL: JsonDecodingException: Unexpected JSON token at offset 9: Expected quotation mark '"', but had '3' instead at path: $.state
+REPRO DataPart(JsonNull) encode -> OK: {"data":null}
+REPRO DataPart null decode -> OK: DataPart(data=null, filename=null, mediaType=null, metadata=null)
+REPRO ErrorInfo foreign domain -> OK: domain=example.com, equalsA2A=true, reencoded={"reason":"QUOTA","@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"example.com"}
+REPRO GetTaskRequest historyLength as string -> OK: GetTaskRequest(id=t, historyLength=5, tenant=null)
+REPRO TaskStatus unknown enum value -> FAIL: SerializationException: ai.koog.a2a.model.TaskState does not contain element with name 'TASK_STATE_PAUSED' at path $.state
+REPRO Message metadata null -> OK: Message(messageId=m, role=ROLE_USER, parts=[], extensions=null, taskId=null, referenceTaskIds=null, contextId=null, metadata=null)
+REPRO CaseInsensitive headers equals symmetry -> OK: plain==ci:true, ci==plain:false, hash:false
+REPRO StateKey equality across types -> OK: true
+REPRO StateKey toString -> OK: ai.koog.a2a.transport.StateKey@36ebcb(name=user)

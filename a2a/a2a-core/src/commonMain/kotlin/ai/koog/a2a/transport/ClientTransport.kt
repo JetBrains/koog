@@ -56,6 +56,9 @@ public interface ClientTransport : AutoCloseable {
     /**
      * Calls [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message)
      *
+     * The returned flow is cold: each collection sends a new request. It completes when the server ends the stream,
+     * and cancelling its collection releases the connection.
+     *
      * @throws A2AException if server returned an error.
      */
     public fun sendMessageStreaming(
@@ -95,6 +98,9 @@ public interface ClientTransport : AutoCloseable {
 
     /**
      * Calls [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task)
+     *
+     * The returned flow is cold: each collection sends a new request. It completes when the server ends the stream,
+     * and cancelling its collection releases the connection.
      *
      * @throws A2AException if server returned an error.
      */

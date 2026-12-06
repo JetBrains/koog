@@ -1,0 +1,390 @@
+package ai.koog.a2a.server.jsonrpc
+
+import ai.koog.a2a.client.A2AClient
+import ai.koog.a2a.exceptions.A2AException
+import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
+import ai.koog.a2a.exceptions.ErrorInfo
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.AgentInterface
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TransportProtocol
+import ai.koog.a2a.server.A2AServer
+import ai.koog.a2a.server.AgentScript
+import ai.koog.a2a.server.FixedIdGenerator
+import ai.koog.a2a.server.ScriptedAgentExecutor
+import ai.koog.a2a.server.artifactChunk
+import ai.koog.a2a.server.statusUpdate
+import ai.koog.a2a.server.task
+import ai.koog.a2a.server.testAgentCard
+import ai.koog.a2a.server.userMessage
+import ai.koog.a2a.server.turn.IdGenerator
+import ai.koog.a2a.server.turn.UuidIdGenerator
+import ai.koog.a2a.transport.ClientCallContext
+import ai.koog.a2a.transport.RequestHandler
+import ai.koog.a2a.transport.ServerCallContext
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.RequestId
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.application.createApplicationPlugin
+import io.ktor.server.application.hooks.CallFailed
+import io.ktor.server.application.install
+import io.ktor.server.engine.ApplicationEngine
+import io.ktor.server.engine.ApplicationEngineFactory
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.request.httpMethod
+import io.ktor.server.response.ApplicationSendPipeline
+import io.ktor.server.response.respond
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import io.ktor.client.plugins.sse.SSE as ClientSSE
+import io.ktor.server.cio.CIO as ServerCIO
+import io.ktor.server.sse.SSE as ServerSSE
+
+/**
+ * INT-WIRE repros: the real A2AClient + HttpJSONRPCClientTransport against A2AServer + JSONRPCServerTransport
+ * mounted with a2aJsonRpcTransportRoute on a real engine. Each test prints its observations ("INTWIRE ...").
+ */
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.junit.jupiter.api.Timeout(60)
+class IntWireReproTest {
+    private class RecordingTransport(handler: RequestHandler) : JSONRPCServerTransport(handler) {
+        val errorCauses = CopyOnWriteArrayList<String>()
+        override fun toJSONRPCErrorResponse(e: Exception, requestId: RequestId?): JSONRPCErrorResponse {
+            errorCauses += "${e::class.qualifiedName}: ${e.message}"
+            return super.toJSONRPCErrorResponse(e, requestId)
+        }
+    }
+
+    private class ObservedServer(scripts: Map<String, AgentScript>, idGenerator: IdGenerator) : A2AServer(
+        agentExecutor = ScriptedAgentExecutor(scripts),
+        agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+        idGenerator = idGenerator,
+    ) {
+        val streamCompletions = CopyOnWriteArrayList<String>()
+        val streamEnded = CompletableDeferred<Unit>()
+        override fun onSendMessageStreaming(request: SendMessageRequest, ctx: ServerCallContext): Flow<Event> =
+            super.onSendMessageStreaming(request, ctx).onCompletion {
+                streamCompletions += it?.let { c -> c::class.qualifiedName } ?: "normal"
+                streamEnded.complete(Unit)
+            }
+    }
+
+    private class Env(
+        val engine: EmbeddedServer<*, *>,
+        val url: String,
+        val server: ObservedServer,
+        val transport: RecordingTransport,
+        val posts: AtomicInteger,
+        val sends: CopyOnWriteArrayList<String>,
+        val callFailures: CopyOnWriteArrayList<String>,
+        val tenants: CopyOnWriteArrayList<String?>,
+    )
+
+    private val envs = mutableListOf<Env>()
+    private val clients = mutableListOf<HttpClient>()
+
+    private suspend fun <TEngine : ApplicationEngine, TConfiguration : ApplicationEngine.Configuration> start(
+        engineFactory: ApplicationEngineFactory<TEngine, TConfiguration>,
+        scripts: Map<String, AgentScript>,
+        heartbeat: Duration? = null,
+        idGenerator: IdGenerator = FixedIdGenerator(),
+    ): Env {
+        val port = ServerSocket(0).use { it.localPort }
+        val server = ObservedServer(scripts, idGenerator)
+        val transport = RecordingTransport(server)
+        val posts = AtomicInteger()
+        val sends = CopyOnWriteArrayList<String>()
+        val failures = CopyOnWriteArrayList<String>()
+        val tenants = CopyOnWriteArrayList<String?>()
+        val engine = embeddedServer(engineFactory, port = port) {
+            install(ServerSSE)
+            install(
+                createApplicationPlugin("IntWireRecorder") {
+                    on(CallFailed) { _, cause -> failures += "${cause::class.qualifiedName}: ${cause.message}" }
+                }
+            )
+            sendPipeline.intercept(ApplicationSendPipeline.Before) { sends += subject::class.simpleName ?: "?" }
+            routing {
+                intercept(ApplicationCallPipeline.Plugins) {
+                    if (call.request.httpMethod.value == "POST") posts.incrementAndGet()
+                    if (call.request.headers["X-Deny"] != null) {
+                        call.respond(HttpStatusCode.Unauthorized, "denied")
+                        finish()
+                    }
+                }
+                a2aJsonRpcTransportRoute("/a2a", transport, heartbeat) { ctx -> tenants += ctx.tenant; ctx }
+            }
+        }
+        engine.startSuspend(wait = false)
+        return Env(engine, "http://localhost:$port/a2a", server, transport, posts, sends, failures, tenants).also { envs += it }
+    }
+
+    private fun httpClient(block: io.ktor.client.HttpClientConfig<*>.() -> Unit = {}) =
+        HttpClient(CIO, block).also { clients += it }
+
+    private fun a2aClient(env: Env, base: HttpClient, card: ai.koog.a2a.model.AgentCard = testAgentCard(AgentCapabilities(streaming = true))) =
+        A2AClient(card, HttpJSONRPCClientTransport(env.url, base))
+
+    @AfterTest
+    fun tearDown(): Unit = runBlocking {
+        envs.forEach { it.engine.stopSuspend(100, 500) }
+        clients.forEach { it.close() }
+    }
+
+    private fun report(name: String, env: Env, extra: String = "") {
+        println(
+            "INTWIRE $name: transportErrorCauses=${env.transport.errorCauses} sends=${env.sends} " +
+                "callFailures=${env.callFailures} streamCompletions=${env.server.streamCompletions} posts=${env.posts.get()} $extra"
+        )
+    }
+
+    /** Disconnect mid-stream (collector takes the first event), no heartbeat; the agent keeps sending afterwards. */
+    private fun disconnectMidStream(engineFactory: ApplicationEngineFactory<*, *>, name: String) = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val agentDone = CompletableDeferred<Unit>()
+        @Suppress("UNCHECKED_CAST")
+        val env = start(
+            engineFactory as ApplicationEngineFactory<ApplicationEngine, ApplicationEngine.Configuration>,
+            mapOf(
+                "stream" to AgentScript { _, p ->
+                    p.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+                    gate.await()
+                    repeat(50) { p.sendTaskEvent(artifactChunk("x".repeat(16 * 1024))) }
+                    p.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED))
+                    agentDone.complete(Unit)
+                }
+            ),
+        )
+        withContext(Dispatchers.Default) {
+            val client = a2aClient(env, httpClient())
+            val first = client.sendMessageStreaming(SendMessageRequest(userMessage("stream"))).first()
+            gate.complete(Unit)
+            withTimeoutOrNull(10.seconds) { agentDone.await() }
+            withTimeoutOrNull(5.seconds) { env.server.streamEnded.await() }
+            delay(500.milliseconds)
+            val finalState = client.getTask(GetTaskRequest("task-1")).status.state
+            report(name, env, "first=${first::class.simpleName} agentDone=${agentDone.isCompleted} finalTaskState=$finalState")
+        }
+    }
+
+    @Test
+    fun testDisconnectMidStreamNetty() = disconnectMidStream(Netty, "disconnectMidStream[Netty]")
+
+    @Test
+    fun testDisconnectMidStreamCio() = disconnectMidStream(ServerCIO, "disconnectMidStream[CIO]")
+
+    /** Collector cancelled before the first event (no response headers yet); heartbeat on, so a closed client would be noticed. */
+    @Test
+    fun testCancelBeforeHeaders() = runBlocking {
+        for (cancelBeforeHeaders in listOf(true, false)) {
+            val gate = CompletableDeferred<Unit>()
+            val hold = CompletableDeferred<Unit>()
+            val env = start(
+                Netty,
+                mapOf(
+                    "slow" to AgentScript { _, p ->
+                        gate.await()
+                        p.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+                        hold.await()
+                        p.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED))
+                    }
+                ),
+                heartbeat = 50.milliseconds,
+            )
+            withContext(Dispatchers.Default) {
+                val client = a2aClient(env, httpClient())
+                val flow = client.sendMessageStreaming(SendMessageRequest(userMessage("slow")))
+                if (cancelBeforeHeaders) {
+                    val result = withTimeoutOrNull(300.milliseconds) { flow.toList() }
+                    gate.complete(Unit)
+                    println("INTWIRE cancelBeforeHeaders: collector result=$result")
+                } else {
+                    gate.complete(Unit)
+                    flow.first()
+                }
+                val ended = withTimeoutOrNull(3.seconds) { env.server.streamEnded.await() } != null
+                report("cancelBeforeHeaders=$cancelBeforeHeaders", env, "serverStreamEndedWithin3s=$ended")
+                hold.complete(Unit)
+                delay(200.milliseconds)
+            }
+            env.engine.stopSuspend(100, 500)
+            envs -= env
+        }
+    }
+
+    private val quickScripts = mapOf(
+        "hi" to AgentScript { ctx, p ->
+            p.sendTaskEvent(task(TaskState.TASK_STATE_WORKING, taskId = ctx.taskId, contextId = ctx.contextId))
+            p.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED, taskId = ctx.taskId, contextId = ctx.contextId))
+        }
+    )
+
+    /** A shared base client with SSE reconnection enabled (for some other SSE use). */
+    @Test
+    fun testBaseClientSseReconnection() = runBlocking {
+        val env = start(Netty, quickScripts, idGenerator = UuidIdGenerator)
+        withContext(Dispatchers.Default) {
+            val base = httpClient {
+                install(ClientSSE) {
+                    maxReconnectionAttempts = 2
+                    reconnectionTime = 50.milliseconds
+                }
+            }
+            val events = mutableListOf<Event>()
+            val completed = withTimeoutOrNull(3.seconds) {
+                a2aClient(env, base).sendMessageStreaming(SendMessageRequest(userMessage("hi"))).collect { events += it }
+            } != null
+            report("baseClientSseReconnection", env, "flowCompleted=$completed events=${events.size}")
+        }
+    }
+
+    /** A base client that shows SSE comments, against a server with heartbeats. */
+    @Test
+    fun testBaseClientShowCommentEvents() = runBlocking {
+        val env = start(
+            Netty,
+            mapOf(
+                "hi" to AgentScript { _, p ->
+                    p.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+                    delay(300.milliseconds)
+                    p.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED))
+                }
+            ),
+            heartbeat = 50.milliseconds,
+        )
+        withContext(Dispatchers.Default) {
+            val base = httpClient { install(ClientSSE) { showCommentEvents() } }
+            val result = runCatching { a2aClient(env, base).sendMessageStreaming(SendMessageRequest(userMessage("hi"))).toList() }
+            report("baseClientShowCommentEvents", env, "result=${result.map { it.size }.exceptionOrNull()?.let { "${it::class.qualifiedName}: ${it.message}" } ?: result.getOrNull()?.size}")
+        }
+    }
+
+    /** The documented base client: ContentNegotiation { json() } with the default Json. */
+    @Test
+    fun testBaseClientDefaultJsonConverter() = runBlocking {
+        val env = start(Netty, quickScripts)
+        withContext(Dispatchers.Default) {
+            val base = httpClient { install(ContentNegotiation) { json() } }
+            val client = a2aClient(env, base)
+            val unary = runCatching { client.sendMessage(SendMessageRequest(userMessage("hi"))) }
+            val get = runCatching { client.getTask(GetTaskRequest("task-1")) }
+            val missing = runCatching { client.getTask(GetTaskRequest("missing")) }
+            report(
+                "baseClientDefaultJsonConverter", env,
+                "unary=${unary.exceptionOrNull() ?: "ok"} get=${get.exceptionOrNull() ?: "ok"} missing=${missing.exceptionOrNull()?.let { it::class.simpleName }}"
+            )
+        }
+    }
+
+    /** Errors raised by the agent before its first event: raw non-A2A messages, custom ErrorInfo details. */
+    @Test
+    fun testErrorRoundTrip() = runBlocking {
+        val env = start(
+            Netty,
+            mapOf(
+                "boom" to AgentScript { _, _ -> error("connect to db-prod-3:5432 as svc_user failed") },
+                "custom" to AgentScript { _, _ ->
+                    throw A2AUnsupportedOperationException("nope", details = listOf(ErrorInfo("MY_REASON", mapOf("k" to "v"))))
+                },
+            ),
+        )
+        withContext(Dispatchers.Default) {
+            val client = a2aClient(env, httpClient())
+            fun describe(e: Throwable?) = when (e) {
+                is A2AException -> "${e::class.simpleName}(code=${e.errorCode}, message='${e.message}', reason=${e.reason}, details=${e.details.map { if (it is ErrorInfo) "ErrorInfo(${it.reason},${it.domain},${it.metadata})" else it.toString() }})"
+                null -> "no error"
+                else -> "${e::class.qualifiedName}: ${e.message}"
+            }
+            for (text in listOf("boom", "custom")) {
+                val unary = runCatching { client.sendMessage(SendMessageRequest(userMessage(text, messageId = "u-$text"))) }.exceptionOrNull()
+                val streaming = runCatching { client.sendMessageStreaming(SendMessageRequest(userMessage(text, messageId = "s-$text"))).toList() }.exceptionOrNull()
+                println("INTWIRE errorRoundTrip[$text]: unary=${describe(unary)} | streaming=${describe(streaming)}")
+            }
+            report("errorRoundTrip", env)
+        }
+    }
+
+    /** A gateway/auth plugin answering 401 before the A2A route. */
+    @Test
+    fun testNon2xxStatus() = runBlocking {
+        val env = start(Netty, quickScripts)
+        withContext(Dispatchers.Default) {
+            val client = a2aClient(env, httpClient())
+            val deny = ClientCallContext(headers = mapOf("X-Deny" to listOf("1")))
+            val unary = runCatching { client.getTask(GetTaskRequest("task-1"), deny) }.exceptionOrNull()
+            val streaming = runCatching { client.sendMessageStreaming(SendMessageRequest(userMessage("hi")), deny).toList() }.exceptionOrNull()
+            println("INTWIRE non2xx: unary=${unary?.let { it::class.qualifiedName }} | streaming=${streaming?.let { it::class.qualifiedName }}: ${streaming?.message}")
+        }
+    }
+
+    /** Tenant "" declared in the card vs no tenant. */
+    @Test
+    fun testEmptyTenant() = runBlocking {
+        val env = start(Netty, quickScripts)
+        withContext(Dispatchers.Default) {
+            val base = httpClient()
+            fun card(tenant: String?) = testAgentCard(AgentCapabilities(streaming = true)).copy(
+                supportedInterfaces = listOf(AgentInterface(url = env.url, protocolBinding = TransportProtocol.JSONRPC, protocolVersion = "1.0", tenant = tenant))
+            )
+            runCatching { a2aClient(env, base, card("")).getTask(GetTaskRequest("x")) }
+            runCatching { a2aClient(env, base, card(null)).getTask(GetTaskRequest("x")) }
+            println("INTWIRE emptyTenant: server tenants=${env.tenants.map { it?.let { t -> "'$t'" } }}")
+        }
+    }
+
+    /** Two A2AClients sharing one base HttpClient; closing one. */
+    @Test
+    fun testSharedBaseClientClose() = runBlocking {
+        val env = start(Netty, quickScripts, idGenerator = UuidIdGenerator)
+        withContext(Dispatchers.Default) {
+            for ((name, base) in listOf("CIO" to HttpClient(CIO), "OkHttp" to HttpClient(OkHttp))) {
+                val first = a2aClient(env, base)
+                val second = a2aClient(env, base)
+                runCatching { first.getTask(GetTaskRequest("missing")) }
+                first.close()
+                val after = runCatching { second.getTask(GetTaskRequest("missing")) }.exceptionOrNull()
+                val afterStream = runCatching { second.sendMessageStreaming(SendMessageRequest(userMessage("hi", messageId = "m-$name"))).toList().size }
+                println(
+                    "INTWIRE sharedBaseClientClose[$name]: second.getTask after first.close -> " +
+                        "${if (after is A2ATaskNotFoundException) "TaskNotFound (works)" else after?.let { "${it::class.qualifiedName}: ${it.message}" }}; " +
+                        "stream -> ${afterStream.getOrNull() ?: afterStream.exceptionOrNull()?.let { "${it::class.qualifiedName}: ${it.message}" }}"
+                )
+                second.close()
+                base.close()
+            }
+        }
+    }
+}

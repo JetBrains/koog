@@ -1,0 +1,74 @@
+package ai.koog.a2a.server
+
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.SendMessageConfiguration
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
+import ai.koog.a2a.server.notifications.GatedPushNotificationSender
+import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
+import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
+import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class SrvApiReproTest {
+    private val completeScript = AgentScript { _, processor ->
+        processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+        processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED))
+    }
+
+    /** SRV-API: historyLength=0 is not applied to the Task events of a streaming SendMessage for a new task. */
+    @Test
+    fun testStreamingNewTaskIgnoresHistoryLength() = runTest(timeout = TEST_TIMEOUT) {
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(mapOf("go" to completeScript)),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+            taskStorage = InMemoryTaskStorage(),
+            idGenerator = FixedIdGenerator(),
+            coroutineScope = backgroundScope,
+        )
+
+        val events = server.onSendMessageStreaming(request("go", historyLength = 0), ctx).toList()
+        val firstTask = events.first() as Task
+
+        // Observed: the user message is in the history although the client asked for none.
+        assertEquals(1, firstTask.history?.size)
+    }
+
+    /**
+     * SRV-API: overriding storageIfPushNotificationSupported (e.g. to enable push without declaring it on the card)
+     * affects the CRUD operations only; inline configs are still silently ignored.
+     */
+    @Test
+    fun testOverriddenPushSupportCheckIsNotUsedForInlineConfigs() = runTest(timeout = TEST_TIMEOUT) {
+        val pushStorage = InMemoryPushNotificationConfigStorage()
+        val server = object : A2AServer(
+            agentExecutor = ScriptedAgentExecutor(mapOf("go" to completeScript)),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true, pushNotifications = false)),
+            taskStorage = InMemoryTaskStorage(),
+            pushConfigStorage = pushStorage,
+            pushSender = GatedPushNotificationSender(),
+            idGenerator = FixedIdGenerator(),
+            coroutineScope = backgroundScope,
+        ) {
+            override fun storageIfPushNotificationSupported(): PushNotificationConfigStorage = pushStorage
+        }
+
+        val request = SendMessageRequest(
+            message = userMessage("go"),
+            configuration = SendMessageConfiguration(
+                taskPushNotificationConfig = TaskPushNotificationConfig(url = "http://localhost/hook"),
+            ),
+        )
+        server.onSendMessage(request, ctx)
+
+        val configs = server.onListTaskPushNotificationConfigs(ListTaskPushNotificationConfigsRequest(taskId = TASK_ID), ctx)
+        // Observed: the inline config was dropped, while CRUD works through the overridden check.
+        assertEquals(0, configs.configs.size)
+    }
+}

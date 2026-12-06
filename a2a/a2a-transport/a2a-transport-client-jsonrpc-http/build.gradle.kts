@@ -15,8 +15,7 @@ kotlin {
                 api(libs.kotlinx.serialization.json)
                 api(libs.kotlinx.coroutines.core)
                 api(libs.ktor.client.core)
-                api(libs.ktor.client.content.negotiation)
-                api(libs.ktor.serialization.kotlinx.json)
+                implementation(libs.jetbrains.annotations)
                 implementation(libs.oshai.kotlin.logging)
             }
         }
@@ -32,7 +31,12 @@ kotlin {
             dependencies {
                 implementation(kotlin("test-junit5"))
                 implementation(libs.ktor.client.cio)
-                implementation(libs.ktor.server.test.host)
+                implementation(libs.ktor.client.okhttp)
+                implementation(libs.ktor.client.apache5)
+                implementation(libs.ktor.client.java)
+                implementation(libs.ktor.server.cio)
+                implementation(libs.ktor.client.content.negotiation)
+                implementation(libs.ktor.serialization.kotlinx.json)
                 runtimeOnly(libs.logback.classic)
             }
         }

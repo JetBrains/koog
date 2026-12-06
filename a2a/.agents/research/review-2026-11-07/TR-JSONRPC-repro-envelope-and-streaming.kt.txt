@@ -1,0 +1,182 @@
+package ai.koog.a2a.transport.jsonrpc
+
+import ai.koog.a2a.consts.A2AHeaders
+import ai.koog.a2a.exceptions.A2AErrorCodes
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.model.Task
+import ai.koog.a2a.transport.A2AMethod
+import ai.koog.a2a.transport.RequestHandler
+import ai.koog.a2a.transport.ServerCallContext
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+
+class TrJsonRpcReproTest {
+    private val v1Ctx = ServerCallContext(mapOf(A2AHeaders.A2A_VERSION to listOf("1.0")))
+
+    private suspend fun errorFor(raw: String, handler: RequestHandler = MockRequestHandler): List<JSONRPCResponse> {
+        val responses = mutableListOf<JSONRPCResponse>()
+        JSONRPCServerTransport(handler).handleRequest(raw, v1Ctx, { responses += it }, { error("no stream expected") })
+        return responses
+    }
+
+    private fun code(responses: List<JSONRPCResponse>) = assertIs<JSONRPCErrorResponse>(responses.single()).error.code
+
+    // R1: a failure of respondStreaming after the stream started is answered with a second, plain response
+    @Test
+    fun testRespondStreamingFailureLeadsToSecondRespond() = runTest {
+        val responses = mutableListOf<JSONRPCResponse>()
+        var streamedCount = 0
+        JSONRPCServerTransport(MockRequestHandler).handleRequest(
+            requestRaw = """{"jsonrpc":"2.0","id":1,"method":"${A2AMethod.SubscribeToTask.value}","params":{"id":"t"}}""",
+            ctx = v1Ctx,
+            respond = { responses += it },
+            respondStreaming = { flow ->
+                flow.collect {
+                    streamedCount++
+                    throw IllegalStateException("client went away") // e.g. an I/O failure writing the SSE event
+                }
+            },
+        )
+        assertEquals(1, streamedCount)
+        // respond is called after the stream has already been started
+        assertEquals(A2AErrorCodes.INTERNAL_ERROR, code(responses))
+    }
+
+    // R2: a non-primitive `jsonrpc` is an internal error instead of Invalid Request
+    @Test
+    fun testJsonrpcObjectIsInternalError() = runTest {
+        val r = errorFor("""{"jsonrpc":{},"id":1,"method":"GetTask","params":{"id":"t"}}""")
+        assertEquals(A2AErrorCodes.INTERNAL_ERROR, code(r))
+    }
+
+    // R3: a numeric `jsonrpc` 2.0 is accepted
+    @Test
+    fun testJsonrpcNumberIsAccepted() = runTest {
+        val r = errorFor("""{"jsonrpc":2.0,"id":1,"method":"GetTask","params":{"id":"t"}}""")
+        assertIs<JSONRPCSuccessResponse>(r.single())
+    }
+
+    // R4: valid JSON that is not an object (batch, scalar) is Parse error instead of Invalid Request
+    @Test
+    fun testArrayAndScalarBodiesAreParseError() = runTest {
+        assertEquals(A2AErrorCodes.PARSE_ERROR, code(errorFor("""[{"jsonrpc":"2.0","id":1,"method":"GetTask"}]""")))
+        assertEquals(A2AErrorCodes.PARSE_ERROR, code(errorFor("""[]""")))
+        assertEquals(A2AErrorCodes.PARSE_ERROR, code(errorFor("\"x\"")))
+    }
+
+    // R5: explicit null params is Invalid Params, though missing params is accepted
+    @Test
+    fun testNullParamsIsInvalidParams() = runTest {
+        assertEquals(
+            A2AErrorCodes.INVALID_PARAMS,
+            code(errorFor("""{"jsonrpc":"2.0","id":1,"method":"GetExtendedAgentCard","params":null}"""))
+        )
+    }
+
+    // R6: null id and missing id (notification) are Invalid Request; unknown method wins over missing id
+    @Test
+    fun testIdHandling() = runTest {
+        val nullId = errorFor("""{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":"t"}}""")
+        assertEquals(A2AErrorCodes.INVALID_REQUEST, code(nullId))
+        val noId = errorFor("""{"jsonrpc":"2.0","method":"GetTask","params":{"id":"t"}}""")
+        assertEquals(A2AErrorCodes.INVALID_REQUEST, code(noId))
+        val noIdUnknownMethod = errorFor("""{"jsonrpc":"2.0","method":"Nope"}""")
+        assertEquals(A2AErrorCodes.METHOD_NOT_FOUND, code(noIdUnknownMethod))
+        val wrongVersionUnknownMethod = errorFor("""{"jsonrpc":"1.0","id":1,"method":"Nope"}""")
+        assertEquals(A2AErrorCodes.METHOD_NOT_FOUND, code(wrongVersionUnknownMethod))
+    }
+
+    // R7: respondStreaming that returns without collecting makes handleRequest hang
+    @Test
+    fun testUncollectedStreamHangs() = runTest {
+        val done = withTimeoutOrNull(5_000) {
+            JSONRPCServerTransport(MockRequestHandler).handleRequest(
+                requestRaw = """{"jsonrpc":"2.0","id":1,"method":"${A2AMethod.SubscribeToTask.value}","params":{"id":"t"}}""",
+                ctx = v1Ctx,
+                respond = {},
+                respondStreaming = { /* drop the flow */ },
+            )
+            true
+        }
+        assertNull(done)
+    }
+
+    private suspend fun earlyStop(stopAfter: Int): Pair<Boolean?, Boolean> {
+        val cancelled = CompletableDeferred<Unit>()
+        val handler = object : RequestHandler by MockRequestHandler {
+            override fun onSubscribeToTask(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> = flow {
+                try {
+                    emit(MockRequestHandler.taskGet)
+                    emit(MockRequestHandler.taskGet)
+                    emit(MockRequestHandler.taskGet)
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        val returned = withTimeoutOrNull(5_000) {
+            JSONRPCServerTransport(handler).handleRequest(
+                requestRaw = """{"jsonrpc":"2.0","id":1,"method":"${A2AMethod.SubscribeToTask.value}","params":{"id":"t"}}""",
+                ctx = v1Ctx,
+                respond = {},
+                respondStreaming = { it.take(stopAfter).collect {} },
+            )
+            true
+        }
+        return returned to cancelled.isCompleted
+    }
+
+    // R8: stopping the collection after the FIRST event hangs handleRequest and never cancels the handler flow;
+    // stopping after the second one works, as emitAll consumes the channel
+    @Test
+    fun testEarlyStopAfterFirstEventHangs() = runTest {
+        assertNull(earlyStop(1).first) // the handler flow is only cancelled by the timeout here
+        assertEquals(true to true, earlyStop(2))
+    }
+
+    // R9: an empty `tenant` string becomes the empty-string tenant, not "no tenant"
+    @Test
+    fun testEmptyTenantIsKept() = runTest {
+        var seen: String? = "unset"
+        val handler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task {
+                seen = ctx.tenant
+                return MockRequestHandler.taskGet
+            }
+        }
+        errorFor("""{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"t","tenant":""}}""", handler)
+        assertEquals("", seen)
+    }
+
+    // R10: params decoding errors on streaming methods escape onRequestStreaming instead of becoming a flow element
+    @Test
+    fun testStreamingParamsErrorIsThrownEagerly() = runTest {
+        val transport = object : JSONRPCServerTransport(MockRequestHandler) {
+            fun stream(raw: ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest) = onRequestStreaming(raw, v1Ctx)
+        }
+        val bad = ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest(
+            id = ai.koog.a2a.transport.jsonrpc.model.RequestId.NumberId(1),
+            method = A2AMethod.SubscribeToTask.value,
+            params = kotlinx.serialization.json.buildJsonObject { put("id", kotlinx.serialization.json.JsonPrimitive(1)) },
+            jsonrpc = "2.0",
+        )
+        val thrown = runCatching { transport.stream(bad) }.exceptionOrNull()
+        assertIs<ai.koog.a2a.exceptions.A2AInvalidParamsException>(thrown)
+    }
+}

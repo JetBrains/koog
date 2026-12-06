@@ -1,0 +1,202 @@
+package ai.koog.a2a.server
+
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.TaskEvent
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatusUpdateEvent
+import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import ai.koog.a2a.server.tasks.TaskStorage
+import ai.koog.a2a.transport.ServerCallContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+class IntFlowsReproTest {
+    private val storage = InMemoryTaskStorage()
+
+    /** Completes [completedPersisted] once a COMPLETED status update has been written. */
+    private class NotifyingStorage(private val delegate: TaskStorage) : TaskStorage by delegate {
+        val completedPersisted = CompletableDeferred<Unit>()
+
+        override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+            delegate.update(event, callContext)
+            if (event is TaskStatusUpdateEvent && event.status.state == TaskState.TASK_STATE_COMPLETED) {
+                completedPersisted.complete(Unit)
+            }
+        }
+    }
+
+    private fun server(
+        executor: ScriptedAgentExecutor,
+        scope: kotlinx.coroutines.CoroutineScope,
+        taskStorage: TaskStorage = storage,
+        streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
+    ) = A2AServer(
+        agentExecutor = executor,
+        agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+        taskStorage = taskStorage,
+        idGenerator = FixedIdGenerator(messageId = "generated"),
+        coroutineScope = scope,
+        streamDelivery = streamDelivery,
+    )
+
+    /**
+     * The agent reaches COMPLETED right as CancelTask runs; its COMPLETED is persisted but its fan-out is stuck on a
+     * slow subscriber. The canonical executor cancel (TCK SUT, TestAgentExecutor: `agentJob?.cancelAndJoin()` then
+     * `sendTaskEvent(CANCELED)`) interrupts that fan-out, the processor stays open, and CANCELED overwrites COMPLETED:
+     * CancelTask "succeeds" on a task that had already completed.
+     */
+    @Test
+    fun reproCancelOverwritesCompletedAfterInterruptedTerminalFanOut() = runTest(timeout = TEST_TIMEOUT) {
+        val notifying = NotifyingStorage(storage)
+        val started = CompletableDeferred<Unit>()
+        val finishNow = CompletableDeferred<Unit>()
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            finishNow.await()
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null))
+        }
+        val canonicalCancel = CancelHandler { processor, agentJob ->
+            // The agent finishes while the cancellation is being handled.
+            finishNow.complete(Unit)
+            notifying.completedPersisted.await()
+            delay(1.seconds) // let the agent's fan-out reach the stuck subscriber
+            agentJob?.cancelAndJoin()
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_CANCELED, "canceled by executor"))
+        }
+        val server = server(
+            ScriptedAgentExecutor(mapOf("run" to script), canonicalCancel),
+            backgroundScope,
+            taskStorage = notifying,
+            streamDelivery = StreamDeliveryConfig.Suspend(),
+        )
+
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+        // A live but slow SubscribeToTask client: takes the snapshot, then stops reading.
+        val slow = subscribe(server) { awaitCancellation() }
+        slow.firstEvent.await()
+
+        val cancelResult = server.onCancelTask(CancelTaskRequest(TASK_ID), ctx)
+        response.await()
+        slow.job.cancelAndJoin()
+
+        // COMPLETED was persisted first, yet CancelTask reports success and the stored task is now CANCELED.
+        assertEquals(TaskState.TASK_STATE_CANCELED, cancelResult.status.state)
+        assertEquals(TaskState.TASK_STATE_CANCELED, assertNotNull(storage.read(TASK_ID)).status.state)
+    }
+
+    /**
+     * An executor cancel that stops the agent and then fails leaves the task in WORKING forever: the agent's job was
+     * cancelled, so the turn counts as Completed and the server never marks the task failed or canceled. (Python marks
+     * it FAILED in this case.)
+     */
+    @Test
+    fun reproFailedExecutorCancelOrphansWorkingTask() = runTest(timeout = TEST_TIMEOUT) {
+        val started = CompletableDeferred<Unit>()
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val failingCancel = CancelHandler { _, agentJob ->
+            agentJob?.cancelAndJoin()
+            throw IllegalStateException("cleanup failed")
+        }
+        val server = server(ScriptedAgentExecutor(mapOf("run" to script), failingCancel), backgroundScope)
+
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+
+        val cancelFailure = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }.exceptionOrNull()
+        val blockingResult = response.await()
+        advanceUntilIdle()
+
+        assertTrue(cancelFailure is IllegalStateException)
+        // The blocking SendMessage returns the task in WORKING, and the task stays WORKING with no agent behind it.
+        assertEquals(TaskState.TASK_STATE_WORKING, (blockingResult as ai.koog.a2a.model.Task).status.state)
+        assertEquals(TaskState.TASK_STATE_WORKING, assertNotNull(storage.read(TASK_ID)).status.state)
+    }
+
+    /** A streaming requester that goes away mid-stream detaches; the agent goes on and the task completes. */
+    @Test
+    fun reproStreamingRequesterDisconnectLeavesTurnRunning() = runTest(timeout = TEST_TIMEOUT) {
+        val proceed = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            proceed.await()
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, "step"))
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null))
+            finished.complete(Unit)
+        }
+        val server = server(ScriptedAgentExecutor(mapOf("run" to script)), backgroundScope)
+
+        val first: List<Event> = server.onSendMessageStreaming(request("run"), ctx).take(1).toList()
+        proceed.complete(Unit)
+        finished.await()
+
+        assertEquals(1, first.size)
+        assertEquals(TaskState.TASK_STATE_COMPLETED, assertNotNull(storage.read(TASK_ID)).status.state)
+    }
+
+    /**
+     * SRV-MSG-01 fix direction: the agent receives the client's message as sent, so its ids are null when the client
+     * left them out, while the server knows them. Shown here for a follow-up that sets only taskId.
+     */
+    @Test
+    fun reproAgentSeesFollowUpMessageWithoutContextId() = runTest(timeout = TEST_TIMEOUT) {
+        val seen = mutableListOf<SendMessageRequest>()
+        val script = AgentScript { context, processor ->
+            seen += context.params
+            if (context.task == null) {
+                processor.sendTaskEvent(task(TaskState.TASK_STATE_INPUT_REQUIRED))
+            } else {
+                processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null))
+            }
+        }
+        val server = server(ScriptedAgentExecutor(mapOf("a" to script, "b" to script)), backgroundScope)
+
+        server.onSendMessage(request("a"), ctx)
+        server.onSendMessage(request("b", taskId = TASK_ID, contextId = null), ctx)
+
+        assertEquals(null, seen[1].message.contextId)
+        // ... while the stored history has the stamped message.
+        val history = assertNotNull(storage.read(TASK_ID)).history.orEmpty()
+        assertEquals(CONTEXT_ID, history.last { it.messageId == "user-b" }.contextId)
+    }
+
+    /**
+     * A generated task id that collides with an existing (here COMPLETED) task is not detected: the "new" turn's Task is
+     * ignored and its status updates are applied to the terminal task.
+     */
+    @Test
+    fun reproTaskIdCollisionUpdatesExistingTerminalTask() = runTest(timeout = TEST_TIMEOUT) {
+        storage.update(task(TaskState.TASK_STATE_COMPLETED), ctx)
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED))
+            processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, "reopened"))
+        }
+        val server = server(ScriptedAgentExecutor(mapOf("x" to script)), backgroundScope)
+
+        // FixedIdGenerator always returns TASK_ID for a new task.
+        server.onSendMessage(request("x"), ctx)
+
+        assertEquals(TaskState.TASK_STATE_WORKING, assertNotNull(storage.read(TASK_ID)).status.state)
+    }
+}

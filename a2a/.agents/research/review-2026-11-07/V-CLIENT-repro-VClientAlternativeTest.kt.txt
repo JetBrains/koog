@@ -1,0 +1,120 @@
+package ai.koog.a2a.transport.client.jsonrpc.http
+
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.sse.sse
+import io.ktor.client.request.setBody
+import io.ktor.client.request.url
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** The alternative direction: Ktor `sse {}` inside `channelFlow`, with SSE options reset per call. */
+class VClientAlternativeTest {
+    private fun altStream(base: HttpClient, url: String, bindJob: Boolean = false): Flow<String> {
+        val client = base.config { install(SSE) { maxReconnectionAttempts = 0 } }
+        return channelFlow {
+            client.sse(
+                request = {
+                    // `executionContext = Job(collectorJob)` would bind the call to the collector, but its setter is internal
+                    method = HttpMethod.Post
+                    url(url)
+                    setBody(
+                        TextContent(
+                            """{"jsonrpc":"2.0","id":"1","method":"SubscribeToTask","params":{"id":"t"}}""",
+                            ContentType.Application.Json
+                        )
+                    )
+                },
+                showCommentEvents = false,
+                showRetryEvents = false,
+            ) {
+                incoming.collect { e -> e.data?.let { send(it) } }
+            }
+        }
+    }
+
+    @Test
+    fun testAlternativeCancelBeforeHeaders(): Unit = runBlocking {
+        cancelBeforeHeaders(false)
+    }
+
+    private suspend fun cancelBeforeHeaders(bindJob: Boolean) {
+        val release = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool()
+            createContext("/") { ex ->
+                ex.requestBody.readBytes()
+                release.await(10, TimeUnit.SECONDS)
+                try {
+                    ex.responseHeaders.add("Content-Type", "text/event-stream")
+                    ex.sendResponseHeaders(200, 0)
+                    while (true) {
+                        ex.responseBody.write("data: x\n\n".toByteArray())
+                        ex.responseBody.flush()
+                        Thread.sleep(20)
+                    }
+                } catch (_: Exception) {
+                    ended.countDown()
+                }
+            }
+            start()
+        }
+        val base = HttpClient(CIO)
+        val result = withTimeoutOrNull(300.milliseconds) {
+            altStream(base, "http://127.0.0.1:${server.address.port}/", bindJob).toList()
+        }
+        assertNull(result)
+        release.countDown()
+        val streamEnded = withContext(Dispatchers.IO) { ended.await(3, TimeUnit.SECONDS) }
+        println("VCLIENT alternative cancelBeforeHeaders[CIO, bindJob=$bindJob]: serverStreamEnded=$streamEnded")
+        base.close()
+        server.stop(0)
+    }
+
+    @Test
+    fun testAlternativeTruncation(): Unit = runBlocking {
+        val ss = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread {
+            ss.accept().use { s ->
+                val input = s.getInputStream().bufferedReader()
+                while (true) {
+                    val line = input.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                val out = s.getOutputStream()
+                val event = "data: x\n\n".toByteArray()
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                out.write("${event.size.toString(16)}\r\n".toByteArray() + event + "\r\n".toByteArray())
+                out.flush()
+                Thread.sleep(100)
+            }
+            ss.close()
+        }.start()
+        val base = HttpClient(OkHttp)
+        val outcome = runCatching {
+            withTimeoutOrNull(5.seconds) { altStream(base, "http://127.0.0.1:${ss.localPort}/").toList().size }
+        }
+        println("VCLIENT alternative truncated[OkHttp, chunked-no-terminator]: outcome=$outcome")
+        base.close()
+    }
+}

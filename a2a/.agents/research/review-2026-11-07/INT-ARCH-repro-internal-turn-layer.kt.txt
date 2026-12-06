@@ -1,0 +1,30 @@
+// INT-ARCH repro: can the turn layer be closed without breaking anything in the repository?
+// Applied temporarily in the INT-ARCH worktree at d487f7b98, then reverted (git checkout -- .).
+//
+// a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/TurnManager.kt:181
+-public class TurnManager(
++internal class TurnManager(
+//
+// a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/turn/Turn.kt:32
+-public class Turn internal constructor(
++internal class Turn(
+//
+// a2a-server/src/commonMain/kotlin/ai/koog/a2a/server/A2AServer.kt:381
+-    protected val turnManager: TurnManager = TurnManager(
++    internal val turnManager: TurnManager = TurnManager(
+//
+// Attempt 1 additionally made `onSendMessageCommon` private (A2AServer.kt:477):
+-    protected open fun onSendMessageCommon(
++    private fun onSendMessageCommon(
+//
+// Command (from the worktree's koog root):
+//   JAVA_HOME=/Users/eugene/.local/share/mise/installs/java/temurin-17.0.21+9 ./gradlew \
+//     :a2a:a2a-server:compileTestKotlinJvm :a2a:test-tck:a2a-test-server-tck:compileKotlin \
+//     -Porg.gradle.java.installations.paths=/Users/eugene/.local/share/mise/installs/java/temurin-17.0.21+9 -q
+//
+// Result, attempt 1 (all four changes): main sources of a2a-server and the TCK SUT compile; the only errors are in
+//   a2a-server/src/commonTest/.../A2AServerStreamDeliveryTest.kt:64 and :69
+//   ('onSendMessageCommon' overrides nothing / is private): the one user of that protected hook is a test that wraps
+//   it with `.onEach { delay(collectorDelay) }` to simulate a slow collector.
+// Result, attempt 2 (only the three turn-layer changes): BUILD SUCCESSFUL, no errors. Every existing test of the
+//   turn layer keeps compiling, because the tests are in the same module.

@@ -49,20 +49,21 @@ class A2AClientJsonRpcIntegrationTest : BaseA2AProtocolTest() {
             baseHttpClient = httpClient
         )
 
-        val cardResolver = UrlAgentCardResolver(
+        val card = UrlAgentCardResolver(
             baseUrl = agentUrl,
             baseHttpClient = httpClient,
-        )
+        ).use { it.resolve() }
 
         client = A2AClient(
             transport = transport,
-            card = cardResolver.resolve(),
+            card = card,
         )
     }
 
     @AfterAll
     fun tearDown() {
         client.close()
+        httpClient.close()
         testA2AServer.shutdown()
     }
 

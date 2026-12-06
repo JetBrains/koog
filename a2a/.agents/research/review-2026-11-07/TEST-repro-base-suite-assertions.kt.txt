@@ -1,0 +1,32 @@
+diff --git a/a2a/a2a-test/src/jvmMain/kotlin/ai/koog/a2a/test/BaseA2AProtocolTest.kt b/a2a/a2a-test/src/jvmMain/kotlin/ai/koog/a2a/test/BaseA2AProtocolTest.kt
+index 233f60faf..de5273627 100644
+--- a/a2a/a2a-test/src/jvmMain/kotlin/ai/koog/a2a/test/BaseA2AProtocolTest.kt
++++ b/a2a/a2a-test/src/jvmMain/kotlin/ai/koog/a2a/test/BaseA2AProtocolTest.kt
+@@ -136,6 +136,8 @@ abstract class BaseA2AProtocolTest {
+             it.role shouldBe Role.ROLE_AGENT
+             it.parts shouldBe listOf(TextPart("Hello World"))
+             it.contextId shouldBe "test-context"
++            // REPRO TEST-01: a message-only reply must not reference a task
++            it.taskId shouldBe null
+         }
+     }
+ 
+@@ -225,6 +227,8 @@ abstract class BaseA2AProtocolTest {
+             task.status should { status ->
+                 status.state shouldBe TaskState.TASK_STATE_COMPLETED
+             }
++            // REPRO TEST-03: historyLength = 1 keeps only the most recent message
++            task.history.shouldNotBeNull() shouldHaveSize 1
+         }
+     }
+ 
+@@ -317,6 +321,9 @@ abstract class BaseA2AProtocolTest {
+             .toList()
+             .shouldNotBeEmpty()
+ 
++        // REPRO TEST-02: spec 3.1.6, the first event is the Task snapshot
++        events.first().shouldBeInstanceOf<Task>()
++
+         events.shouldForAll {
+             it.taskId shouldBe taskId
+             it.contextId shouldBe "test-context"

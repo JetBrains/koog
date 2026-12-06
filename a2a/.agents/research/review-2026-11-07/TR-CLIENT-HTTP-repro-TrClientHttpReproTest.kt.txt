@@ -1,0 +1,322 @@
+package ai.koog.a2a.transport.client.jsonrpc.http
+
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.Message
+import ai.koog.a2a.model.Role
+import ai.koog.a2a.model.SubscribeToTaskRequest
+import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatus
+import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
+import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.ClientEngineClosedException
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.get
+import io.ktor.http.ContentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
+import io.ktor.server.response.respondTextWriter
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+class TrClientHttpReproTest {
+    private val json = JSONRPCJson
+
+    private val streamedMessage = Message(
+        messageId = "m1",
+        role = Role.ROLE_AGENT,
+        parts = listOf(TextPart("x")),
+        taskId = "task-123",
+    )
+
+    private fun eventData(request: JSONRPCRequest): String = json.encodeToString(
+        JSONRPCSuccessResponse(
+            id = request.id,
+            result = json.encodeToJsonElement<ai.koog.a2a.model.Event>(streamedMessage),
+            jsonrpc = JSONRPC_VERSION
+        )
+    )
+
+    // TR-CLIENT-HTTP-01 (exploration): does closing the transport affect the caller-owned base client?
+    @Test
+    fun testClosingTransportClosesSharedBaseClientEngine(): Unit = runBlocking {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            val body = "ok".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val url = "http://127.0.0.1:${server.address.port}/"
+        try {
+            val base = HttpClient(CIO)
+            println("before close: " + runCatching { base.get(url).status }.let { it.getOrNull() ?: it.exceptionOrNull() })
+            HttpJSONRPCClientTransport(url, base).close()
+            delay(200.milliseconds)
+            println("after close: " + runCatching { base.get(url).status }.let { it.getOrNull() ?: it.exceptionOrNull() })
+            println("base engine job active: " + base.engine.coroutineContext[kotlinx.coroutines.Job]?.isActive)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    // TR-CLIENT-HTTP-01b: closing transport A, which shares a CIO base client with transport B, affects B's stream.
+    @Test
+    fun testClosingOneTransportAffectsSiblingStream(): Unit = runBlocking {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.createContext("/") { ex ->
+            val req = json.decodeFromString<JSONRPCRequest>(ex.requestBody.readBytes().decodeToString())
+            ex.responseHeaders.add("Content-Type", "text/event-stream")
+            ex.sendResponseHeaders(200, 0)
+            try {
+                ex.responseBody.use { out ->
+                    while (true) {
+                        out.write("data: ${eventData(req)}\n\n".toByteArray())
+                        out.flush()
+                        Thread.sleep(50)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        server.start()
+        val url = "http://127.0.0.1:${server.address.port}/"
+        try {
+            val base = HttpClient(CIO)
+            val a = HttpJSONRPCClientTransport(url, base)
+            val b = HttpJSONRPCClientTransport(url, base)
+            var count = 0
+            val outcome = runCatching {
+                withTimeoutOrNull(2.seconds) {
+                    b.subscribeToTask(SubscribeToTaskRequest(id = "t")).collect {
+                        count++
+                        if (count == 3) a.close()
+                    }
+                }
+            }
+            println("sibling stream: events=$count outcome=$outcome (null = still streaming at timeout)")
+            b.close()
+            base.close()
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    // TR-CLIENT-HTTP-01c: transport.close() does not complete the engine while the base client is open.
+    // With the default `HttpClient()` argument the base client is unreachable and never closed.
+    @Test
+    fun testTransportCloseDoesNotReleaseEngineOfDefaultBase(): Unit = runBlocking {
+        val base = HttpClient(CIO) // stands in for the default HttpClient() argument
+        val engineJob = base.engine.coroutineContext[kotlinx.coroutines.Job]!!
+        HttpJSONRPCClientTransport("http://127.0.0.1:1/", base).close()
+        delay(500.milliseconds)
+        println("engine job completed after transport.close(): ${engineJob.isCompleted}")
+        base.close()
+        withTimeoutOrNull(2.seconds) { engineJob.join() }
+        println("engine job completed after base.close(): ${engineJob.isCompleted}")
+        assertFalse(false)
+    }
+
+    // TR-CLIENT-HTTP-04 (real CIO engine): the server aborts the connection mid-stream (no terminating chunk).
+    @Test
+    fun testAbortedChunkedStreamWithCio(): Unit = runBlocking {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            val req = json.decodeFromString<JSONRPCRequest>(ex.requestBody.readBytes().decodeToString())
+            ex.responseHeaders.add("Content-Type", "text/event-stream")
+            ex.sendResponseHeaders(200, 0)
+            ex.responseBody.write("data: ${eventData(req)}\n\n".toByteArray())
+            ex.responseBody.flush()
+            Thread.sleep(100)
+            throw IllegalStateException("abort without the terminating chunk")
+        }
+        server.start()
+        val url = "http://127.0.0.1:${server.address.port}/"
+        try {
+            val transport = HttpJSONRPCClientTransport(url, HttpClient(CIO))
+            val outcome = runCatching {
+                withTimeoutOrNull(5.seconds) {
+                    transport.subscribeToTask(SubscribeToTaskRequest(id = "t")).toList().size
+                }
+            }
+            println("aborted chunked stream outcome (CIO): $outcome")
+            transport.close()
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    // TR-CLIENT-HTTP-02: cancelling the collector before response headers arrive does not cancel the HTTP call;
+    // once the server starts streaming, nobody reads or closes the session.
+    @Test
+    fun testCancelBeforeHeadersLeaksStream() = runTest {
+        testApplication {
+            val release = CompletableDeferred<Unit>()
+            val streamEnded = CompletableDeferred<Unit>()
+            val handlerEntered = CompletableDeferred<Unit>()
+
+            routing {
+                post("/a2a") {
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    handlerEntered.complete(Unit)
+                    release.await()
+                    call.respondTextWriter(ContentType.Text.EventStream) {
+                        try {
+                            while (true) {
+                                write("data: ${eventData(request)}\n\n")
+                                flush()
+                                delay(10.milliseconds)
+                            }
+                        } finally {
+                            streamEnded.complete(Unit)
+                        }
+                    }
+                }
+            }
+
+            val transport = HttpJSONRPCClientTransport("http://localhost/a2a", createClient {})
+
+            withContext(Dispatchers.Default) {
+                val result = withTimeoutOrNull(500.milliseconds) {
+                    transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+                }
+                assertNull(result) // collector gave up
+                handlerEntered.await()
+                release.complete(Unit)
+
+                val ended = withTimeoutOrNull(3.seconds) { streamEnded.await() }
+                println("stream ended after collector cancellation: ${ended != null}")
+                assertNull(ended, "expected the abandoned stream to stay open (leak)")
+            }
+
+            transport.close()
+        }
+    }
+
+    // TR-CLIENT-HTTP-03: a ContentNegotiation json() on the base client wins over JSONRPCJson for unary calls only.
+    @Test
+    fun testBaseClientJsonConverterOverridesJsonRpcJson() = runTest {
+        val task = Task(
+            id = "task-123",
+            contextId = "ctx",
+            status = TaskStatus(state = TaskState.TASK_STATE_WORKING)
+        )
+
+        testApplication {
+            routing {
+                post("/a2a") {
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    val body = buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", (request.id as ai.koog.a2a.transport.jsonrpc.model.RequestId.StringId).value)
+                        put("result", json.encodeToJsonElement(task))
+                        put("unknownTopLevel", 1)
+                    }
+                    call.respondText(body.toString(), ContentType.Application.Json)
+                }
+            }
+
+            val plain = HttpJSONRPCClientTransport("http://localhost/a2a", createClient {})
+            assertEquals(task, plain.getTask(GetTaskRequest(id = "task-123")))
+
+            val withUserJson = HttpJSONRPCClientTransport(
+                "http://localhost/a2a",
+                createClient { install(ContentNegotiation) { json() } }
+            )
+            val e = runCatching { withUserJson.getTask(GetTaskRequest(id = "task-123")) }.exceptionOrNull()
+            println("with user json(): $e")
+            assertIs<io.ktor.serialization.JsonConvertException>(e)
+
+            plain.close()
+            withUserJson.close()
+        }
+    }
+
+    // TR-CLIENT-HTTP-03b: SSE reconnection configured on the base client re-POSTs the JSON-RPC request.
+    @Test
+    fun testBaseClientSseReconnectionResendsRequest() = runTest {
+        testApplication {
+            var requests = 0
+            routing {
+                post("/a2a") {
+                    requests++
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    call.respondTextWriter(ContentType.Text.EventStream) {
+                        write("data: ${eventData(request)}\n\n")
+                        flush()
+                    }
+                }
+            }
+
+            val transport = HttpJSONRPCClientTransport(
+                "http://localhost/a2a",
+                createClient {
+                    install(io.ktor.client.plugins.sse.SSE) {
+                        maxReconnectionAttempts = 2
+                        reconnectionTime = 10.milliseconds
+                    }
+                }
+            )
+            val outcome = withContext(Dispatchers.Default) {
+                runCatching {
+                    withTimeoutOrNull(2.seconds) {
+                        transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList().size
+                    }
+                }
+            }
+            println("sse reconnection: requests=$requests outcome=$outcome")
+            transport.close()
+        }
+    }
+
+    // Exploration: server handler fails mid-stream. Does the client flow fail or complete normally?
+    @Test
+    fun testMidStreamServerFailure() = runTest {
+        testApplication {
+            routing {
+                post("/a2a") {
+                    val request = json.decodeFromString<JSONRPCRequest>(call.receiveText())
+                    println("streaming Accept headers: ${call.request.headers.getAll("Accept")}")
+                    call.respondTextWriter(ContentType.Text.EventStream) {
+                        write("data: ${eventData(request)}\n\n")
+                        flush()
+                        throw IllegalStateException("server crashed mid-stream")
+                    }
+                }
+            }
+
+            val transport = HttpJSONRPCClientTransport("http://localhost/a2a", createClient {})
+            val outcome = runCatching {
+                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+            }
+            println("mid-stream failure outcome: $outcome")
+            transport.close()
+        }
+    }
+}

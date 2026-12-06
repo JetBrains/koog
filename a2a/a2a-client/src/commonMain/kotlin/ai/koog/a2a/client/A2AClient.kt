@@ -212,6 +212,9 @@ public open class A2AClient(
         transport.deleteTaskPushNotificationConfig(request.copy(tenant = resolveTenant(request.tenant)), prepareContext(ctx))
     }
 
+    /**
+     * Closes the [transport].
+     */
     override fun close() {
         transport.close()
     }
