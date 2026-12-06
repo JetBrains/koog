@@ -148,6 +148,10 @@ public class Persistence(
                     return@interceptNodeExecutionCompleted
                 }
 
+                if (eventCtx.context.parentContext != null) {
+                    return@interceptNodeExecutionCompleted
+                }
+
                 if (config.enableAutomaticPersistence) {
                     val parent = persistence.getLatestCheckpoint(eventCtx.context.runId)
                     persistence.createCheckpointAfterNode(
