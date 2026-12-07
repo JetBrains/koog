@@ -1,7 +1,7 @@
 package ai.koog.a2a.exceptions
 
 /**
- * Object containing all A2A error codes.
+ * All A2A error codes.
  */
 @Suppress("MissingKDocForPublicAPI")
 public object A2AErrorCodes {
@@ -73,7 +73,8 @@ public sealed class A2AException(
 
     public companion object {
         /**
-         * Create appropriate [A2AException] based on the provided errorCode.
+         * Creates the [A2AException] subclass matching [errorCode], or [A2AUnknownException] for an unrecognized code.
+         *
          * Used to, e.g., restore a concrete exception type from a server response.
          */
         public fun create(
@@ -143,7 +144,8 @@ public class A2AInternalErrorException(
 ) : A2AException(message, A2AErrorCodes.INTERNAL_ERROR, details)
 
 /**
- * Reserved for implementation-defined server exceptions. A2A-specific exceptions use this range.
+ * Base class for A2A errors whose code is in the `-32099..-32000` range that JSON-RPC reserves for
+ * implementation-defined server errors.
  */
 public sealed class A2AServerException(
     message: String,
@@ -175,7 +177,7 @@ public class A2ATaskNotCancelableException(
 
 /**
  * Client attempted to use push notification features but the server agent does not support them.
- * The server's AgentCard.capabilities.pushNotifications is false.
+ * The server's `AgentCard.capabilities.pushNotifications` is false.
  */
 public class A2APushNotificationNotSupportedException(
     message: String = "Push Notification is not supported",
@@ -234,7 +236,7 @@ public class A2AVersionNotSupportedException(
 ) : A2AServerException(message, A2AErrorCodes.VERSION_NOT_SUPPORTED, details)
 
 /**
- * Server returned some unknown error code.
+ * Server returned an unknown error code.
  */
 public class A2AUnknownException(
     message: String,

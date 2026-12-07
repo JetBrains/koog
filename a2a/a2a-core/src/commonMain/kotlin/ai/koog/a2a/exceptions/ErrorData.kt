@@ -9,10 +9,9 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Error data entry identified by a `@type` key.
- * It is used in the data array in error reponses, e.g.
- * [ai.koog.a2a.transport.jsonrpc.model.JSONRPCError], as per A2A spec.
  *
- * https://a2a-protocol.org/v1.0.1/specification/#332-error-handling
+ * It is used in the data array of error responses, e.g. [ai.koog.a2a.transport.jsonrpc.model.JSONRPCError], as per the
+ * [A2A spec](https://a2a-protocol.org/v1.0.1/specification/#332-error-handling).
  */
 @Serializable(with = ErrorDataSerializer::class)
 public sealed interface ErrorData {
@@ -28,8 +27,8 @@ public sealed interface ErrorData {
 }
 
 /**
- * Representation of the Google's `ErrorInfo` gRPC object, according to A2A protocol.
- * https://github.com/googleapis/googleapis/blob/591ae025072c1608bd7b38039feeb296f640605a/google/rpc/error_details.proto#L51
+ * Representation of Google's [ErrorInfo](https://github.com/googleapis/googleapis/blob/591ae025072c1608bd7b38039feeb296f640605a/google/rpc/error_details.proto#L51)
+ * gRPC object, according to the A2A protocol.
  */
 @Serializable
 public data class ErrorInfo(
@@ -49,8 +48,8 @@ public data class ErrorInfo(
 }
 
 /**
- * Representation of the Google's `BadRequest` gRPC ojbect, according to A2A protocol.
- * https://github.com/googleapis/googleapis/blob/591ae025072c1608bd7b38039feeb296f640605a/google/rpc/error_details.proto#L236
+ * Representation of Google's [BadRequest](https://github.com/googleapis/googleapis/blob/591ae025072c1608bd7b38039feeb296f640605a/google/rpc/error_details.proto#L236)
+ * gRPC object, according to the A2A protocol.
  */
 @Serializable
 public data class BadRequest(
@@ -73,7 +72,7 @@ public data class BadRequest(
 }
 
 /**
- * Generic error data entry for all other unknown and custom error types
+ * Generic error data entry for all other unknown and custom error types.
  *
  * @property raw The original raw JSON object representing error data.
  */

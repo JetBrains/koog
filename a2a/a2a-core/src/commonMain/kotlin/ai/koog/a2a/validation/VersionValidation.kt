@@ -22,13 +22,15 @@ public fun isVersionCompatible(actualVersion: String?, requiredVersion: String?)
 }
 
 /**
- * Checks that the [requestedVersion] is one of the [supportedVersions], comparing only `Major.Minor`, see
- * [isVersionCompatible]. A null or blank [requestedVersion] is treated as [A2AVersions.VERSION_0_3], as the spec
- * requires for an empty `A2A-Version` value. Transport-independent, so any server transport can reuse it.
+ * Checks that the [requestedVersion] is one of the [supportedVersions], comparing only `Major.Minor`.
+ * A null or blank [requestedVersion] is treated as [A2AVersions.VERSION_0_3], as the spec requires for an empty
+ * `A2A-Version` value.
+ *
+ * Transport-independent, so any server transport can reuse it.
  *
  * @param requestedVersion The version requested by the client, e.g. the value of the `A2A-Version` header.
  * @param supportedVersions The versions supported by the server.
- * @throws A2AVersionNotSupportedException if the requested version is not supported.
+ * @throws A2AVersionNotSupportedException If the requested version is not supported.
  */
 public fun requireSupportedVersion(requestedVersion: String?, supportedVersions: Set<String>) {
     if (supportedVersions.none { isVersionCompatible(requestedVersion, it) }) {

@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonObject
 @Serializable(with = PartSerializer::class)
 public sealed interface Part {
     /**
-     * Filename for the file
+     * Filename for the file.
      */
     public val filename: String?
 

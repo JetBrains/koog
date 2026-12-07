@@ -1,7 +1,7 @@
 package ai.koog.a2a.consts
 
 /**
- * A2A protocol versions
+ * A2A protocol versions.
  */
 public object A2AVersions {
     /**
@@ -20,7 +20,7 @@ public object A2AVersions {
     public val SUPPORTED_VERSIONS: Set<String> = setOf(VERSION_1_0)
 
     /**
-     * Latest supported protocol version, returns one of the versions listed in the [A2AVersions]
+     * The latest protocol version supported by the SDK.
      */
     public val CURRENT_VERSION: String get() = VERSION_1_0
 }
