@@ -45,8 +45,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * processor not bound to a turn is created for.
  * @param taskExists Whether the task [taskId] already exists when the processor is created, i.e. the processor starts
  * in task mode and rejects [Message] events.
- * @param userMessage The message of the request that starts the turn, added to the task history with this turn's task
- * id and context id, see [sendTaskEvent]; `null` when the processor isn't bound to a turn.
+ * @param userMessage The message of the request that starts the turn, with this turn's task id and context id, added
+ * to the task history, see [sendTaskEvent]; `null` when the processor isn't bound to a turn.
  * @param onRejected Called with the exception of every event the processor rejects as invalid.
  * @param onPublished Called after an event is published, and when publishing fails, since the storage may have been
  * written by then. Not called for events rejected before publishing, or for an ignored [Task].
@@ -58,7 +58,7 @@ public class TurnEventProcessor internal constructor(
     private val stream: TaskEventStream,
     private val callContext: ServerCallContext,
     private val taskExists: Boolean = false,
-    userMessage: Message? = null,
+    private val userMessage: Message? = null,
     private val onRejected: (Exception) -> Unit = {},
     private val onPublished: () -> Unit = {},
 ) {
@@ -77,17 +77,15 @@ public class TurnEventProcessor internal constructor(
     }
 
     /**
-     * The user message as stored in the task history, with the ids of this turn.
-     */
-    private val storedUserMessage: Message? = userMessage?.copy(taskId = taskId, contextId = contextId)
-
-    /**
      * The user message of a follow-up turn that is not persisted yet.
      */
-    private var pendingFollowUpMessage: Message? = storedUserMessage.takeIf { taskExists }
+    private var pendingFollowUpMessage: Message? = userMessage.takeIf { taskExists }
 
     init {
         require(stream.taskId == taskId) { "Event stream of task '${stream.taskId}' can't be used for task '$taskId'" }
+        require(userMessage == null || (userMessage.taskId == taskId && userMessage.contextId == contextId)) {
+            "User message must have the turn's taskId '$taskId' and contextId '$contextId'"
+        }
     }
 
     /**
@@ -165,7 +163,7 @@ public class TurnEventProcessor internal constructor(
             stream.publish(
                 event,
                 callContext,
-                userMessage = storedUserMessage.takeUnless { taskExists },
+                userMessage = userMessage.takeUnless { taskExists },
                 followUpMessage = followUpMessage,
             )
         } catch (e: Exception) {

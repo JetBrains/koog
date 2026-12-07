@@ -8,7 +8,8 @@ import ai.koog.a2a.transport.ServerCallContext
  * The context of a SendMessage or CancelTask request, passed to the [ai.koog.a2a.server.agent.AgentExecutor].
  *
  * @property callContext The context of the call.
- * @property params The parameters of the request.
+ * @property params The parameters of the request. For SendMessage, the message carries the resolved [taskId] and
+ * [contextId], even if the client left them out.
  * @property messageStorage The message storage of [contextId], making every call for [callContext].
  * @property contextId The context ID: the existing context of the request in [params], or a newly generated ID that
  * the agent must use if it replies.

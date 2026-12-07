@@ -831,6 +831,35 @@ class A2AServerSendMessageTest {
     }
 
     @Test
+    fun testMessageWithoutIdsReachesAgentWithResolvedIdsAndCanBeSaved() = runTest(timeout = TEST_TIMEOUT) {
+        val rememberScript = AgentScript { context, processor ->
+            context.messageStorage.save(context.params.message)
+            processor.sendMessage(agentMessage("reply", taskId = null, contextId = context.contextId))
+        }
+        val server = createServer(mapOf("remember" to rememberScript))
+
+        val response = server.onSendMessage(request("remember", contextId = null), ctx)
+
+        val stamped = userMessage("remember", TASK_ID, "generated-context")
+        assertEquals(agentMessage("reply", taskId = null, contextId = "generated-context"), response)
+        assertEquals(SendMessageRequest(stamped), executed.single().params)
+        assertEquals(listOf(stamped), executed.single().messageStorage.getAll())
+    }
+
+    @Test
+    fun testFollowUpWithOnlyTaskIdReachesAgentWithContextIdOfTask() = runTest(timeout = TEST_TIMEOUT) {
+        val server = createServer(mapOf("ask" to askScript, "finish" to finishScript))
+        server.onSendMessage(request("ask"), ctx)
+
+        server.onSendMessage(request("finish", TASK_ID, contextId = null), ctx)
+
+        assertEquals(
+            listOf(SendMessageRequest(userMessage("ask", TASK_ID)), SendMessageRequest(userMessage("finish", TASK_ID))),
+            executed.map { it.params },
+        )
+    }
+
+    @Test
     fun testMismatchedContextIdRejected() = runTest(timeout = TEST_TIMEOUT) {
         val server = createServer(mapOf("ask" to askScript, "finish" to finishScript))
         server.onSendMessage(request("ask"), ctx)

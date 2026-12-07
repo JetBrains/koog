@@ -232,7 +232,7 @@ import kotlin.time.Duration
  *                     timestamp = Clock.System.now()
  *                 ),
  *                 // Optional: the server adds the user message to the task history if it is not there already
- *                 history = listOf(userMessage.copy(taskId = context.taskId)),
+ *                 history = listOf(userMessage),
  *             )
  *         )
  *
@@ -438,10 +438,10 @@ public open class A2AServer(
          * registers the event view, and starts the agent, so no event is missed. The agent gets the continued task as
          * read then.
          */
-        val turn = turnManager.startTurn(request, ctx, taskId, inlinePushConfig, viewDelivery) { task, eventProcessor ->
+        val turn = turnManager.startTurn(request, ctx, taskId, inlinePushConfig, viewDelivery) { turnRequest, task, eventProcessor ->
             val requestContext = newRequestContext(
                 ctx = ctx,
-                params = request,
+                params = turnRequest,
                 contextId = eventProcessor.contextId,
                 taskId = eventProcessor.taskId,
                 task = task,
