@@ -10,7 +10,6 @@ import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.agent.AgentExecutor
-import ai.koog.a2a.server.messages.MessageStorage
 import ai.koog.a2a.server.notifications.GatedPushNotificationSender
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.turn.RequestContext
@@ -25,8 +24,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * Which call context the server passes to the storages, and the referenced tasks it loads for the agent, checked with
- * the owner-scoped storages.
+ * Which call context the server passes to the task and push config storages, and the referenced tasks it loads for
+ * the agent, checked with the owner-scoped storages.
  */
 class A2AServerStorageContextTest {
     private lateinit var taskStorage: OwnerScopedTaskStorage
@@ -49,11 +48,6 @@ class A2AServerStorageContextTest {
     private val failScript = AgentScript { _, processor ->
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, text = null))
         error("Agent failure")
-    }
-
-    private val rememberScript = AgentScript { context, processor ->
-        context.messageStorage.save(context.params.message)
-        processor.sendMessage(agentMessage("${context.messageStorage.getAll().size}", taskId = null))
     }
 
     /**
@@ -82,15 +76,13 @@ class A2AServerStorageContextTest {
 
     private fun TestScope.createServer(
         loadReferencedTasks: Boolean = false,
-        messageStorage: MessageStorage = OwnerScopedMessageStorage(),
         pushConfigStorage: PushNotificationConfigStorage? = null,
     ) = A2AServer(
         agentExecutor = Executor(
-            mapOf("reply" to replyScript, "ask" to askScript, "fail" to failScript, "remember" to rememberScript)
+            mapOf("reply" to replyScript, "ask" to askScript, "fail" to failScript)
         ),
         agentCard = testAgentCard(AgentCapabilities(pushNotifications = pushConfigStorage != null)),
         taskStorage = taskStorage,
-        messageStorage = messageStorage,
         pushConfigStorage = pushConfigStorage,
         pushSender = pushConfigStorage?.let { GatedPushNotificationSender() },
         idGenerator = FixedIdGenerator(),
@@ -241,21 +233,6 @@ class A2AServerStorageContextTest {
         assertEquals(
             listOf(firstTurn, secondTurn, configCall).map { StorageCall("get $TASK_ID status", it) },
             taskStorage.calls.filter { it.operation.endsWith(" status") },
-        )
-    }
-
-    @Test
-    fun testAgentMessageStorageIsScopedToContextOfTurn() = runTest(timeout = TEST_TIMEOUT) {
-        val server = createServer()
-
-        val replies = listOf("alice", "bob", "alice").map { owner ->
-            server.onSendMessage(request("remember"), ownerContext(owner))
-        }
-
-        // Same context id: each owner sees only the messages saved in their own turns.
-        assertEquals(
-            listOf("1", "1", "2").map { agentMessage(it, taskId = null) },
-            replies,
         )
     }
 }

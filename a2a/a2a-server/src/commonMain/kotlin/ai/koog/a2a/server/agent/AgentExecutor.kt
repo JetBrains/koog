@@ -16,6 +16,10 @@ import kotlinx.coroutines.Deferred
 /**
  * The core logic of an agent: handles the requests of the server and publishes their events to a
  * [TurnEventProcessor].
+ *
+ * An executor can use [ai.koog.a2a.server.messages.MessageStorage] and
+ * [ai.koog.a2a.server.messages.ContextMessageStorage] as a simple pre-made message-storage abstraction, binding it
+ * itself.
  */
 public interface AgentExecutor {
     /**

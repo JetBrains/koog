@@ -22,6 +22,8 @@ import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.exceptions.InvalidEventException
 import ai.koog.a2a.server.exceptions.TaskOperationException
+import ai.koog.a2a.server.messages.ContextMessageStorage
+import ai.koog.a2a.server.messages.InMemoryMessageStorage
 import ai.koog.a2a.server.notifications.GatedPushNotificationSender
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
@@ -832,8 +834,9 @@ class A2AServerSendMessageTest {
 
     @Test
     fun testMessageWithoutIdsReachesAgentWithResolvedIdsAndCanBeSaved() = runTest(timeout = TEST_TIMEOUT) {
+        val storage = InMemoryMessageStorage()
         val rememberScript = AgentScript { context, processor ->
-            context.messageStorage.save(context.params.message)
+            ContextMessageStorage(context.contextId, context.callContext, storage).save(context.params.message)
             processor.sendMessage(agentMessage("reply", taskId = null, contextId = context.contextId))
         }
         val server = createServer(mapOf("remember" to rememberScript))
@@ -843,7 +846,7 @@ class A2AServerSendMessageTest {
         val stamped = userMessage("remember", TASK_ID, "generated-context")
         assertEquals(agentMessage("reply", taskId = null, contextId = "generated-context"), response)
         assertEquals(SendMessageRequest(stamped), executed.single().params)
-        assertEquals(listOf(stamped), executed.single().messageStorage.getAll())
+        assertEquals(listOf(stamped), storage.getByContext("generated-context", ctx))
     }
 
     @Test

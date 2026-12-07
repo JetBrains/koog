@@ -1,7 +1,6 @@
 package ai.koog.a2a.server.turn
 
 import ai.koog.a2a.model.Task
-import ai.koog.a2a.server.messages.ContextMessageStorage
 import ai.koog.a2a.transport.ServerCallContext
 
 /**
@@ -10,7 +9,6 @@ import ai.koog.a2a.transport.ServerCallContext
  * @property callContext The context of the call.
  * @property params The parameters of the request. For SendMessage, the message carries the resolved [taskId] and
  * [contextId], even if the client left them out.
- * @property messageStorage The message storage of [contextId], making every call for [callContext].
  * @property contextId The context ID: the existing context of the request in [params], or a newly generated ID that
  * the agent must use if it replies.
  * @property taskId The task ID: the existing task of the request in [params], or a newly generated ID that the agent
@@ -28,7 +26,6 @@ import ai.koog.a2a.transport.ServerCallContext
 public class RequestContext<T>(
     public val callContext: ServerCallContext,
     public val params: T,
-    public val messageStorage: ContextMessageStorage,
     public val contextId: String,
     public val taskId: String,
     public val task: Task?,
