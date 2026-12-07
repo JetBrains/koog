@@ -71,22 +71,22 @@ import kotlin.time.Duration
  * Default implementation of A2A server responsible for handling requests from A2A clients according to the
  * [A2A protocol specification](https://a2a-protocol.org/v1.0.1/specification/).
  *
- * This class provides a complete implementation of all A2A protocol methods including message sending, task management,
- * and push notifications. However, it **does not** provide any authorization, authentication, or custom validation
- * logic. For production use, you should extend this class and add your own security and business logic: checks common to
- * all operations in [checkRequest], others in the operations themselves.
+ * It implements all A2A protocol methods, including message sending, task management, and push notifications, but
+ * **does not** provide any authorization, authentication, or custom validation logic. For production use, extend this
+ * class and add your own security and business logic: checks common to all operations in [checkRequest], others in the
+ * operations themselves.
  *
- * The A2AServer orchestrates the interaction between transport layer, agent executor, and storage components:
- * - Receives requests from [RequestHandler] interface methods
- * - Delegates actual agent logic to [AgentExecutor]
- * - Delegates event processing and persisting to [TurnEventProcessor]
- * - Runs the turns of each task one at a time and delivers their events to every stream of the task
- * - Handles push notifications using [PushNotificationSender]
+ * The server orchestrates the transport layer, the agent executor, and the storages:
+ * - receives requests through the [RequestHandler] methods;
+ * - delegates the agent logic to [AgentExecutor];
+ * - delegates event processing and persisting to [TurnEventProcessor];
+ * - runs the turns of each task one at a time and delivers their events to every stream of the task;
+ * - sends push notifications using [PushNotificationSender].
  *
- * ## Production usage with authorization
+ * ### Production usage with authorization
  *
- * For production deployments, extend this class to add authorization and custom validation. You can leverage
- * [ServerCallContext.state] to pass user-defined data through the request pipeline to the [AgentExecutor]:
+ * Extend this class to add authorization and custom validation. Use [ServerCallContext.state] to pass user-defined
+ * data through the request pipeline to the [AgentExecutor]:
  *
  * ```kotlin
  * // Define your user data and state keys
@@ -169,7 +169,7 @@ import kotlin.time.Duration
  * Alternatively, scope the [TaskStorage] itself by the user in the context state: every storage call receives the
  * [ServerCallContext] of the call it is made for, see [TaskStorage].
  *
- * ## Accessing user data in AgentExecutor
+ * ### Accessing user data in AgentExecutor
  *
  * The authenticated user data passed through [ServerCallContext.state] can be accessed in your [AgentExecutor]:
  *
@@ -208,9 +208,9 @@ import kotlin.time.Duration
  * }
  * ```
  *
- * ## Complete server setup example
+ * ### Complete server setup example
  *
- * Here's a complete example of setting up and running an A2A server from scratch:
+ * Setting up and running an A2A server from scratch:
  *
  * ```kotlin
  * // 1. Create your agent executor with business logic
@@ -247,15 +247,15 @@ import kotlin.time.Duration
  *                 status = TaskStatus(
  *                     state = TaskState.TASK_STATE_COMPLETED,
  *                     message = Message(
- *                        messageId = Uuid.random().toString(),
- *                        role = Role.ROLE_AGENT,
- *                        contextId = context.contextId,
- *                        taskId = context.taskId,
- *                        parts = listOf(
- *                            TextPart("Task completed successfully!")
- *                        )
- *                    ),
- *                    timestamp = Clock.System.now()
+ *                         messageId = Uuid.random().toString(),
+ *                         role = Role.ROLE_AGENT,
+ *                         contextId = context.contextId,
+ *                         taskId = context.taskId,
+ *                         parts = listOf(
+ *                             TextPart("Task completed successfully!")
+ *                         )
+ *                     ),
+ *                     timestamp = Clock.System.now()
  *                 ),
  *             )
  *         )
@@ -284,9 +284,9 @@ import kotlin.time.Duration
  * )
  * ```
  *
- * ## Integration with existing Ktor application
+ * ### Integration with existing Ktor application
  *
- * If you have an existing Ktor application, you can integrate the A2A server as a route:
+ * In an existing Ktor application, mount the A2A server as a route:
  *
  * ```kotlin
  * val agentCard = AgentCard(...)
@@ -305,7 +305,7 @@ import kotlin.time.Duration
  *         // Your existing routes...
  *
  *         // Mount A2A JSON-RPC server transport
- *         transport.transportRoutes(this, "/a2a")
+ *         a2aJsonRpcTransportRoute("/a2a", transport)
  *
  *         // Serve agent card
  *         get("/a2a/agent-card.json") {
@@ -315,33 +315,27 @@ import kotlin.time.Duration
  * }.start(wait = true)
  * ```
  *
- * @param agentExecutor The executor containing the core agent logic
- * @param agentCard The agent card describing this agent's capabilities and metadata
- * @param agentCardExtended Optional extended agent card for authenticated requests
- * @param taskStorage Storage implementation for persisting tasks (defaults to [InMemoryTaskStorage])
- * @param messageStorage Storage implementation for persisting messages (defaults to [InMemoryMessageStorage])
- * @param pushConfigStorage Optional storage for push notification configurations (defaults to `null`). Push
- * notifications are enabled only if both it and [pushSender] are set.
- * @param pushSender Optional push notification sender implementation (defaults to `null`), see [pushConfigStorage].
- * @param idGenerator Generator for new task, context and push notification config IDs (defaults to [UuidIdGenerator])
- * @param coroutineScope Scope for managing all turns, agent jobs, event processing, etc. They run under a child
- * supervisor job of it, so it needn't be a supervisor: a failing agent doesn't cancel it.
- * [shutdown] and [cancel] cancel only that child, not the scope. Cancelling the scope from outside stops them all and
- * shuts the server down as [cancel] does.
+ * @param agentExecutor The executor containing the core agent logic.
+ * @param agentCard The agent card describing this agent's capabilities and metadata.
+ * @param agentCardExtended The extended agent card for authenticated requests, if any.
+ * @param taskStorage The storage for tasks.
+ * @param messageStorage The storage for messages.
+ * @param pushConfigStorage The storage for push notification configurations. Push notifications are enabled only if
+ * both it and [pushSender] are set.
+ * @param pushSender The push notification sender, see [pushConfigStorage].
+ * @param idGenerator The generator of the IDs of new tasks, contexts, push notification configs, and messages created
+ * by the server, e.g. the status message of a failed task.
+ * @param coroutineScope The scope of all turns, agent jobs, event processing, etc. They run under a child supervisor
+ * job of it, so it needn't be a supervisor: a failing agent doesn't cancel it. [shutdown] and [cancel] cancel only
+ * that child, not the scope. Cancelling the scope from outside stops them all and shuts the server down as [cancel]
+ * does.
  * @param streamDelivery How task events are delivered to SubscribeToTask and SendStreamingMessage streams whose readers
- * fall behind (defaults to [StreamDeliveryConfig.Evict]: up to 64 queued events per stream, then a stream still full
- * after 30 seconds is ended with an error). A blocking SendMessage always waits for its in-process collector instead.
+ * fall behind. Defaults to [StreamDeliveryConfig.Evict]: up to 64 queued events per stream, then a stream still full
+ * after 30 seconds is ended with an error. A blocking SendMessage always waits for its in-process collector instead.
  * @param loadReferencedTasks Whether SendMessage reads the tasks of the message's
- * [referenceTaskIds][Message.referenceTaskIds] for the agent, see [RequestContext.referencedTasks] (defaults to
- * `false`). Each is read like GetTask, with the caller's context and its tenant, before the turn starts;
- * tasks that are not found (or not visible to the caller) are left out without an error.
- *
- * @see AgentExecutor for implementing agent business logic
- * @see TaskStorage for persisting tasks
- * @see MessageStorage for persisting messages
- * @see PushNotificationConfigStorage for persisting push notification configurations
- * @see PushNotificationSender for sending push notifications
- * @see ServerCallContext for passing custom state through the request pipeline
+ * [referenceTaskIds][Message.referenceTaskIds] for the agent, see [RequestContext.referencedTasks]. Each is read like
+ * GetTask, with the caller's context and its tenant, before the turn starts; tasks that are not found (or not visible
+ * to the caller) are left out without an error.
  */
 public open class A2AServer(
     protected val agentExecutor: AgentExecutor,
@@ -365,12 +359,16 @@ public open class A2AServer(
          */
         private val INTERRUPTED_STATES = setOf(TaskState.TASK_STATE_INPUT_REQUIRED, TaskState.TASK_STATE_AUTH_REQUIRED)
 
-        /** The operations rejected while the server is shutting down: those that start turns or subscriptions. */
+        /**
+         * The operations rejected while the server is shutting down: those that start turns or subscriptions.
+         */
         private val REJECTED_WHILE_DRAINING =
             setOf(A2AMethod.SendMessage, A2AMethod.SendMessageStreaming, A2AMethod.SubscribeToTask)
     }
 
-    /** The server's turn layer. */
+    /**
+     * The server's turn layer.
+     */
     internal val turnManager: TurnManager = TurnManager(
         coroutineScope = coroutineScope,
         taskStorage = taskStorage,
@@ -382,13 +380,14 @@ public open class A2AServer(
     )
 
     /**
-     * Returns [agentCardExtended]. Unlike the other operations, by default it doesn't require the extensions the
-     * [agentCard] declares as required, see [checkRequest]: the client may need the extended card to learn which
-     * extensions to request.
+     * Returns [agentCardExtended].
      *
-     * @throws A2AUnsupportedOperationException if the [agentCard] doesn't declare
+     * Unlike the other operations, by default it doesn't require the extensions the [agentCard] declares as required,
+     * see [checkRequest]: the client may need the extended card to learn which extensions to request.
+     *
+     * @throws A2AUnsupportedOperationException If the [agentCard] doesn't declare
      * [extendedAgentCard][ai.koog.a2a.model.AgentCapabilities.extendedAgentCard].
-     * @throws A2AExtendedAgentCardNotConfiguredException if it is declared but [agentCardExtended] is `null`.
+     * @throws A2AExtendedAgentCardNotConfiguredException If it is declared but [agentCardExtended] is `null`.
      */
     override suspend fun onGetExtendedAgentCard(
         request: GetExtendedAgentCardRequest,
@@ -407,13 +406,13 @@ public open class A2AServer(
     }
 
     /**
-     * Validates [request], starts its turn, and streams the turn's events, see [onSendMessage]. Each collection sends
-     * the message again.
+     * Validates [request], starts its turn, and streams the turn's events, for both SendMessage operations. Each
+     * collection sends the message again.
      *
      * @param includeTaskSnapshot For a message to an existing task: whether to emit the task as stored right before the
      * turn's first event ahead of it, so the stream begins with the task.
-     * @param viewDelivery [StreamDeliveryConfig.Suspend] for the in-process collector of [onSendMessage], which must not
-     * be evicted.
+     * @param viewDelivery [StreamDeliveryConfig.Suspend] for the in-process collector of [onSendMessage], which must
+     * not be evicted.
      */
     private fun onSendMessageCommon(
         request: SendMessageRequest,
@@ -435,8 +434,9 @@ public open class A2AServer(
         val referencedTasks = if (loadReferencedTasks) readReferencedTasks(request, ctx) else null
 
         /*
-         Waits for the previous turn of the task, then validates a referenced task, saves the inline config, registers
-         the event view, and starts the agent, so no event is missed. The agent gets the referenced task as read then.
+         * Waits for the previous turn of the task, then validates the continued task, saves the inline config,
+         * registers the event view, and starts the agent, so no event is missed. The agent gets the continued task as
+         * read then.
          */
         val turn = turnManager.startTurn(request, ctx, taskId, inlinePushConfig, viewDelivery) { task, eventProcessor ->
             val requestContext = newRequestContext(
@@ -459,9 +459,10 @@ public open class A2AServer(
     }
 
     /**
-     * Runs [block], which collects a turn view or a subscription of task [taskId], replacing the
-     * [ServerShutdownException] it fails with when the server shuts down with the shutdown error. A collector cancelled
-     * itself (e.g. the client went away) stays cancelled.
+     * Runs [block], which collects a turn view or a subscription of task [taskId], and replaces the
+     * [ServerShutdownException] it fails with on shutdown by the shutdown error.
+     *
+     * A collector that was cancelled itself (e.g. the client went away) stays cancelled.
      */
     private suspend inline fun failOnShutdown(taskId: String, block: () -> Unit) {
         try {
@@ -472,7 +473,10 @@ public open class A2AServer(
         }
     }
 
-    /** Emits the events of [turn] for [onSendMessageCommon]. */
+    /**
+     * Emits the events of [turn] for [onSendMessageCommon] until the agent's [Message] or a terminal state. If neither
+     * arrives, responds by the turn's outcome.
+     */
     private suspend fun FlowCollector<Event>.emitTurnEvents(turn: Turn, includeTaskSnapshot: Boolean, isNewTask: Boolean) {
         val snapshot = if (includeTaskSnapshot) turn.taskSnapshot else null
         var isFirstEvent = true
@@ -526,7 +530,7 @@ public open class A2AServer(
      * Resolves and validates the inline push notification config of [request] for [taskId], see [onSendMessage].
      * [TurnManager.startTurn] saves it once the turn starts.
      *
-     * @return the config to save, or `null` if there is none or it is ignored.
+     * @return The config to save, or `null` if there is none or it is ignored.
      */
     private suspend fun resolveInlinePushConfig(
         request: SendMessageRequest,
@@ -550,9 +554,8 @@ public open class A2AServer(
     }
 
     /**
-     * Reads the tasks of the message's [referenceTaskIds][Message.referenceTaskIds] for the agent, see
-     * [loadReferencedTasks]: in the order of the references, without duplicates and without the tasks that are not
-     * visible to the caller.
+     * Reads the tasks of the message's [referenceTaskIds][Message.referenceTaskIds] for the agent: in the order of the
+     * references, without duplicates and without the tasks that are not visible to the caller.
      */
     private suspend fun readReferencedTasks(request: SendMessageRequest, ctx: ServerCallContext): List<Task> =
         request.message.referenceTaskIds.orEmpty().distinct().mapNotNull { id ->
@@ -579,6 +582,8 @@ public open class A2AServer(
     /**
      * Handles SendMessage: starts a turn of the agent (one [AgentExecutor.execute] call) and responds by its events.
      *
+     * ### Response
+     *
      * - If the agent replies with a [Message], returns it, whatever
      *   [returnImmediately][ai.koog.a2a.model.SendMessageConfiguration.returnImmediately] is.
      * - If `returnImmediately` is `true`, returns after the first task event of the turn.
@@ -587,31 +592,46 @@ public open class A2AServer(
      *   the turn ends, whichever comes first. If the server is shut down before, fails with
      *   [A2AInternalErrorException] "Server is shut down".
      *
-     * A task result is read from [taskStorage] at that point like GetTask (with [ctx] and its tenant), with
-     * the history limited to [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength] and all
-     * artifacts. The agent keeps running in [coroutineScope] after the response is returned.
+     * A task result is read from [taskStorage] at that point like GetTask (with [ctx] and its tenant), with the history
+     * limited to [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength] and all artifacts.
      *
-     * The turn starts once the previous turn of the same task has ended; the referenced task ([Message.taskId]) is
-     * validated then, the rest of the request before waiting. The turn's context id is the referenced task's, else
-     * [Message.contextId], else a generated one. For a referenced task, the agent can only send task events, see
-     * [TurnEventProcessor]. Every storage call of the turn is made with [ctx].
+     * The agent keeps running in [coroutineScope] after the response is returned.
+     *
+     * ### Turn
+     *
+     * The turn starts once the previous turn of the same task has ended. The task the message continues
+     * ([Message.taskId]) is validated then, the rest of the request before waiting.
+     *
+     * The turn's context id is the continued task's, else [Message.contextId], else a generated one. For a continued
+     * task, the agent can only send task events, see [TurnEventProcessor]. Every storage call of the turn is made with
+     * [ctx].
+     *
+     * ### Inline push notification config
      *
      * The inline [taskPushNotificationConfig][ai.koog.a2a.model.SendMessageConfiguration.taskPushNotificationConfig]
-     * is ignored unless the [agentCard] declares [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications]
-     * and [pushConfigStorage] and [pushSender] are set. Otherwise its `url` must not be blank, it is checked with
-     * [validatePushNotificationConfig] (before the referenced task is), and it is saved for the turn's task, with the
-     * caller's tenant, before the agent starts. Without an id, the task id is used, so re-sending the same config
-     * replaces it. It isn't saved if the turn doesn't start, and it is deleted if the turn creates no task.
+     * is ignored unless the [agentCard] declares
+     * [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications] and [pushConfigStorage] and
+     * [pushSender] are set. Otherwise:
+     * - its `url` must not be blank;
+     * - it is checked with [validatePushNotificationConfig], before the continued task is;
+     * - it is saved for the turn's task, with the caller's tenant, before the agent starts. Without an id, the task id
+     *   is used, so re-sending the same config replaces it.
      *
-     * The agent's failure is reported when the turn ends: an [ai.koog.a2a.exceptions.A2AException] thrown before its
-     * first event is rethrown and leaves the task unchanged; any other one is rethrown if the task doesn't exist, and
-     * otherwise marks the task failed (see [failureMessage]), which ends the turn's events like any terminal state.
+     * It isn't saved if the turn doesn't start, and it is deleted if the turn creates no task.
      *
-     * @throws A2AInvalidParamsException if the message has no parts, `historyLength` is negative, [Message.contextId]
-     * differs from the referenced task's, or the inline push notification config's `url` is blank.
-     * @throws A2ATaskNotFoundException if [Message.taskId] is set but the task isn't visible to the caller.
-     * @throws A2AUnsupportedOperationException if the referenced task is in a terminal state.
-     * @throws A2AInvalidAgentResponseException if the agent sent an event rejected as invalid (for an existing task,
+     * ### Agent failure
+     *
+     * The agent's failure is reported when the turn ends:
+     * - an [ai.koog.a2a.exceptions.A2AException] thrown before its first event is rethrown and leaves the task
+     *   unchanged;
+     * - any other one is rethrown if the task doesn't exist, and otherwise marks the task failed (see
+     *   [failureMessage]), which ends the turn's events like any terminal state.
+     *
+     * @throws A2AInvalidParamsException If the message has no parts, `historyLength` is negative, [Message.contextId]
+     * differs from the continued task's, or the inline push notification config's `url` is blank.
+     * @throws A2ATaskNotFoundException If [Message.taskId] is set but the task isn't visible to the caller.
+     * @throws A2AUnsupportedOperationException If the continued task is in a terminal state.
+     * @throws A2AInvalidAgentResponseException If the agent sent an event rejected as invalid (for an existing task,
      * instead of the failed update), or the turn of a new task ended without any event.
      */
     override suspend fun onSendMessage(
@@ -656,17 +676,28 @@ public open class A2AServer(
 
     /**
      * Handles SendStreamingMessage: validates the request and runs the turn as [onSendMessage] does, streaming its
-     * events. Errors of the request are thrown before the first event.
+     * events.
+     *
+     * ### Events
      *
      * A stream of a task begins with the [Task]: for a message to an existing task, the task as stored before the
      * turn's first event is emitted first, with the history limited to
-     * [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength]. The stream ends after the agent's
-     * [Message], at a terminal task state, or when the turn ends (e.g. at an interrupted state), whichever comes first.
-     * If the server is shut down before, its last event is the error [A2AInternalErrorException] "Server is shut down".
-     * If the client falls behind and the stream is evicted (see [streamDelivery]), its last event is an
-     * [A2AInternalErrorException] too, while the turn goes on.
+     * [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength].
      *
-     * @throws A2AUnsupportedOperationException if streaming is not supported, before the first event
+     * The stream ends at the first of:
+     * - the agent's [Message];
+     * - a terminal task state;
+     * - the end of the turn (e.g. at an interrupted state).
+     *
+     * ### Errors
+     *
+     * - Errors of the request are thrown before the first event.
+     * - If the server is shut down before the stream ends, its last event is the error [A2AInternalErrorException]
+     *   "Server is shut down".
+     * - If the client falls behind and the stream is evicted (see [streamDelivery]), its last event is an
+     *   [A2AInternalErrorException] too, while the turn goes on.
+     *
+     * @throws A2AUnsupportedOperationException If streaming is not supported, before the first event.
      */
     override fun onSendMessageStreaming(
         request: SendMessageRequest,
@@ -724,23 +755,27 @@ public open class A2AServer(
     /**
      * Cancels a task (CancelTask).
      *
+     * ### Cancellation
+     *
      * - Throws [A2ATaskNotFoundException] if the task doesn't exist (or isn't visible to the caller, see
      *   [TaskStorage.get]), and [A2ATaskNotCancelableException] if it is in a terminal state already.
-     * - Otherwise calls [AgentExecutor.cancel] with a processor bound to the task's event stream: the running turn's
-     *   processor if a turn is running (the turn can't end until the cancellation is done, so its requester and all
-     *   subscribers receive the cancellation events), or a standalone one for a task without a running turn, e.g. one
-     *   waiting for input.
+     * - Otherwise calls [AgentExecutor.cancel] with a processor bound to the task's event stream:
+     *   - the running turn's processor if a turn is running: the turn can't end until the cancellation is done, so its
+     *     requester and all subscribers receive the cancellation events;
+     *   - a standalone one for a task without a running turn, e.g. one waiting for input.
      * - If the task is still not in a terminal state after [AgentExecutor.cancel] returns, the server cancels the
      *   running agent job (if any) and forces the state [TaskState.TASK_STATE_CANCELED] with a status update event
      *   (with no status message). It is pushed (if push notifications are configured) and delivered to every stream
      *   of the task, closing them. It doesn't add the user message of a cancelled follow-up turn to the history.
+     *
+     * ### Storage
      *
      * The task is read and the forced cancellation persisted with [ctx]; events the executor sends through a running
      * turn's processor are persisted with that turn's context.
      *
      * The task is returned as stored (with artifacts, without history). [CancelTaskRequest] has no history limit.
      *
-     * @throws A2ATaskNotCancelableException if the task is terminal, or ends up in a terminal state other than
+     * @throws A2ATaskNotCancelableException If the task is terminal, or ends up in a terminal state other than
      * [TaskState.TASK_STATE_CANCELED] (set by the executor, or by the running agent racing the cancellation).
      */
     override suspend fun onCancelTask(
@@ -767,15 +802,18 @@ public open class A2AServer(
     }
 
     /**
-     * Streams the task snapshot followed by its live events until the task reaches a terminal state. Works whether or
-     * not a turn of the task is running, e.g. for a task waiting for input.
-     * If the server is shut down before (see [shutdown]), the stream's last event is the error
-     * [A2AInternalErrorException] "Server is shut down"; during a graceful shutdown the stream stays open until then.
-     * If the client falls behind and the stream is evicted (see [streamDelivery]), its last event is an
-     * [A2AInternalErrorException] too.
+     * Streams the task snapshot followed by its live events until the task reaches a terminal state (SubscribeToTask).
      *
-     * Errors are thrown before the first event: [A2AUnsupportedOperationException] if streaming is not supported or
-     * the task is in a terminal state, [A2ATaskNotFoundException] if the task doesn't exist.
+     * Works whether or not a turn of the task is running, e.g. for a task waiting for input.
+     *
+     * ### Errors
+     *
+     * - Errors of the request are thrown before the first event: [A2AUnsupportedOperationException] if streaming is not
+     *   supported or the task is in a terminal state, [A2ATaskNotFoundException] if the task doesn't exist.
+     * - If the server is shut down before the task is terminal (see [shutdown]), the stream's last event is the error
+     *   [A2AInternalErrorException] "Server is shut down"; during a graceful shutdown the stream stays open until then.
+     * - If the client falls behind and the stream is evicted (see [streamDelivery]), its last event is an
+     *   [A2AInternalErrorException] too.
      */
     override fun onSubscribeToTask(
         request: SubscribeToTaskRequest,
@@ -789,16 +827,17 @@ public open class A2AServer(
     }
 
     /**
-     * Saves a push notification config for an existing task (CreateTaskPushNotificationConfig). Without an id, the
-     * id is generated with [IdGenerator.generatePushNotificationConfigId]. Its `tenant` is set to the caller's
-     * ([ServerCallContext.tenant]). The config's `url` must not be blank, and the config is checked with
+     * Saves a push notification config for an existing task (CreateTaskPushNotificationConfig).
+     *
+     * Without an id, the id is generated with [IdGenerator.generatePushNotificationConfigId]. Its `tenant` is set to
+     * the caller's ([ServerCallContext.tenant]). The config's `url` must not be blank, and the config is checked with
      * [validatePushNotificationConfig] before it is saved.
      *
-     * @throws A2APushNotificationNotSupportedException if the [agentCard] doesn't declare
+     * @throws A2APushNotificationNotSupportedException If the [agentCard] doesn't declare
      * [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications], or [pushConfigStorage] or
      * [pushSender] is `null`.
-     * @throws A2AInvalidParamsException if the task id is missing or the url is blank.
-     * @throws A2ATaskNotFoundException if the task doesn't exist or isn't visible to the caller.
+     * @throws A2AInvalidParamsException If the task id is missing or the url is blank.
+     * @throws A2ATaskNotFoundException If the task doesn't exist or isn't visible to the caller.
      */
     override suspend fun onCreateTaskPushNotificationConfig(
         request: TaskPushNotificationConfig,
@@ -814,7 +853,6 @@ public open class A2AServer(
 
         checkTaskExists(taskId, ctx)
 
-        // The id may be set by the client; the server assigns one if it's absent.
         val id = request.id?.takeIf { it.isNotBlank() } ?: idGenerator.generatePushNotificationConfigId(request)
         val config = request.copy(id = id, tenant = ctx.tenant)
 
@@ -868,27 +906,32 @@ public open class A2AServer(
     /**
      * Builds the status message of a task the server marks as
      * [TASK_STATE_FAILED][ai.koog.a2a.model.TaskState.TASK_STATE_FAILED] because its turn failed: the agent threw, or
-     * one of its events was rejected as invalid. Not called when the agent returned or its job was cancelled (e.g. by
-     * CancelTask), or for an [ai.koog.a2a.exceptions.A2AException] thrown before the turn published any event, which
-     * leaves the task unchanged.
-     *
-     * Called after the agent's job has completed and before the turn ends, holding no lock, so it may suspend (e.g.
-     * for I/O). Keep it short: until it returns, the turn hasn't ended, so the task's queued follow-ups and anyone
-     * waiting for the turn wait too. It is cancellable, e.g. by [cancel]. A CancelTask may run meanwhile, and the
-     * message is unused if the task is then terminal or doesn't exist.
-     *
-     * The server sets the returned message's task id, context id, and role to the task's and
-     * [ROLE_AGENT][ai.koog.a2a.model.Role.ROLE_AGENT], keeping its message id, parts, and metadata. If this throws (the
-     * error is logged) or is cancelled, the default message is used.
+     * one of its events was rejected as invalid.
      *
      * By default, returns a generic agent message, "Task failed due to an internal error", with an id from
      * [IdGenerator.generateMessageId]. Override to customize it, e.g. to map known exceptions to user-facing text;
      * clients see the message, so don't put exception details in it unless they are meant for them.
      *
-     * @param taskId The id of the failed task.
-     * @param contextId The context id of the turn.
+     * ### When it is called
+     *
+     * Not called when the agent returned or its job was cancelled (e.g. by CancelTask), or for an
+     * [ai.koog.a2a.exceptions.A2AException] thrown before the turn published any event, which leaves the task
+     * unchanged.
+     *
+     * Called after the agent's job has completed and before the turn ends, holding no lock, so it may suspend (e.g.
+     * for I/O). Keep it short: until it returns, the turn hasn't ended, so the task's queued follow-ups and anyone
+     * waiting for the turn wait too.
+     *
+     * It is cancellable, e.g. by [cancel]. A CancelTask may run meanwhile, and the message is unused if the task is
+     * then terminal or doesn't exist.
+     *
+     * ### Result
+     *
+     * The server sets the returned message's task id, context id, and role to the task's and
+     * [ROLE_AGENT][ai.koog.a2a.model.Role.ROLE_AGENT], keeping its message id, parts, and metadata. If this throws (the
+     * error is logged) or is cancelled, the default message is used.
+     *
      * @param error The exception the agent's job failed with.
-     * @return The status message of the failed task.
      */
     protected open suspend fun failureMessage(taskId: String, contextId: String, error: Throwable): Message =
         idGenerator.genericFailureMessage(taskId, contextId)
@@ -897,14 +940,12 @@ public open class A2AServer(
      * Checks a push notification config before it is saved, both from CreateTaskPushNotificationConfig and inline in
      * SendMessage. [config] has its task id and id set. Does nothing by default.
      *
-     * An inline config is checked before the referenced task is, so this may be called for a SendMessage that then
+     * An inline config is checked before the continued task is, so this may be called for a SendMessage that then
      * fails (e.g. the task is unknown, terminal, or in another context); the config isn't saved then.
      *
      * Override to reject configs, e.g. webhook URLs outside an allow-list to prevent SSRF.
      *
-     * @param config The config to be saved.
-     * @param ctx The context of the call.
-     * @throws A2AInvalidParamsException (or another A2A exception) to reject the config; the request fails.
+     * @throws A2AInvalidParamsException Thrown, or another A2A exception, to reject the config; the request then fails.
      */
     protected open suspend fun validatePushNotificationConfig(
         config: TaskPushNotificationConfig,
@@ -913,14 +954,18 @@ public open class A2AServer(
         // No validation by default.
     }
 
-    /** The `url` is required by the protocol. */
+    /**
+     * Rejects a config with a blank `url`, which the protocol requires.
+     */
     private fun checkPushUrl(config: TaskPushNotificationConfig) {
         if (config.url.isBlank()) {
             throw A2AInvalidParamsException("Push notification config url is required")
         }
     }
 
-    /** Checks that the task is visible to the caller, with the owner-scoped bookkeeping read. */
+    /**
+     * Checks that the task is visible to the caller, with the owner-scoped bookkeeping read.
+     */
     private suspend fun checkTaskExists(taskId: String, ctx: ServerCallContext) {
         taskStorage.get(taskId, STATUS_ONLY, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
     }
@@ -939,14 +984,14 @@ public open class A2AServer(
 
     /**
      * Checks a request before the operation [method] handles it, after the server's shutdown check and before any
-     * validation. By default, requires every extension the [agentCard] declares as required to be in
+     * validation.
+     *
+     * By default, requires every extension the [agentCard] declares as required to be in
      * [ServerCallContext.requestedExtensions], except for [A2AMethod.GetExtendedAgentCard].
      *
      * Override to add checks, e.g. authorization. Call `super` to keep the extension check.
      *
-     * @param method The operation being called.
-     * @param ctx The context of the call.
-     * @throws A2AExtensionSupportRequiredException if some required extensions were not requested.
+     * @throws A2AExtensionSupportRequiredException If some required extensions were not requested.
      */
     protected open suspend fun checkRequest(method: A2AMethod, ctx: ServerCallContext) {
         if (method == A2AMethod.GetExtendedAgentCard) return
@@ -963,7 +1008,9 @@ public open class A2AServer(
         }
     }
 
-    /** Throws [A2AUnsupportedOperationException] unless the [agentCard] declares streaming. */
+    /**
+     * Throws [A2AUnsupportedOperationException] unless the [agentCard] declares streaming.
+     */
     private fun checkStreamingSupport() {
         if (agentCard.capabilities.streaming != true) {
             throw A2AUnsupportedOperationException("Streaming is not supported by the server")
@@ -987,7 +1034,10 @@ public open class A2AServer(
     }
 
     /**
-     * Shuts the server down gracefully, waiting at most [gracePeriod] for the work in flight:
+     * Shuts the server down gracefully, waiting at most [gracePeriod] for the work in flight.
+     *
+     * ### Steps
+     *
      * 1. From now on, SendMessage, SendStreamingMessage, and SubscribeToTask fail with [A2AInternalErrorException]
      *    "Server is shutting down", including a message that waits for the running turn of its task; the other
      *    operations are accepted.
@@ -999,44 +1049,55 @@ public open class A2AServer(
      *    finished in time, the open streams first deliver the events queued for them (see [streamDelivery]); at the
      *    deadline, as with [cancel], those are dropped.
      *
-     * Returns once the server is shut down. Idempotent: concurrent and repeated calls wait for the same shutdown, and
-     * the earliest deadline wins, so a call with a shorter [gracePeriod] shuts down sooner, while a longer one never
-     * delays it. [cancel] (or cancelling [coroutineScope]) shuts down at once, and the waiting calls return. If the
-     * calling coroutine is cancelled while waiting, the server shuts down at once, as by [cancel], before the
-     * [CancellationException] is rethrown.
-     *
      * An agent that ignores cancellation may keep running after that; what the shutdown itself may still wait for is
      * described in [cancel].
      *
-     * **Overriding.** An override must always call `super.shutdown`: only it shuts the turns down and stops the server
-     * from accepting requests; without it the running agents and open streams are left alone and requests are still
-     * accepted.
+     * ### Concurrent calls and cancellation
      *
-     * @param gracePeriod How long to wait for the running turns and push notifications. [Duration.ZERO] (the default),
-     * or a negative one, shuts down at once, as [cancel] does.
+     * Returns once the server is shut down. Idempotent: concurrent and repeated calls wait for the same shutdown, and
+     * the earliest deadline wins, so a call with a shorter [gracePeriod] shuts down sooner, while a longer one never
+     * delays it.
+     *
+     * [cancel] (or cancelling [coroutineScope]) shuts down at once, and the waiting calls return. If the calling
+     * coroutine is cancelled while waiting, the server shuts down at once, as by [cancel], before the
+     * [CancellationException] is rethrown.
+     *
+     * ### Overriding
+     *
+     * An override must always call `super.shutdown`: only it shuts the turns down and stops the server from accepting
+     * requests. Without it, the running agents and open streams are left alone and requests are still accepted.
+     *
+     * @param gracePeriod How long to wait for the running turns and push notifications. [Duration.ZERO], the default,
+     * or a negative one shuts down at once, as [cancel] does.
      */
     public open suspend fun shutdown(gracePeriod: Duration = Duration.ZERO) {
         turnManager.shutdownGracefully(gracePeriod)
     }
 
     /**
-     * Shuts the server down immediately, without waiting, i.e. [shutdown] without a grace period:
-     * - every later request fails with [A2AInternalErrorException] "Server is shut down";
-     * - every open stream (SendStreamingMessage, SubscribeToTask) that hasn't delivered a terminal state of its task
-     *   yet ends with that error as its last event, and every waiting blocking SendMessage fails with it;
-     * - the running agents are cancelled and their tasks keep their last persisted state; pending push notifications
-     *   are dropped.
+     * Shuts the server down immediately, without waiting, i.e. [shutdown] without a grace period.
+     *
+     * ### Effects
+     *
+     * - Every later request fails with [A2AInternalErrorException] "Server is shut down".
+     * - Every open stream (SendStreamingMessage, SubscribeToTask) that hasn't delivered a terminal state of its task
+     *   yet ends with that error as its last event, and every waiting blocking SendMessage fails with it.
+     * - The running agents are cancelled and their tasks keep their last persisted state.
+     * - Pending push notifications are dropped.
+     *
+     * Cancels only the server's own jobs, not [coroutineScope]. Idempotent; a waiting [shutdown] returns.
+     *
+     * ### What may still run
      *
      * The streams are ended before the agents are cancelled, so a stalled client can't delay the shutdown. What the
      * server's jobs may still wait for is non-cancellable storage I/O and a running [AgentExecutor.cancel].
      *
-     * Cancels only the server's own jobs, not [coroutineScope]. Idempotent; a waiting [shutdown] returns.
+     * ### Overriding
      *
-     * **Overriding.** An override must always call `super.cancel`: only it shuts the turns down and stops the server
-     * from accepting requests; without it the running agents and open streams are left alone and requests are still
-     * accepted.
+     * An override must always call `super.cancel`: only it shuts the turns down and stops the server from accepting
+     * requests. Without it, the running agents and open streams are left alone and requests are still accepted.
      *
-     * @param cause Optional cause of the cancellation of the server's jobs.
+     * @param cause The cause of the cancellation of the server's jobs.
      */
     public open fun cancel(cause: CancellationException? = null) {
         turnManager.shutdown(cause)
