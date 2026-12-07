@@ -104,16 +104,17 @@ internal fun statusUpdate(
 )
 
 /**
- * An artifact chunk of [artifactId] to append to.
+ * An artifact chunk of [artifactId]: it starts the artifact, or with [append] is appended to it.
  */
 internal fun artifactChunk(
     text: String,
     artifactId: String = "artifact-1",
+    append: Boolean = false,
     taskId: String = TASK_ID,
     contextId: String = CONTEXT_ID,
 ) = TaskArtifactUpdateEvent(
     taskId = taskId,
     contextId = contextId,
     artifact = Artifact(artifactId = artifactId, parts = listOf(TextPart(text))),
-    append = true,
+    append = append,
 )

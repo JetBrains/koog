@@ -51,18 +51,20 @@ public interface TaskStorage {
     public suspend fun list(request: ListTasksRequest, callContext: ServerCallContext): ListTasksResponse
 
     /**
-     * Persists an event of a turn, or the cancellation forced by CancelTask:
-     * - a [Task] creates or replaces the task;
-     * - a status update replaces the status, moving the replaced status message into the history unless a message
-     *   with its messageId is there, and merges metadata;
-     * - an artifact update adds, replaces or appends to an artifact.
+     * Persists an event of a turn, or the cancellation forced by CancelTask. A [Task] for a missing task creates it.
+     * An event for a stored task must have the effect of [Task.apply]: a later read returns what `task.apply(event)`
+     * returns for the stored task, up to the trimming allowed below.
      *
      * A storage may trim or redact what it keeps, provided reads still return the id, contextId and status state as
      * last written, and kept messages keep their messageId.
      *
+     * Task ids are unique across all scopes, so a storage should reject a [Task] event that would create a task whose
+     * id it already holds under another scope (owner or tenant).
+     *
      * @param callContext The context of the turn or the CancelTask; an owner-aware storage may record the owner from
      * it.
-     * @throws TaskOperationException If the event can't be applied, e.g. a non-[Task] event for a missing task.
+     * @throws TaskOperationException If the event can't be applied: a non-[Task] event for a missing task, an event
+     * that [Task.apply] rejects, or a [Task] event that would create a task whose id is held under another scope.
      */
     public suspend fun update(event: TaskEvent, callContext: ServerCallContext)
 
@@ -70,26 +72,6 @@ public interface TaskStorage {
      * Persists the user message of a follow-up turn, before its first status or artifact update: unless a message
      * with its messageId is in the history, moves the status message into the history, appends [message] and clears
      * the status message. Does nothing if the task doesn't exist or isn't visible to [callContext].
-     *
-     * The default reads the task with [get] and writes it back with [update]; override it to do it atomically.
      */
-    public suspend fun appendHistory(taskId: String, message: Message, callContext: ServerCallContext) {
-        val task = get(GetTaskRequest(id = taskId, tenant = callContext.tenant), callContext) ?: return
-        task.withAppendedHistory(message)?.let { update(it, callContext) }
-    }
-
-    /**
-     * Service method, not scoped and never called by the server.
-     *
-     * @return The full tasks of [taskIds], in that order, skipping missing ones.
-     */
-    public suspend fun getAll(taskIds: List<String>): List<Task>
-
-    /**
-     * Service method, not scoped and never called by the server: deletes the tasks of [taskIds]. Missing ones are
-     * ignored.
-     *
-     * @throws TaskOperationException If an existing task can't be deleted.
-     */
-    public suspend fun deleteAll(taskIds: List<String>)
+    public suspend fun appendHistory(taskId: String, message: Message, callContext: ServerCallContext)
 }

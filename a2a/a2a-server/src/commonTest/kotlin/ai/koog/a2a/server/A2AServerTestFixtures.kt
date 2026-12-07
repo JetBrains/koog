@@ -21,6 +21,7 @@ import ai.koog.a2a.server.agent.AgentExecutor
 import ai.koog.a2a.server.turn.IdGenerator
 import ai.koog.a2a.server.turn.RequestContext
 import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.UuidIdGenerator
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CompletableDeferred
@@ -73,8 +74,10 @@ internal class FixedIdGenerator(
 ) : IdGenerator {
     override suspend fun generateContextId(message: Message): String = contextId
     override suspend fun generateTaskId(message: Message): String = TASK_ID
+    override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
+        UuidIdGenerator.generatePushNotificationConfigId(config)
     override suspend fun generateMessageId(taskId: String, contextId: String): String =
-        messageId ?: super.generateMessageId(taskId, contextId)
+        messageId ?: UuidIdGenerator.generateMessageId(taskId, contextId)
 }
 
 internal fun interface AgentScript {

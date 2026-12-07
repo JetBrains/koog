@@ -12,7 +12,6 @@ import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.ctx
 import ai.koog.a2a.server.exceptions.TaskOperationException
 import ai.koog.a2a.server.read
-import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -319,20 +318,6 @@ class InMemoryTaskStorageTest {
         assertEquals(listOf(firstUpdateMessage, secondUpdateMessage), finalTask.history)
     }
 
-    /**
-     * Delegates everything but [appendHistory], so it runs the default implementation of [TaskStorage].
-     */
-    private class DefaultAppendHistoryStorage(delegate: TaskStorage) : TaskStorage by delegate {
-        override suspend fun appendHistory(taskId: String, message: Message, callContext: ServerCallContext) =
-            super<TaskStorage>.appendHistory(taskId, message, callContext)
-    }
-
-    /**
-     * The in-memory override and the default implementation must behave the same.
-     */
-    private fun appendHistoryStorages(): List<TaskStorage> =
-        listOf(InMemoryTaskStorage(), DefaultAppendHistoryStorage(InMemoryTaskStorage()))
-
     private val agentPrompt = Message(
         messageId = "prompt",
         role = Role.ROLE_AGENT,
@@ -355,57 +340,49 @@ class InMemoryTaskStorageTest {
 
     @Test
     fun testAppendHistoryMovesStatusMessageIntoHistoryAndAppendsMessage() = runTest {
-        appendHistoryStorages().forEach { storage ->
-            val task = inputRequiredTask()
-            storage.update(task, ctx)
-            val followUp = createUserMessage("user-2", "context-1", "README.md")
+        val task = inputRequiredTask()
+        storage.update(task, ctx)
+        val followUp = createUserMessage("user-2", "context-1", "README.md")
 
-            storage.appendHistory("task-1", followUp, ctx)
+        storage.appendHistory("task-1", followUp, ctx)
 
-            val expected = task.copy(
-                status = task.status.copy(message = null),
-                history = task.history.orEmpty() + agentPrompt + followUp,
-            )
-            assertEquals(expected, storage.read("task-1"))
-        }
+        val expected = task.copy(
+            status = task.status.copy(message = null),
+            history = task.history.orEmpty() + agentPrompt + followUp,
+        )
+        assertEquals(expected, storage.read("task-1"))
     }
 
     @Test
     fun testAppendHistoryDoesNotDuplicateStatusMessageAlreadyInHistory() = runTest {
-        appendHistoryStorages().forEach { storage ->
-            val task = inputRequiredTask().let { it.copy(history = it.history.orEmpty() + agentPrompt) }
-            storage.update(task, ctx)
-            val followUp = createUserMessage("user-2", "context-1", "README.md")
+        val task = inputRequiredTask().let { it.copy(history = it.history.orEmpty() + agentPrompt) }
+        storage.update(task, ctx)
+        val followUp = createUserMessage("user-2", "context-1", "README.md")
 
-            storage.appendHistory("task-1", followUp, ctx)
+        storage.appendHistory("task-1", followUp, ctx)
 
-            val expected = task.copy(
-                status = task.status.copy(message = null),
-                history = task.history.orEmpty() + followUp,
-            )
-            assertEquals(expected, storage.read("task-1"))
-        }
+        val expected = task.copy(
+            status = task.status.copy(message = null),
+            history = task.history.orEmpty() + followUp,
+        )
+        assertEquals(expected, storage.read("task-1"))
     }
 
     @Test
     fun testAppendHistoryLeavesTaskUnchangedWhenMessageIsAlreadyInHistory() = runTest {
-        appendHistoryStorages().forEach { storage ->
-            val task = inputRequiredTask()
-            storage.update(task, ctx)
+        val task = inputRequiredTask()
+        storage.update(task, ctx)
 
-            storage.appendHistory("task-1", task.history.orEmpty().single(), ctx)
+        storage.appendHistory("task-1", task.history.orEmpty().single(), ctx)
 
-            assertEquals(task, storage.read("task-1"))
-        }
+        assertEquals(task, storage.read("task-1"))
     }
 
     @Test
     fun testAppendHistoryForNonExistentTaskDoesNothing() = runTest {
-        appendHistoryStorages().forEach { storage ->
-            storage.appendHistory("non-existent-id", createUserMessage("user-1", "context-1", "Hello"), ctx)
+        storage.appendHistory("non-existent-id", createUserMessage("user-1", "context-1", "Hello"), ctx)
 
-            assertNull(storage.read("non-existent-id"))
-        }
+        assertNull(storage.read("non-existent-id"))
     }
 
     private fun createUserMessage(

@@ -3,6 +3,7 @@ package ai.koog.a2a.server.turn
 import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.Role
+import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
@@ -15,6 +16,8 @@ internal object FixedMessageIdGenerator : IdGenerator {
 
     override suspend fun generateContextId(message: Message): String = error("Not expected")
     override suspend fun generateTaskId(message: Message): String = error("Not expected")
+    override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
+        error("Not expected")
     override suspend fun generateMessageId(taskId: String, contextId: String): String = MESSAGE_ID
 }
 

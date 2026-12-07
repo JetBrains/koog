@@ -104,19 +104,6 @@ internal class OwnerScopedTaskStorage : TaskStorage {
     }
 
     /**
-     * Unscoped, like the in-memory storage: a service method.
-     */
-    override suspend fun getAll(taskIds: List<String>): List<Task> = delegate.getAll(taskIds)
-
-    /**
-     * Unscoped, like the in-memory storage: a service method.
-     */
-    override suspend fun deleteAll(taskIds: List<String>) {
-        delegate.deleteAll(taskIds)
-        owners -= taskIds.toSet()
-    }
-
-    /**
      * The writes among [calls].
      */
     fun writes(): List<StorageCall> = calls.filterNot { it.operation.startsWith("get ") || it.operation == "list" }

@@ -6,7 +6,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * Generates unique IDs for new contexts, tasks, push notification configs, and messages created by the server.
+ * Generates the IDs of new contexts, tasks, push notification configs, and messages created by the server.
  *
  * The server generates the context ID and the task ID of an incoming message that lacks them before the agent runs,
  * so concurrent turns don't race for them. The agent must use them when it replies in a new context or creates a task
@@ -14,37 +14,37 @@ import kotlin.uuid.Uuid
  */
 public interface IdGenerator {
     /**
-     * Generates a unique context ID for [message], which has none.
+     * Generates a context ID for [message], which has none.
+     *
+     * The ID must be unique across all tenants and owners, never reused, and never derived from client input, so a
+     * generated ID never puts a new message into an existing context.
      */
     public suspend fun generateContextId(message: Message): String
 
     /**
-     * Generates a unique task ID for [message], which has none.
+     * Generates a task ID for [message], which has none.
+     *
+     * The ID must be unique across all tenants and owners, never reused, and never derived from client input, since
+     * the server keys its in-process state by the bare task ID.
      */
     public suspend fun generateTaskId(message: Message): String
 
     /**
-     * Generates a unique ID for a push notification [config] being created with a null or blank `id`.
-     *
-     * Defaults to a random UUID.
+     * Generates an ID for a push notification [config] being created with a null or blank `id`. The ID must be unique
+     * among the push notification configs of its task.
      */
-    @OptIn(ExperimentalUuidApi::class)
-    public suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
-        Uuid.random().toString()
+    public suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String
 
     /**
-     * Generates a unique ID for a message of task [taskId] in context [contextId] created by the server itself, e.g.
-     * the status message of a task the server marks as failed because the agent crashed.
-     *
-     * Defaults to a random UUID.
+     * Generates an ID for a message of task [taskId] in context [contextId] created by the server itself, e.g. the
+     * status message of a task the server marks as failed because the agent crashed. The ID must be unique among the
+     * messages of its task.
      */
-    @OptIn(ExperimentalUuidApi::class)
-    public suspend fun generateMessageId(taskId: String, contextId: String): String =
-        Uuid.random().toString()
+    public suspend fun generateMessageId(taskId: String, contextId: String): String
 }
 
 /**
- * An [IdGenerator] that generates random UUIDs.
+ * An [IdGenerator] that generates random UUIDs for all IDs.
  *
  * [generateContextId] and [generateTaskId] throw [IllegalArgumentException] if the message already has a context ID
  * or a task ID, respectively.
@@ -66,4 +66,9 @@ public object UuidIdGenerator : IdGenerator {
 
         return Uuid.random().toString()
     }
+
+    override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
+        Uuid.random().toString()
+
+    override suspend fun generateMessageId(taskId: String, contextId: String): String = Uuid.random().toString()
 }
