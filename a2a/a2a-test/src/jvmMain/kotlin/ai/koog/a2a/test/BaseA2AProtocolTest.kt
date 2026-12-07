@@ -45,10 +45,8 @@ import kotlin.uuid.Uuid
 /**
  * Abstract base class containing transport-agnostic A2A protocol compliance tests.
  *
- * Concrete test classes should inherit from this class and provide the [client] property
- * to run the same test suite against different A2A implementations.
- *
- * @property client The A2A client instance to test against. Should be connected and ready to use.
+ * Concrete test classes inherit from this class and provide [client] and [testTimeout] to run the same test suite
+ * against different A2A implementations.
  */
 @OptIn(ExperimentalUuidApi::class)
 @Suppress("FunctionName")
@@ -56,7 +54,7 @@ abstract class BaseA2AProtocolTest {
     protected abstract val testTimeout: Duration
 
     /**
-     * The A2A client instance to test. Must be connected and ready to use.
+     * The A2A client to test against. Must be connected and ready to use.
      */
     protected abstract var client: A2AClient
 

@@ -31,15 +31,19 @@ import kotlinx.serialization.SerializationException
 import org.jetbrains.annotations.VisibleForTesting
 
 /**
- * Implementation of a JSON-RPC client transport using HTTP as the underlying communication protocol.
+ * [JSONRPCClientTransport] over HTTP.
  *
  * Unary methods are sent as a plain HTTP POST; streaming methods read the response as Server-Sent Events (SSE). A
  * plain JSON response to a streaming request (an error returned before the stream starts) is decoded as well.
  *
- * Client ownership: when [baseHttpClient] is `null`, the transport creates its own [HttpClient] with the default
- * engine (on the JVM, a Ktor client engine must be on the classpath) and closes it, engine included, in [close]. A
- * supplied client stays owned by the caller: the transport derives its own client from it with [HttpClient.config], and
- * [close] releases only that derived client, never the supplied client or its engine.
+ * ### Client ownership
+ *
+ * - When [baseHttpClient] is `null`, the transport creates its own [HttpClient] with the default engine (on the JVM, a
+ *   Ktor client engine must be on the classpath) and closes it, engine included, in [close].
+ * - A supplied client stays owned by the caller: the transport derives its own client from it with
+ *   [HttpClient.config], and [close] releases only that derived client, never the supplied client or its engine.
+ *
+ * ### Derived client
  *
  * The derived client keeps the plugins of [baseHttpClient] (engine, proxy, authentication, default request, logging,
  * timeouts, etc.) except for these protocol-dependent settings:
@@ -48,12 +52,14 @@ import org.jetbrains.annotations.VisibleForTesting
  * - the base client's `ContentNegotiation` is not used: requests and responses are (de)serialized with
  *   [JSONRPCJson].
  *
- * Note that `HttpRequestRetry` installed on [baseHttpClient] also applies, so it may resend the non-idempotent
- * `SendMessage` request.
+ * `HttpRequestRetry` installed on [baseHttpClient] also applies, so it may resend the non-idempotent `SendMessage`
+ * request.
  *
- * A stream cut off by the network may complete like a normal end of stream, as Ktor treats a closed connection as
- * the end of the event stream. Streams may also legitimately end while the task is still working, so callers that
- * depend on the outcome should check the last received task state.
+ * ### Streams
+ *
+ * A stream cut off by the network may complete like a normal end of stream, as Ktor treats a closed connection as the
+ * end of the event stream. Streams may also legitimately end while the task is still working, so callers that depend
+ * on the outcome should check the last received task state.
  *
  * With the Ktor Java engine before 3.6.1, a cancelled stream may keep its connection open until the server ends it
  * (Ktor issues KTOR-9102, KTOR-9970).
@@ -87,9 +93,9 @@ public open class HttpJSONRPCClientTransport(
 
     /*
      * Requests and responses are (de)serialized manually with JSONRPCJson (TextContent body, bodyAsText() decode)
-     * instead of Ktor ContentNegotiation. The client may be derived from a caller-supplied baseHttpClient that already
-     * has its own ContentNegotiation; Ktor cannot remove or override an installed plugin and matches registrations
-     * first-wins, so the caller's JSON config could silently win over JSONRPCJson.
+     * instead of Ktor ContentNegotiation. A caller-supplied baseHttpClient may already have its own ContentNegotiation,
+     * which Ktor can neither remove nor override and matches first-wins, so the caller's JSON config could silently
+     * win over JSONRPCJson.
      */
     override suspend fun request(
         request: JSONRPCRequest,
@@ -153,8 +159,8 @@ public open class HttpJSONRPCClientTransport(
     }
 
     /**
-     * Decodes the [JSONRPCResponse] from the response attached to this exception if it is an `application/json`
-     * response, e.g., a JSON-RPC error returned before the SSE stream has started. Returns `null` otherwise.
+     * Decodes the JSON-RPC response attached to this exception, e.g. an error returned before the SSE stream started.
+     * Returns `null` if there is no `application/json` response or it cannot be decoded.
      */
     private suspend fun SSEClientException.toJSONRPCResponse(): JSONRPCResponse? {
         val response = response ?: return null

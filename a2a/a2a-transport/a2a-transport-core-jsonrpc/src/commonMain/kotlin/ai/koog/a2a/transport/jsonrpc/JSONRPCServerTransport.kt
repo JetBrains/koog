@@ -49,18 +49,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 
 /**
- * Server transport implementation for JSON-RPC-based server communication.
- * Follows A2A specification in error handling.
- * Handles receiving JSON-RPC requests, processing them, and sending responses.
+ * Base [ServerTransport] for JSON-RPC: parses raw JSON-RPC requests, dispatches them to the [requestHandler], and
+ * reports errors as the A2A specification requires.
  *
- * [handleRequest] is an entry point for processing a raw request and replying with a final response.
+ * [handleRequest] is the entry point for a raw request. Every request is checked against [supportedVersions] before
+ * it is dispatched, see [checkVersion].
  *
- * Every request is checked against [supportedVersions] before it is dispatched, see [checkVersion].
- *
- * @property requestHandler The handler responsible for processing A2A requests received by the transport.
- * @property supportedVersions A2A protocol versions this transport accepts in the `A2A-Version` header, compared by
- * `Major.Minor`. A missing or empty header is treated as version `0.3`, so it is rejected unless `0.3` is added here,
- * which does not make the SDK understand the 0.3 protocol. Defaults to [A2AVersions.SUPPORTED_VERSIONS].
+ * @param supportedVersions The A2A protocol versions accepted in the `A2A-Version` header, compared by `Major.Minor`.
+ * A missing or empty header is treated as version `0.3`, so it is rejected unless `0.3` is added here, which does not
+ * make the SDK understand the 0.3 protocol.
  */
 public open class JSONRPCServerTransport(
     override val requestHandler: RequestHandler,
@@ -71,23 +68,26 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Entry point for handling a raw JSON-RPC request payload.
+     * Handles a raw JSON-RPC request payload.
      *
-     * Parses the incoming JSON and resolves the A2A method, according to A2A spec, sets [ServerCallContext.tenant]
-     * from the request, applies [customizeCallContext], checks the requested protocol version with [checkVersion],
-     * then dispatches either to [onRequest] for non-streaming methods or [onRequestStreaming] for streaming methods.
-     * The tenant is the `tenant` string of the request params; without one, [ctx]'s tenant is kept.
+     * The request goes through these steps:
+     * - the JSON is parsed and the A2A method is resolved;
+     * - [ServerCallContext.tenant] is set from the `tenant` string of the request params; without one, the tenant of
+     *   [ctx] is kept;
+     * - [customizeCallContext] is applied;
+     * - the requested protocol version is checked with [checkVersion];
+     * - the request is dispatched to [onRequest] for non-streaming methods, or to [onRequestStreaming] for streaming
+     *   ones.
      *
-     * @param requestRaw Raw request body
-     * @param ctx Server call context associated with this request
-     * @param respond Lambda to respond with a single non-streaming response. Also used for streaming methods
-     * when they fail before the first event.
-     * @param respondStreaming Lambda to respond with a streaming response. The flow must be collected, either within
-     * the lambda or after it returns: this function returns only once the stream is consumed or its collection is
-     * cancelled.
-     * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set, before the version
-     * is checked; the returned context, tenant included, is passed to the [requestHandler] as is. Not called if the
-     * request cannot be parsed. An exception thrown here is answered like an error raised by the
+     * @param requestRaw The raw request body.
+     * @param ctx The server call context of this request.
+     * @param respond Responds with a single non-streaming response. Also used for a streaming method that fails before
+     * its first event.
+     * @param respondStreaming Responds with a streaming response. The flow must be collected, either within the lambda
+     * or after it returns: this function returns only once the stream is consumed or its collection is cancelled.
+     * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set, before the
+     * version is checked. The returned context, tenant included, is passed to the [requestHandler] as is. Not called
+     * if the request cannot be parsed. An exception thrown here is answered like an error raised by the
      * [requestHandler]: an [A2AException] keeps its error code, any other exception becomes an internal error, and
      * the response carries the request id. Defaults to returning [ctx] unchanged.
      */
@@ -137,26 +137,27 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * The `tenant` of [request]'s params, `null` if absent or not a string. It's read before the params are decoded,
-     * so that [handleRequest]'s `customizeCallContext` sees it; a malformed value fails when the params are decoded.
+     * Returns the `tenant` of the params of [request], or `null` if it is absent or not a string.
      */
     private fun requestTenant(request: JSONRPCRequest): String? =
+        // Read before the params are decoded, so that customizeCallContext sees it; a malformed value fails on decoding.
         ((request.params as? JsonObject)?.get("tenant") as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /**
-     * Checks that the protocol version requested by the client, [ServerCallContext.requestedVersion], is one of
-     * the [supportedVersions]. Called for every request after its method is resolved.
+     * Checks that the protocol version requested by the client, [ServerCallContext.requestedVersion], is one of the
+     * [supportedVersions]. Called for every request after its method is resolved.
      *
-     * @throws A2AVersionNotSupportedException if the requested version is not supported.
+     * @throws A2AVersionNotSupportedException If the requested version is not supported.
      */
     protected open fun checkVersion(ctx: ServerCallContext) {
         requireSupportedVersion(ctx.requestedVersion, supportedVersions)
     }
 
     /**
-     * Responds to a streaming request. An error raised before the first stream event is sent as a plain
-     * JSON-RPC response with [respond], so the client gets it without a stream being opened.
-     * Errors raised after the first event are sent as the last stream event.
+     * Responds to a streaming request.
+     *
+     * An error raised before the first stream event is sent with [respond] as a plain JSON-RPC response, so no stream is
+     * opened for it. Errors raised after the first event are sent as the last stream event.
      */
     private suspend fun respondStreamingOrError(
         responses: Flow<JSONRPCResponse>,
@@ -174,8 +175,10 @@ public open class JSONRPCServerTransport(
 
                 null -> respondStreaming(emptyFlow())
 
-                // The stream can still be collected after respondStreaming returns (e.g. by Ktor's test engine),
-                // so the events channel is not cancelled here; emitAll cancels it if the collection stops early.
+                /*
+                 * The stream can still be collected after respondStreaming returns (e.g. by Ktor's test engine),
+                 * so the events channel is not cancelled here; emitAll cancels it if the collection stops early.
+                 */
                 else -> respondStreaming(
                     flow {
                         emit(firstResponse)
@@ -190,8 +193,9 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Handles a non-streaming JSON-RPC request and returns the corresponding response
-     * Handles exceptions, mapping all non [A2AException]s to [A2AInternalErrorException], and then converting them to [JSONRPCErrorResponse].
+     * Handles a non-streaming JSON-RPC request and returns the corresponding response.
+     *
+     * Exceptions are converted to a [JSONRPCErrorResponse]; all non-[A2AException]s become [A2AInternalErrorException].
      */
     @OptIn(InternalA2AApi::class)
     protected open suspend fun onRequest(
@@ -238,9 +242,9 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Handles a JSON-RPC request and returns the corresponding response stream.
-     * Handles exceptions, mapping all non [A2AException]s to [A2AInternalErrorException], and then converting them to [JSONRPCErrorResponse].
-     * Terminates the flow after the first exception.
+     * Handles a streaming JSON-RPC request and returns the corresponding response stream.
+     *
+     * The first exception is converted to a [JSONRPCErrorResponse], as in [onRequest], and terminates the flow.
      */
     protected open fun onRequestStreaming(
         request: JSONRPCRequest,
@@ -295,15 +299,14 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Convert [JSONRPCRequest] params to request [T].
-     * Missing params are treated as an empty object, so requests without required fields
-     * (e.g. [ai.koog.a2a.model.GetExtendedAgentCardRequest]) can omit them.
-     * snake_case keys are accepted as well, see [SnakeCaseKeyNormalizer].
+     * Converts the params of [request] to the request type [T].
      *
-     * @param request Request to convert.
-     * @param serializer Serializer for the request parameters.
+     * Missing params are treated as an empty object, so requests without required fields (e.g.
+     * [ai.koog.a2a.model.GetExtendedAgentCardRequest]) can omit them. snake_case keys are accepted as well.
      *
-     * @throws A2AInvalidParamsException if request params cannot be parsed to [T].
+     * @param request The request to convert.
+     * @param serializer The serializer for the request params.
+     * @throws A2AInvalidParamsException If the params cannot be parsed to [T].
      */
     protected open fun <T> toRequest(
         request: JSONRPCRequest,
@@ -319,12 +322,13 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Convert generic response to [JSONRPCSuccessResponse].
-     * You can override this method to customize the serialization of the response.
+     * Converts a generic [response] to a [JSONRPCSuccessResponse].
      *
-     * @param response Response to convert.
-     * @param serializer Serializer for the response.
-     * @param requestId Request ID.
+     * Override to customize the serialization of the response.
+     *
+     * @param response The response to convert.
+     * @param serializer The serializer for [response].
+     * @param requestId The ID of the request being answered.
      */
     protected open fun <T> toJSONRPCSuccessResponse(
         response: T,
@@ -339,11 +343,11 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Convert exceptions, mapping all non [A2AException]s to [A2AInternalErrorException],
-     * and then converting them to [JSONRPCErrorResponse].
+     * Converts [e] to a [JSONRPCErrorResponse], mapping all non-[A2AException]s to [A2AInternalErrorException].
      *
-     * @param e Exception to convert.
-     * @param requestId Request ID.
+     * @param e The exception to convert.
+     * @param requestId The ID of the request being answered, `null` if it is unknown.
+     * @throws CancellationException If [e] is one.
      */
     protected open fun toJSONRPCErrorResponse(
         e: Exception,
@@ -375,13 +379,13 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Build the `data` array entries for the error response from [A2AException.details].
+     * Builds the `data` array entries of the error response from [A2AException.details].
      *
-     * For A2A-specific errors, i.e. those with an [A2AException.reason], a leading [ErrorInfo] with that reason
-     * and the `a2a-protocol.org` domain is added, unless the details already contain an [ErrorInfo],
+     * For A2A-specific errors, i.e. those with an [A2AException.reason], a leading [ErrorInfo] with that reason and
+     * the `a2a-protocol.org` domain is added, unless the details already contain an [ErrorInfo],
      * [as per A2A spec](https://a2a-protocol.org/v1.0.1/specification/#95-error-handling).
      *
-     * @param e Exception to build the error data for.
+     * @param e The exception to build the error data for.
      */
     protected open fun toErrorData(e: A2AException): List<ErrorData> {
         val reason = e.reason
@@ -394,7 +398,7 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Result of the first step of parsing an A2A request - parsed JSON body and request ID.
+     * The result of the first parsing step: the JSON body and the request ID.
      */
     protected class ParsedJsonRequest(
         public val body: JsonObject,
@@ -402,7 +406,7 @@ public open class JSONRPCServerTransport(
     )
 
     /**
-     * Result of the second step of parsing an A2A request - parsed JSON-RPC request and A2A method.
+     * The result of the second parsing step: the JSON-RPC request and the A2A method.
      */
     protected class ParsedJSONRPCRequest(
         public val request: JSONRPCRequest,
@@ -410,9 +414,10 @@ public open class JSONRPCServerTransport(
     )
 
     /**
-     * First step of parsing an A2A request - parse JSON body and request ID.
+     * The first parsing step: parses the JSON body and the request ID.
      *
-     * @throws A2AException Exceptions that A2A TCK excepts, according to A2A specification.
+     * @throws A2AParseException If the body is not valid JSON.
+     * @throws A2AInvalidRequestException If the `id` is not a valid JSON-RPC id.
      */
     protected fun parseJsonRequest(raw: String): ParsedJsonRequest {
         val jsonBody = try {
@@ -434,9 +439,11 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Second step of parsing an A2A request - parse JSON-RPC request and A2A method.
+     * The second parsing step: parses the JSON-RPC request and resolves the A2A method.
      *
-     * @throws A2AException Exceptions that A2A TCK excepts, according to A2A specification.
+     * @throws A2AMethodNotFoundException If the method is unknown.
+     * @throws A2AInvalidRequestException If the method, the `id`, or a supported `jsonrpc` version is missing.
+     * @throws A2AInvalidParamsException If the params are not a JSON object or have an empty parameter name.
      */
     protected fun parseJSONRPCRequest(jsonRequest: ParsedJsonRequest): ParsedJSONRPCRequest {
         val a2aMethod = (jsonRequest.body["method"] as? JsonPrimitive)

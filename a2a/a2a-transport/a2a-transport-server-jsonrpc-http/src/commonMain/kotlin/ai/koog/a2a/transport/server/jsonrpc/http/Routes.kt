@@ -33,16 +33,19 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
- * Route for handling JSON-RPC HTTP requests.
- * Allows mounting A2A requests handling into an existing Ktor server application.
- * This can also be used to mount multiple A2A server transports on the same server, to serve multiple A2A agents.
+ * Route handling JSON-RPC HTTP requests, both regular and streaming.
  *
- * You also need to serve an [ai.koog.a2a.model.AgentCard] manually to make your agent discoverable at the desired location.
- * [a2aAgentCardRoute] can be used for that.
+ * Mounts the A2A request handling into an existing Ktor server application. Mount several transports on the same
+ * server to serve multiple A2A agents.
  *
- * For a provided standalone Ktor server for a single agent for a quick prototyping, check [HttpJSONRPCServerTransport]
+ * The route does not serve an [ai.koog.a2a.model.AgentCard]; serve it manually, or with [a2aAgentCardRoute], to make
+ * the agent discoverable. For a standalone Ktor server for a single agent, see [HttpJSONRPCServerTransport].
  *
- * Example usage:
+ * The route requires the `SSE` plugin to be installed. It does not install `ContentNegotiation`, so it can be mounted
+ * into an application that installs it.
+ *
+ * ### Mounting several agents
+ *
  * ```kotlin
  * val firstAgentCard = AgentCard(...)
  * val firstTransport = JSONRPCServerTransport(A2AServer(...)) // first agent
@@ -73,10 +76,11 @@ import kotlin.time.Instant
  * }.startSuspend(wait = true)
  * ```
  *
- * The route does not install `ContentNegotiation`, so it can be mounted into an application that installs it.
+ * ### Customizing the call context
  *
  * [customizeCallContext] can enrich the [ServerCallContext] built from the request headers, e.g. with the
  * authenticated principal:
+ *
  * ```kotlin
  * val UserKey = StateKey<String>("user")
  *
@@ -87,20 +91,20 @@ import kotlin.time.Instant
  * }
  * ```
  *
- * @param path JSON-RPC endpoint path that will be mounted under the base route.
- * @param transport The JSON-RPC server transport to handle requests.
- * @param heartbeatPeriod Period of the SSE comment lines (`: heartbeat`) sent on streaming responses, `null` (the
- * default) sends none. A server only notices that a client has gone away when a write to it fails, so with a
- * heartbeat an idle stream (e.g. a subscription to a task waiting for input) is released after the client is gone.
- * This is best-effort and engine-dependent: detection takes a few periods, and with Ktor 3.3.3 on Netty a client
- * that closes with unread data (TCP reset) may not be detected, so its stream then ends with the task or on shutdown.
- * The heartbeat also keeps idle streams alive for clients that rely on a read or inactivity timeout, so without it
- * a stream that stays silent may time out on their side.
+ * @param path The JSON-RPC endpoint path, mounted under the base route.
+ * @param transport The JSON-RPC server transport that handles the requests.
+ * @param heartbeatPeriod The period of the SSE comment lines (`: heartbeat`) sent on streaming responses; `null` sends
+ * none. A server notices that a client has gone away only when a write to it fails, so with a heartbeat an idle stream
+ * (e.g. a subscription to a task waiting for input) is released after the client is gone. This is best-effort and
+ * engine-dependent: detection takes a few periods, and with Ktor 3.3.3 on Netty a client that closes with unread data
+ * (TCP reset) may not be detected, so its stream then ends with the task or on shutdown. The heartbeat also keeps idle
+ * streams alive for clients that rely on a read or inactivity timeout; without it a silent stream may time out on
+ * their side.
  * @param customizeCallContext Called for every parsed JSON-RPC request with the current [ApplicationCall] as the
- * receiver and the default context built from the request headers, its tenant set from the request; the returned
- * context is passed to the [transport] as is, so it may also set its own tenant. It runs before the requested version is checked. An [ai.koog.a2a.exceptions.A2AException] thrown
- * here is answered as a JSON-RPC error with its code, any other exception as an internal error.
- * Defaults to returning the default context unchanged.
+ * receiver and the default context built from the request headers, its tenant set from the request. The returned
+ * context is passed to the [transport] as is, so it may also set its own tenant. It runs before the requested version
+ * is checked. An [ai.koog.a2a.exceptions.A2AException] thrown here is answered as a JSON-RPC error with its code, any
+ * other exception as an internal error. By default the default context is used unchanged.
  */
 public fun Route.a2aJsonRpcTransportRoute(
     path: String,
@@ -122,8 +126,10 @@ public fun Route.a2aJsonRpcTransportRoute(
             requestRaw = call.receiveText(),
             ctx = defaultCtx,
             respond = { response ->
-                // Bypass content negotiation: streaming requests send `Accept: text/event-stream`,
-                // but errors raised before the stream starts are still answered with plain JSON
+                /*
+                 * Bypass content negotiation: streaming requests send `Accept: text/event-stream`,
+                 * but errors raised before the stream starts are still answered with plain JSON.
+                 */
                 call.respondText(JSONRPCJson.encodeToString(response), ContentType.Application.Json)
             },
             respondStreaming = { responseFlow ->
@@ -161,10 +167,10 @@ public fun Route.a2aJsonRpcTransportRoute(
  *
  * @param path The path at which the card is served.
  * @param agentCard The card to serve.
- * @param cacheMaxAge `max-age` of `Cache-Control`; `null` omits the header.
- * @param lastModified `Last-Modified` of the card. Defaults to when the route is built; pass a fixed value to keep it
- * stable across restarts and replicas. `null` omits the header.
- * @throws IllegalArgumentException if [cacheMaxAge] is negative.
+ * @param cacheMaxAge The `max-age` of `Cache-Control`; `null` omits the header.
+ * @param lastModified The `Last-Modified` of the card; `null` omits the header. Defaults to when the route is built;
+ * pass a fixed value to keep it stable across restarts and replicas.
+ * @throws IllegalArgumentException If [cacheMaxAge] is negative.
  */
 public fun Route.a2aAgentCardRoute(
     path: String,
@@ -200,11 +206,16 @@ public fun Route.a2aAgentCardRoute(
     }
 }
 
-/** Weak comparison of an `If-None-Match` header value (`*` or a comma-separated list of tags) with [opaqueTag]. */
+/**
+ * Whether an `If-None-Match` header value (`*` or a comma-separated list of tags) matches [opaqueTag], by weak
+ * comparison.
+ */
 private fun ifNoneMatchMatches(header: String, opaqueTag: String): Boolean =
     header.split(',').map { it.trim() }.any { it == "*" || it.removePrefix("W/") == opaqueTag }
 
-/** Whether an `If-Modified-Since` header value is a valid date not earlier than [lastModifiedSeconds]. */
+/**
+ * Whether an `If-Modified-Since` header value is a valid date not earlier than [lastModifiedSeconds].
+ */
 private fun ifModifiedSinceMatches(header: String?, lastModifiedSeconds: Long?): Boolean {
     if (header == null || lastModifiedSeconds == null) return false
     val since = runCatching { header.fromHttpToGmtDate() }.getOrNull() ?: return false

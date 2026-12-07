@@ -46,15 +46,15 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * Abstract transport implementation for JSON-RPC-based client communication.
- * Handles sending JSON-RPC requests, processing responses, and mapping them to expected types.
+ * Base [ClientTransport] for JSON-RPC: builds JSON-RPC requests, maps JSON-RPC responses to the expected types, and
+ * leaves the delivery of requests to the subclasses.
  *
- * Implementations of [request] and [requestStreaming] may throw any exception: everything other than
- * [A2AException] and cancellation reaches the caller wrapped in [A2AClientException].
+ * Implementations of [request] and [requestStreaming] may throw any exception: everything other than [A2AException]
+ * and cancellation reaches the caller wrapped in [A2AClientException].
  */
 public abstract class JSONRPCClientTransport : ClientTransport {
     /**
-     * Sends a JSON-RPC request and returns the corresponding response.
+     * Sends [request] and returns the corresponding response.
      */
     protected abstract suspend fun request(
         request: JSONRPCRequest,
@@ -62,7 +62,7 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     ): JSONRPCResponse
 
     /**
-     * Sends a JSON-RPC request and returns the corresponding response stream.
+     * Sends [request] and returns the corresponding response stream.
      */
     protected abstract fun requestStreaming(
         request: JSONRPCRequest,
@@ -70,12 +70,13 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     ): Flow<JSONRPCResponse>
 
     /**
-     * Convert generic request to [JSONRPCRequest].
-     * You can override this method to customize request conversion, e.g., custom request id generation.
+     * Converts a generic [request] to a [JSONRPCRequest] with a random string id.
      *
-     * @param request Request to convert.
-     * @param serializer Serializer for the generic request.
-     * @param method JSON-RPC method name
+     * Override to customize the conversion, e.g. the request id generation.
+     *
+     * @param request The request to convert.
+     * @param serializer The serializer for [request].
+     * @param method The A2A method the request is sent to.
      */
     @OptIn(ExperimentalUuidApi::class)
     protected open fun <T> toJSONRPCRequest(
@@ -92,14 +93,15 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     }
 
     /**
-     * Convert [JSONRPCResponse] to generic response.
-     * You can override this method to customize response conversion, e.g., error handling.
-     * snake_case keys in the `result` are accepted as well, see [SnakeCaseKeyNormalizer].
+     * Converts a [response] to the generic response type [T].
      *
-     * @param response Response to convert.
-     * @param serializer Serializer for the generic response.
-     * @throws A2AException if server returned an error, i.e., [JSONRPCErrorResponse]
-     * @throws SerializationException if the `result` cannot be decoded to [T]
+     * Override to customize the conversion, e.g. the error handling. snake_case keys in the `result` are accepted as
+     * well.
+     *
+     * @param response The response to convert.
+     * @param serializer The serializer for the generic response.
+     * @throws A2AException If the server returned an error, i.e. [response] is a [JSONRPCErrorResponse].
+     * @throws SerializationException If the `result` cannot be decoded to [T].
      */
     protected open fun <T> toResponse(
         response: JSONRPCResponse,
@@ -116,7 +118,8 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     }
 
     /**
-     * Convert JSON-RPC error `data` to [A2AException.details].
+     * Converts the JSON-RPC error `data` to [A2AException.details].
+     *
      * Malformed `data` must not prevent the typed [A2AException] from being thrown, so decoding is lenient:
      * - an array is decoded entry by entry;
      * - a single object is treated as a one-element array;
@@ -149,7 +152,8 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     }
 
     /**
-     * Generic request processing that uses [toJSONRPCRequest] and [toResponse].
+     * Sends a request with [toJSONRPCRequest], and converts the response with [toResponse].
+     *
      * Failures other than [A2AException] are wrapped in [A2AClientException].
      */
     protected suspend inline fun <reified TRequest, reified TResponse> request(
@@ -164,7 +168,8 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     }
 
     /**
-     * Generic streaming request processing that uses [toJSONRPCRequest] and [toResponse].
+     * Sends a streaming request with [toJSONRPCRequest], and converts each response with [toResponse].
+     *
      * Failures other than [A2AException] are wrapped in [A2AClientException]; exceptions thrown by the collector are
      * rethrown unchanged.
      */

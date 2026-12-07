@@ -16,10 +16,7 @@ import kotlinx.coroutines.job
 import kotlinx.serialization.json.Json
 
 /**
- * Represents a resolver capable of fetching an [AgentCard].
- *
- * Implementations of this interface are responsible for providing the mechanism to retrieve
- * the [AgentCard], which may include network requests, local lookups, or other means of resolution.
+ * Fetches an [AgentCard], by a network request, a local lookup, or any other means.
  */
 public interface AgentCardResolver {
     /**
@@ -39,12 +36,16 @@ public class ExplicitAgentCardResolver(public val agentCard: AgentCard) : AgentC
  * An [AgentCardResolver] that fetches the [AgentCard] from the provided [baseUrl] at [path].
  *
  * [resolve] throws [A2AClientException] for any failure (network, non-2xx status, malformed card), with the original
- * failure as its cause.
+ * failure as its cause. Cancellation is never wrapped.
  *
- * Client ownership: when [baseHttpClient] is `null`, the resolver creates its own [HttpClient] with the default
- * engine and closes it, engine included, in [close]. A supplied client stays owned by the caller: the resolver derives
- * its own client from it with [HttpClient.config] and [close] releases only that derived client, never the supplied
- * client or its engine. The base client's `ContentNegotiation` is not used to decode the card.
+ * ### Client ownership
+ *
+ * - When [baseHttpClient] is `null`, the resolver creates its own [HttpClient] with the default engine and closes it,
+ *   engine included, in [close].
+ * - A supplied client stays owned by the caller: the resolver derives its own client from it with [HttpClient.config],
+ *   and [close] releases only that derived client, never the supplied client or its engine.
+ *
+ * The base client's `ContentNegotiation` is not used to decode the card.
  *
  * @param baseHttpClient The client to derive the resolver's client from, or `null` to create and own one.
  */
