@@ -73,7 +73,6 @@ class AgentCardSerializationTest {
         val actualJson = TestJson.encodeToString(agentCard)
         assertEquals(expectedJson, actualJson)
 
-        // Test deserialization
         val deserializedCard = TestJson.decodeFromString<AgentCard>(actualJson)
         assertEquals(agentCard, deserializedCard)
     }
@@ -289,11 +288,9 @@ class AgentCardSerializationTest {
         }
         """.trimIndent()
 
-        // Test serialization
         val actualJson = TestJson.encodeToString(agentCard)
         assertEquals(expectedJson, actualJson)
 
-        // Test deserialization
         val deserializedCard = TestJson.decodeFromString<AgentCard>(actualJson)
         assertEquals(agentCard, deserializedCard)
     }
@@ -305,13 +302,11 @@ class AgentCardSerializationTest {
         val grpc = TransportProtocol.GRPC
         val custom = TransportProtocol("CUSTOM")
 
-        // Test serialization
         assertEquals("\"JSONRPC\"", TestJson.encodeToString(jsonRpc))
         assertEquals("\"HTTP+JSON\"", TestJson.encodeToString(httpJson))
         assertEquals("\"GRPC\"", TestJson.encodeToString(grpc))
         assertEquals("\"CUSTOM\"", TestJson.encodeToString(custom))
 
-        // Test deserialization
         assertEquals(jsonRpc, TestJson.decodeFromString("\"JSONRPC\""))
         assertEquals(httpJson, TestJson.decodeFromString("\"HTTP+JSON\""))
         assertEquals(grpc, TestJson.decodeFromString("\"GRPC\""))
@@ -415,7 +410,6 @@ class AgentCardSerializationTest {
         """.trimIndent()
         assertEquals(mtlsJson, TestJson.encodeToString<SecurityScheme>(mtlsScheme))
 
-        // Test deserialization
         assertEquals(apiKeyScheme, TestJson.decodeFromString<SecurityScheme>(apiKeyJson))
         assertEquals(httpScheme, TestJson.decodeFromString<SecurityScheme>(httpJson))
         assertEquals(oauth2Scheme, TestJson.decodeFromString<SecurityScheme>(expectedOAuth2Json))
@@ -496,7 +490,6 @@ class AgentCardSerializationTest {
         val fullJson = TestJson.encodeToString(fullCapabilities)
         assertEquals(expectedFullJson, fullJson)
 
-        // Test deserialization
         assertEquals(fullCapabilities, TestJson.decodeFromString<AgentCapabilities>(expectedFullJson))
     }
 

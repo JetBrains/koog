@@ -42,14 +42,11 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
         testPort = ServerSocket(0).use { it.localPort }
         serverUrl = "http://localhost:$testPort$testPath"
 
-        // Create agent cards
         val agentCard = createAgentCard()
         val agentCardExtended = createExtendedAgentCard()
 
-        // Create test agent executor
         val testAgentExecutor = TestAgentExecutor()
 
-        // Create A2A server
         val a2aServer = A2AServer(
             agentExecutor = testAgentExecutor,
             agentCard = agentCard,
@@ -61,10 +58,8 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             },
         )
 
-        // Create server transport
         serverTransport = HttpJSONRPCServerTransport(a2aServer)
 
-        // Start server
         serverTransport.start(
             engineFactory = Netty,
             port = testPort!!,
@@ -74,7 +69,6 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             agentCardPath = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
         )
 
-        // Create client transport
         httpClient = HttpClient(CIO) {
             install(Logging) {
                 level = LogLevel.ALL

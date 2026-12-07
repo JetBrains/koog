@@ -102,7 +102,6 @@ class InMemoryTaskStorageTest {
 
     @Test
     fun testTaskStatusUpdateEvent() = runTest {
-        // Create and store initial task with metadata
         val initialMetadata = buildJsonObject {
             put("initialKey", JsonPrimitive("initialValue"))
             put("sharedKey", JsonPrimitive("originalValue"))
@@ -110,7 +109,6 @@ class InMemoryTaskStorageTest {
         val task = createTask(id = "task-1", contextId = "context-1", metadata = initialMetadata)
         storage.update(task, ctx)
 
-        // Create a status update event with additional metadata
         val updateMetadata = buildJsonObject {
             put("newKey", JsonPrimitive("newValue"))
             put("sharedKey", JsonPrimitive("updatedValue"))
@@ -128,10 +126,8 @@ class InMemoryTaskStorageTest {
             metadata = updateMetadata
         )
 
-        // Update task status
         storage.update(statusUpdateEvent, ctx)
 
-        // Verify the status was updated and metadata was merged
         val retrieved = storage.read("task-1")
         assertEquals(newStatus, retrieved?.status)
 
@@ -159,11 +155,9 @@ class InMemoryTaskStorageTest {
 
     @Test
     fun testTaskArtifactUpdateEventNewArtifact() = runTest {
-        // Create and store initial task
         val task = createTask(id = "task-1", contextId = "context-1")
         storage.update(task, ctx)
 
-        // Create artifact update event with new artifact
         val artifact = Artifact(
             artifactId = "artifact-1",
             parts = listOf(TextPart("Initial content"))
@@ -175,17 +169,14 @@ class InMemoryTaskStorageTest {
             append = false
         )
 
-        // Update task with artifact
         storage.update(artifactUpdateEvent, ctx)
 
-        // Verify the artifact was added
         val retrieved = storage.read("task-1")
         assertEquals(listOf(artifact), retrieved?.artifacts)
     }
 
     @Test
     fun testTaskArtifactUpdateEventReplaceExisting() = runTest {
-        // Create and store initial task with artifact
         val initialArtifact = Artifact(
             artifactId = "artifact-1",
             parts = listOf(TextPart("Initial content"))
@@ -193,7 +184,6 @@ class InMemoryTaskStorageTest {
         val task = createTask(id = "task-1", contextId = "context-1", artifacts = listOf(initialArtifact))
         storage.update(task, ctx)
 
-        // Create artifact update event to replace existing artifact
         val newArtifact = Artifact(
             artifactId = "artifact-1",
             parts = listOf(TextPart("Replaced content"))
@@ -205,17 +195,14 @@ class InMemoryTaskStorageTest {
             append = false
         )
 
-        // Update task with new artifact
         storage.update(artifactUpdateEvent, ctx)
 
-        // Verify the artifact was replaced
         val retrieved = storage.read("task-1")
         assertEquals(listOf(newArtifact), retrieved?.artifacts)
     }
 
     @Test
     fun testTaskArtifactUpdateEventAppendToExisting() = runTest {
-        // Create and store initial task with artifact
         val initialArtifact = Artifact(
             artifactId = "artifact-1",
             parts = listOf(TextPart("Initial content"))
@@ -223,7 +210,6 @@ class InMemoryTaskStorageTest {
         val task = createTask(id = "task-1", contextId = "context-1", artifacts = listOf(initialArtifact))
         storage.update(task, ctx)
 
-        // Create artifact update event to append to existing artifact
         val appendArtifact = Artifact(
             artifactId = "artifact-1",
             parts = listOf(TextPart(" Additional content"))
@@ -237,10 +223,8 @@ class InMemoryTaskStorageTest {
 
         val resultingArtifact = initialArtifact.copy(parts = initialArtifact.parts + appendArtifact.parts)
 
-        // Update task with appended artifact
         storage.update(artifactUpdateEvent, ctx)
 
-        // Verify the content was appended
         val retrieved = storage.read("task-1")
         assertEquals(listOf(resultingArtifact), retrieved?.artifacts)
     }
@@ -311,13 +295,11 @@ class InMemoryTaskStorageTest {
         )
         storage.update(secondUpdate, ctx)
 
-        // Verify second update
         val afterSecondUpdate = storage.read("task-1")
         assertNotNull(afterSecondUpdate)
         assertEquals(secondUpdateStatus, afterSecondUpdate.status)
         assertEquals(listOf(firstUpdateMessage), afterSecondUpdate.history)
 
-        // Final status update
         val completionMessage = createUserMessage("completion-msg", "context-1", "Task completed successfully")
         val completionStatus = TaskStatus(
             state = TaskState.TASK_STATE_COMPLETED,
@@ -331,7 +313,6 @@ class InMemoryTaskStorageTest {
         )
         storage.update(completionUpdate, ctx)
 
-        // Verify final update
         val finalTask = storage.read("task-1")
         assertNotNull(finalTask)
         assertEquals(completionStatus, finalTask.status)

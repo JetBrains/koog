@@ -90,7 +90,7 @@ class KeyedMutexTest {
             this.async {
                 mutex.withLock(key) {
                     accessOrder.add(i)
-                    delay(10) // Simulate some work
+                    delay(10)
                     results.add(i)
                 }
             }
@@ -178,7 +178,6 @@ class KeyedMutexTest {
             mutex.unlock(key, owner2)
         }
 
-        // Should succeed with correct owner
         mutex.unlock(key, owner1)
         assertFalse(mutex.isLocked(key), "Key should be unlocked")
     }
@@ -224,13 +223,11 @@ class KeyedMutexTest {
         // Cancel the waiting coroutine to simulate an exception during lock
         job.cancel()
 
-        // Unlock the original lock
         mutex.unlock(key)
 
         // The entry should be cleaned up properly despite the cancelled waiter
         assertFalse(mutex.isLocked(key), "Key should be unlocked and cleaned up")
 
-        // Should be able to lock again normally
         assertTrue(mutex.tryLock(key), "Should be able to lock after cleanup")
         mutex.unlock(key)
     }
@@ -240,7 +237,6 @@ class KeyedMutexTest {
         val mutex = KeyedMutex<String>()
         val keys = (1..100).map { "key$it" }
 
-        // Lock and unlock many keys
         keys.forEach { key ->
             mutex.withLock(key) {
                 // Do nothing, just acquire and release
@@ -273,7 +269,6 @@ class KeyedMutexTest {
         val sharedCounter = mutableMapOf<String, Int>()
         val keys = listOf("key1", "key2", "key3")
 
-        // Initialize counters
         keys.forEach { key -> sharedCounter[key] = 0 }
 
         val jobs = (1..300).map { i ->
@@ -289,7 +284,6 @@ class KeyedMutexTest {
 
         jobs.awaitAll()
 
-        // Verify that each counter was incremented exactly the right number of times
         keys.forEach { key ->
             val expected = 300 / keys.size
             assertEquals(expected, sharedCounter[key], "Counter for $key should be exactly $expected")
@@ -302,7 +296,6 @@ class KeyedMutexTest {
         val mutex = KeyedMutex<String>()
         val key = "test-key"
 
-        // isLocked should work for non-existent keys
         assertFalse(mutex.isLocked(key), "Non-existent key should not be locked")
 
         mutex.lock(key)
@@ -324,15 +317,12 @@ class KeyedMutexTest {
         val owner1 = "owner1"
         val owner2 = "owner2"
 
-        // holdsLock should return false for non-existent keys
         assertFalse(mutex.holdsLock(key, owner1), "Non-existent key should not be held by any owner")
 
-        // Lock with owner1
         mutex.lock(key, owner1)
         assertTrue(mutex.holdsLock(key, owner1), "owner1 should hold the lock")
         assertFalse(mutex.holdsLock(key, owner2), "owner2 should not hold the lock")
 
-        // After unlock, no one should hold the lock
         mutex.unlock(key, owner1)
         assertFalse(mutex.holdsLock(key, owner1), "owner1 should not hold the lock after unlock")
         assertFalse(mutex.holdsLock(key, owner2), "owner2 should not hold the lock after unlock")
@@ -345,12 +335,10 @@ class KeyedMutexTest {
         val owner1 = "owner1"
         val owner2 = "owner2"
 
-        // Acquire lock with tryLock
         assertTrue(mutex.tryLock(key, owner1), "tryLock should succeed")
         assertTrue(mutex.holdsLock(key, owner1), "owner1 should hold the lock after tryLock")
         assertFalse(mutex.holdsLock(key, owner2), "owner2 should not hold the lock")
 
-        // Second tryLock with different owner should fail
         assertFalse(mutex.tryLock(key, owner2), "tryLock with different owner should fail")
         assertTrue(mutex.holdsLock(key, owner1), "owner1 should still hold the lock")
         assertFalse(mutex.holdsLock(key, owner2), "owner2 should still not hold the lock")
@@ -404,7 +392,6 @@ class KeyedMutexTest {
         assertFalse(job.isCompleted, "Re-entrant lock should deadlock")
         assertFalse(innerReached, "Inner block should not be reached")
 
-        // Clean up by cancelling
         job.cancel()
 
         // Verify the key gets cleaned up properly after cancellation

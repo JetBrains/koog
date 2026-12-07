@@ -107,18 +107,15 @@ class TurnEventProcessorTest {
 
         processor.sendTaskEvent(task)
 
-        // Verify task was stored and delivered
         assertEquals(task, taskStorage.read(taskId))
         assertEquals(listOf(task), turnView.endTurnAndCollect())
     }
 
     @Test
     fun testSendTaskEventWithExistingTask() = runTest(timeout = TEST_TIMEOUT) {
-        // Store a task first
         val existingTask = task()
         taskStorage.update(existingTask, ctx)
 
-        // Create processor with existing task
         val processor = createProcessor(contextId, taskId)
 
         val statusUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)
@@ -126,7 +123,6 @@ class TurnEventProcessorTest {
         processor.sendTaskEvent(statusUpdate)
         processor.close()
 
-        // Verify event was processed
         assertEquals(existingTask.copy(status = statusUpdate.status), taskStorage.read(taskId))
     }
 
@@ -230,15 +226,12 @@ class TurnEventProcessorTest {
     fun testCompleteTaskLifecycle() = runTest(timeout = TEST_TIMEOUT) {
         val processor = createProcessor(contextId, taskId)
 
-        // Create task
         val task = task()
         processor.sendTaskEvent(task)
 
-        // Update status to working
         val workingUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)
         processor.sendTaskEvent(workingUpdate)
 
-        // Add artifact
         val artifact = Artifact(
             artifactId = "artifact-1",
             parts = listOf(TextPart("result"))
@@ -251,13 +244,11 @@ class TurnEventProcessorTest {
         )
         processor.sendTaskEvent(artifactEvent)
 
-        // Complete task
         val completedUpdate = statusUpdate(TaskState.TASK_STATE_COMPLETED)
         processor.sendTaskEvent(completedUpdate)
 
         processor.close()
 
-        // Verify final state
         val finalTask = taskStorage.read(taskId)
         assertEquals(TaskState.TASK_STATE_COMPLETED, finalTask?.status?.state)
         assertEquals(listOf(artifact), finalTask?.artifacts)
@@ -290,10 +281,8 @@ class TurnEventProcessorTest {
 
             val turnView = collect(stream.openTurnViewChannel())
 
-            // Send first message
             processor.sendMessage(message1)
 
-            // Close processor and then attempt to send more events
             processor.close()
 
             assertFailsWith<TurnNotActiveException>("Should not be possible to send events to closed turn") {
@@ -309,10 +298,8 @@ class TurnEventProcessorTest {
         val task = task()
         val turnView = collect(stream.openTurnViewChannel())
 
-        // Send first task event
         processor.sendTaskEvent(task)
 
-        // Close processor and then attempt to send more events
         processor.close()
 
         val workingUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)

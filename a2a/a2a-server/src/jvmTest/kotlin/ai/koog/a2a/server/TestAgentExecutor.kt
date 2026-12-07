@@ -109,7 +109,6 @@ class TestAgentExecutor : AgentExecutor {
             .joinToString(" ") { it.text }
             .lowercase()
 
-        // Test scenarios to test various aspects of A2A
         when (userInput) {
             "hello world" -> sayHello(context, eventProcessor)
 
