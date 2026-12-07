@@ -104,7 +104,7 @@ class TurnManagerTest {
         request = SendMessageRequest(userMessage("Hello", taskId.takeIf { followUp }, contextId, messageId)),
         ctx = ctx,
         taskId = taskId,
-    ) { _, processor -> block(processor) }
+    ) { _, _, processor -> block(processor) }
 
     /**
      * Back-pressured delivery by default, so a stalled collector holds up its task.
@@ -788,7 +788,7 @@ class TurnManagerTest {
             message = userMessage("Hello", messageId = "user-msg").copy(taskId = taskId),
             configuration = SendMessageConfiguration(historyLength = 1),
         )
-        val turn = turnManager.startTurn(request, ctx, taskId) { task, processor ->
+        val turn = turnManager.startTurn(request, ctx, taskId) { _, task, processor ->
             agentTask = task
             processorContextId = processor.contextId
         }
@@ -823,7 +823,7 @@ class TurnManagerTest {
         var processorContextId: String? = null
 
         val request = SendMessageRequest(userMessage("Hello", messageId = "user-msg").copy(contextId = null, taskId = taskId))
-        val turn = turnManager.startTurn(request, ctx, taskId) { _, processor ->
+        val turn = turnManager.startTurn(request, ctx, taskId) { _, _, processor ->
             processorContextId = processor.contextId
         }
         drain(turn)
@@ -840,7 +840,7 @@ class TurnManagerTest {
         var processorContextId: String? = null
 
         val message = userMessage("Hello", messageId = "user-msg").copy(contextId = null)
-        val turn = turnManager.startTurn(SendMessageRequest(message), ctx, taskId) { _, processor ->
+        val turn = turnManager.startTurn(SendMessageRequest(message), ctx, taskId) { _, _, processor ->
             processorContextId = processor.contextId
         }
         drain(turn)

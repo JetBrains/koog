@@ -167,7 +167,7 @@ class TurnEventProcessorTest {
 
     @Test
     fun testNewTaskGetsUserMessageInHistory() = runTest(timeout = TEST_TIMEOUT) {
-        val userMessage = userMessage("Hello", messageId = "user-1")
+        val userMessage = userMessage("Hello", taskId = taskId, messageId = "user-1")
         val processor = TurnEventProcessor(
             contextId = contextId,
             taskId = taskId,
@@ -179,7 +179,7 @@ class TurnEventProcessorTest {
 
         processor.sendTaskEvent(task())
 
-        val expected = task().copy(history = listOf(userMessage.copy(taskId = taskId)))
+        val expected = task().copy(history = listOf(userMessage))
         assertEquals(expected, taskStorage.read(taskId))
         assertEquals(listOf(expected), turnView.endTurnAndCollect())
     }

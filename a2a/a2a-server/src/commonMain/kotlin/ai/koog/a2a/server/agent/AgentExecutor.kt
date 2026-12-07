@@ -74,7 +74,7 @@ public interface AgentExecutor {
      *             timestamp = Clock.System.now()
      *         ),
      *         // Optional: the server adds the user message to the task history if it is not there already
-     *         history = listOf(userMessage.copy(taskId = context.taskId)),
+     *         history = listOf(userMessage),
      *     )
      * )
      *

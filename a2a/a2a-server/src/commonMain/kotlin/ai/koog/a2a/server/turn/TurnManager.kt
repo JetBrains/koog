@@ -350,7 +350,8 @@ internal class TurnManager(
      * - the request's user message is persisted when the agent sends its first status or artifact update.
      *
      * The turn's context id is the continued task's, else the message's, else one generated with
-     * [IdGenerator.generateContextId] (called only then).
+     * [IdGenerator.generateContextId] (called only then). [block] and the task history get the request's message with
+     * the turn's task id and context id; the checks above see it as sent.
      *
      * ### Admission
      *
@@ -384,8 +385,9 @@ internal class TurnManager(
      * @param inlinePushConfig The resolved and validated push notification config of the turn's task to save, if any;
      * ignored without [pushConfigStorage].
      * @param viewDelivery How events are queued for [Turn.events].
-     * @param block The agent logic of the turn. Receives the continued task, or `null` for a new task, and the
-     * processor, whose [TurnEventProcessor.contextId] and [TurnEventProcessor.taskId] are those of the turn.
+     * @param block The agent logic of the turn. Receives [request] with its message carrying the turn's task id and
+     * context id, the continued task, or `null` for a new task, and the processor, whose [TurnEventProcessor.contextId]
+     * and [TurnEventProcessor.taskId] are those of the turn.
      * @throws A2ATaskNotFoundException If the continued task doesn't exist (or isn't visible to the caller).
      * @throws A2AInvalidParamsException If the message's context id differs from the continued task's.
      * @throws A2AUnsupportedOperationException If the continued task is in a terminal state.
@@ -398,7 +400,7 @@ internal class TurnManager(
         taskId: String,
         inlinePushConfig: TaskPushNotificationConfig? = null,
         viewDelivery: StreamDeliveryConfig = streamDelivery,
-        block: suspend (task: Task?, processor: TurnEventProcessor) -> Unit,
+        block: suspend (request: SendMessageRequest, task: Task?, processor: TurnEventProcessor) -> Unit,
     ): Turn {
         val message = request.message
         require(message.taskId == null || message.taskId == taskId) {
@@ -433,6 +435,7 @@ internal class TurnManager(
                 return stream.processorGate.withLock {
                     val task = if (isFollowUp) getFollowUpTask(request, ctx, taskId) else null
                     val contextId = task?.contextId ?: message.contextId ?: idGenerator.generateContextId(message)
+                    val turnRequest = request.copy(message = message.copy(taskId = taskId, contextId = contextId))
 
                     val viewSubscriber = stream.openTurnView(viewDelivery)
                     val channel = viewSubscriber.events
@@ -459,11 +462,11 @@ internal class TurnManager(
                             stream = stream,
                             callContext = ctx,
                             taskExists = isFollowUp,
-                            userMessage = message,
+                            userMessage = turnRequest.message,
                             onRejected = outcomeRecorder::onRejected,
                             onPublished = outcomeRecorder::onPublished,
                         )
-                        val agentJob = scope.async { runAgent(processor) { block(task, it) } }
+                        val agentJob = scope.async { runAgent(processor) { block(turnRequest, task, it) } }
 
                         /*
                          * Ends the turn under the gate, which is held until the turn is registered below, so it can be
