@@ -32,16 +32,25 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
- * A2A client responsible for sending requests to A2A server.
+ * A2A client responsible for sending requests to an A2A server.
  *
  * Requests that don't set [Request.tenant] get it from the [AgentInterface.tenant] of the JSON-RPC interface in the
  * current [card]; see [prepareContext] for the other values the client fills in.
  *
- * Errors: calls throw [A2AException] for protocol errors (returned by the server or raised by the capability checks)
- * and [A2AClientException] for every other failure, as described in [ClientTransport]. Cancellation is never wrapped.
+ * ### Errors
+ *
+ * Calls throw:
+ * - [A2AException] for protocol errors, returned by the server or raised by the capability checks;
+ * - [A2AClientException] for every other failure, as described in [ClientTransport].
+ *
+ * Cancellation is never wrapped.
+ *
+ * ### Lifecycle
+ *
+ * The client takes ownership of [transport]: [close] closes it.
  *
  * @param card The initial [AgentCard].
- * @param transport The transport implementation to be used for sending requests.
+ * @param transport The transport used for sending requests.
  */
 @OptIn(ExperimentalAtomicApi::class)
 public open class A2AClient(
@@ -49,23 +58,24 @@ public open class A2AClient(
     private val transport: ClientTransport,
 ) : AutoCloseable {
     /**
-     * Backing field containing the actual cached [AgentCard]
+     * Backing field of the cached [card].
      */
     @Suppress("PropertyName")
     protected open val _card: AtomicReference<AgentCard> = AtomicReference(card)
 
     /**
      * The currently cached [AgentCard].
-     * Initially set to the card provided during initialization.
-     * Updated by calls to [getExtendedAgentCard].
+     *
+     * Initially the card passed to the constructor; replaced by [getExtendedAgentCard].
      */
     public val card: AgentCard get() = _card.load()
 
     /**
      * Calls [GetExtendedAgentCard](https://a2a-protocol.org/v1.0.1/specification/#3111-get-extended-agent-card).
-     * Updates cached [AgentCard].
+     * Replaces the cached [card] with the returned one.
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2AUnsupportedOperationException If the agent card doesn't declare the extended agent card capability.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun getExtendedAgentCard(
         request: GetExtendedAgentCardRequest,
@@ -81,7 +91,7 @@ public open class A2AClient(
     /**
      * Calls [SendMessage](https://a2a-protocol.org/v1.0.1/specification/#311-send-message).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun sendMessage(
         request: SendMessageRequest,
@@ -91,10 +101,10 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message)
+     * Calls [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message).
      *
-     * @throws A2AUnsupportedOperationException if the agent card doesn't declare the streaming capability.
-     * @throws A2AException if server returned an error.
+     * @throws A2AUnsupportedOperationException If the agent card doesn't declare the streaming capability.
+     * @throws A2AException If the server returned an error.
      */
     public open fun sendMessageStreaming(
         request: SendMessageRequest,
@@ -106,9 +116,9 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [GetTask](https://a2a-protocol.org/v1.0.1/specification/#313-get-task)
+     * Calls [GetTask](https://a2a-protocol.org/v1.0.1/specification/#313-get-task).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun getTask(
         request: GetTaskRequest,
@@ -118,9 +128,9 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [ListTasks](https://a2a-protocol.org/v1.0.1/specification/#314-list-tasks)
+     * Calls [ListTasks](https://a2a-protocol.org/v1.0.1/specification/#314-list-tasks).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun listTasks(
         request: ListTasksRequest,
@@ -130,9 +140,9 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [CancelTask](https://a2a-protocol.org/v1.0.1/specification/#315-cancel-task)
+     * Calls [CancelTask](https://a2a-protocol.org/v1.0.1/specification/#315-cancel-task).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun cancelTask(
         request: CancelTaskRequest,
@@ -142,10 +152,10 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task)
+     * Calls [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task).
      *
-     * @throws A2AUnsupportedOperationException if the agent card doesn't declare the streaming capability.
-     * @throws A2AException if server returned an error.
+     * @throws A2AUnsupportedOperationException If the agent card doesn't declare the streaming capability.
+     * @throws A2AException If the server returned an error.
      */
     public open fun subscribeToTask(
         request: SubscribeToTaskRequest,
@@ -157,9 +167,11 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [CreateTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#317-create-push-notification-config)
+     * Calls [CreateTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#317-create-push-notification-config).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2APushNotificationNotSupportedException If the agent card doesn't declare the push notifications
+     * capability.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun createTaskPushNotificationConfig(
         request: TaskPushNotificationConfig,
@@ -171,9 +183,11 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [GetTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#318-get-push-notification-config)
+     * Calls [GetTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#318-get-push-notification-config).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2APushNotificationNotSupportedException If the agent card doesn't declare the push notifications
+     * capability.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun getTaskPushNotificationConfig(
         request: GetTaskPushNotificationConfigRequest,
@@ -185,9 +199,11 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#319-list-push-notification-configs)
+     * Calls [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#319-list-push-notification-configs).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2APushNotificationNotSupportedException If the agent card doesn't declare the push notifications
+     * capability.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun listTaskPushNotificationConfigs(
         request: ListTaskPushNotificationConfigsRequest,
@@ -199,9 +215,11 @@ public open class A2AClient(
     }
 
     /**
-     * Calls [DeleteTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#3110-delete-push-notification-config)
+     * Calls [DeleteTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#3110-delete-push-notification-config).
      *
-     * @throws A2AException if server returned an error.
+     * @throws A2APushNotificationNotSupportedException If the agent card doesn't declare the push notifications
+     * capability.
+     * @throws A2AException If the server returned an error.
      */
     public open suspend fun deleteTaskPushNotificationConfig(
         request: DeleteTaskPushNotificationConfigRequest,
@@ -220,10 +238,11 @@ public open class A2AClient(
     }
 
     /**
-     * Updates [ClientCallContext] with additional info before each request, e.g., version header.
+     * Returns [ctx] prepared for a request: adds the [A2AHeaders.A2A_VERSION] header with
+     * [A2AVersions.CURRENT_VERSION] unless the context already has it.
      *
-     * The [A2AHeaders.A2A_EXTENSIONS] header is not managed by the client. To activate extensions for a call,
-     * pass the header in [ClientCallContext.headers]; it is forwarded as is, e.g.:
+     * The [A2AHeaders.A2A_EXTENSIONS] header is not managed by the client. To activate extensions for a call, pass
+     * the header in [ClientCallContext.headers]; it is forwarded as is:
      * ```kotlin
      * client.sendMessage(
      *     request,
@@ -245,19 +264,20 @@ public open class A2AClient(
     }
 
     /**
-     * Returns [requestTenant] if set, otherwise the tenant declared by the JSON-RPC [AgentInterface] of the current
-     * [card] (the first one, since earlier entries are preferred), or `null` if there is none.
-     *
-     * The interface is chosen by [TransportProtocol.JSONRPC] because it is the only binding the client supports.
-     * The tenant is read from the current [card] on each call, so it follows the card replaced by [getExtendedAgentCard].
+     * Returns [requestTenant] if set, otherwise the tenant of the JSON-RPC [AgentInterface] of the current [card], or
+     * `null` if there is none.
      */
     // TODO revisit if multiple transports are supported, to pick the right tenant
     private fun resolveTenant(requestTenant: String?): String? =
+        // Read from the current card on each call, so it follows the card replaced by getExtendedAgentCard.
+        // JSON-RPC is the only binding the client supports; the first matching interface is the preferred one.
         requestTenant ?: card.supportedInterfaces
             .firstOrNull { it.protocolBinding == TransportProtocol.JSONRPC }?.tenant
 
     /**
-     * @throws A2AUnsupportedOperationException if the [card] doesn't declare the extended agent card capability.
+     * Checks that the [card] declares the extended agent card capability.
+     *
+     * @throws A2AUnsupportedOperationException If the [card] doesn't declare it.
      */
     protected fun checkExtendedAgentCardSupported() {
         if (card.capabilities.extendedAgentCard != true) {
@@ -268,7 +288,9 @@ public open class A2AClient(
     }
 
     /**
-     * @throws A2AUnsupportedOperationException if the [card] doesn't declare the streaming capability.
+     * Checks that the [card] declares the streaming capability.
+     *
+     * @throws A2AUnsupportedOperationException If the [card] doesn't declare it.
      */
     protected fun checkStreamingSupported() {
         if (card.capabilities.streaming != true) {
@@ -277,7 +299,9 @@ public open class A2AClient(
     }
 
     /**
-     * @throws A2APushNotificationNotSupportedException if the [card] doesn't declare the push notifications capability.
+     * Checks that the [card] declares the push notifications capability.
+     *
+     * @throws A2APushNotificationNotSupportedException If the [card] doesn't declare it.
      */
     protected fun checkPushNotificationsSupported() {
         if (card.capabilities.pushNotifications != true) {

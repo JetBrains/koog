@@ -65,8 +65,10 @@ public object JSONRPCResponseSerializer : JsonContentPolymorphicSerializer<JSONR
 }
 
 /**
- * Serializer for [JSONRPCErrorResponse] that always encodes `id`, as `null` when the request id is unknown,
- * as JSON-RPC 2.0 requires. The generated serializer would drop it, because [JSONRPCJson] has `explicitNulls = false`.
+ * Serializer for [JSONRPCErrorResponse] that always encodes `id`, as `null` when the request id is unknown, as
+ * JSON-RPC 2.0 requires.
+ *
+ * The generated serializer would drop it, because [JSONRPCJson] has `explicitNulls = false`.
  */
 public object JSONRPCErrorResponseSerializer : KSerializer<JSONRPCErrorResponse> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("JSONRPCErrorResponse") {

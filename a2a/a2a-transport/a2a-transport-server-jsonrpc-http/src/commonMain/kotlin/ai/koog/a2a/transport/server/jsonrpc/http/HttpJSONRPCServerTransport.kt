@@ -24,13 +24,13 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
- * Standalone Ktor server implementing A2A JSON-RPC server transport.
- * This transport is intended for serving a single agent as a standalone server, or for quick prototyping.
+ * Standalone Ktor server implementing the A2A JSON-RPC server transport, for serving a single agent or for quick
+ * prototyping.
  *
- * To integrate an agent or multiple agents into an existing Ktor server,
- * use [a2aJsonRpcTransportRoute] and [a2aAgentCardRoute]
+ * To integrate one or more agents into an existing Ktor server, use [a2aJsonRpcTransportRoute] and
+ * [a2aAgentCardRoute] instead.
  *
- * Example usage :
+ * Example usage:
  * ```kotlin
  * val transport = HttpJSONRPCServerTransport(A2AServer(...))
  *
@@ -38,10 +38,10 @@ import kotlin.time.Instant
  * transport.stop()
  * ```
  *
- * @property requestHandler The handler responsible for processing A2A requests received by the transport,
- * usually an instance of [ai.koog.a2a.server.A2AServer] or its custom implementation.
- * @property supportedVersions A2A protocol versions accepted in the `A2A-Version` header, see [JSONRPCServerTransport].
- * Defaults to [A2AVersions.SUPPORTED_VERSIONS].
+ * @param requestHandler The handler of the requests received by the transport, usually an instance of
+ * [ai.koog.a2a.server.A2AServer] or its custom implementation.
+ * @param supportedVersions The A2A protocol versions accepted in the `A2A-Version` header, see
+ * [JSONRPCServerTransport].
  */
 @OptIn(InternalA2AApi::class)
 public class HttpJSONRPCServerTransport(
@@ -50,34 +50,30 @@ public class HttpJSONRPCServerTransport(
 ) : JSONRPCServerTransport(requestHandler, supportedVersions) {
 
     /**
-     * Current running server instance if this transport is used as a standalone server.
+     * The running server instance, `null` while the server is not started.
      */
     private var server: EmbeddedServer<*, *>? = null
     private var serverMutex = Mutex()
 
     /**
-     * Starts Ktor embedded server with Netty engine to handle A2A JSON-RPC requests, using the specified port and endpoint path.
-     * Can be used to start a standalone server for quick prototyping or when no integration into the existing server is required.
+     * Starts an embedded Ktor server with the given [engineFactory] that handles A2A JSON-RPC requests at [path], and
+     * optionally serves the [agentCard].
      *
-     * Can also optionally serve [AgentCard] at the specified [agentCardPath].
-     *
-     * @param engineFactory An application engine factory.
-     * @param port A port on which the server will listen.
-     * @param path A JSON-RPC endpoint path to handle incoming requests.
-     * @param wait If true, the server will block until it is stopped. Defaults to false.
-     * @param agentCard An optional [AgentCard] that will be served at the specified [agentCardPath].
-     * @param agentCardPath The path at which the [agentCard] will be served, if specified.
-     * Defaults to [A2APaths.AGENT_CARD_WELL_KNOWN_PATH].
-     * @param agentCardCacheMaxAge `Cache-Control` `max-age` of the served [agentCard], `null` omits the header.
-     * Defaults to 1 hour, see [a2aAgentCardRoute].
-     * @param agentCardLastModified `Last-Modified` of the served [agentCard], `null` omits the header.
-     * Defaults to the time the server is started, see [a2aAgentCardRoute].
-     * @param heartbeatPeriod Period of the opt-in SSE heartbeats that detect disconnected streaming clients and keep
-     * idle streams alive, see [a2aJsonRpcTransportRoute]. Defaults to `null`, no heartbeat.
-     * @param customizeCallContext Customizes the [ServerCallContext] of every request, see [a2aJsonRpcTransportRoute].
-     * Defaults to returning the context built from the request headers unchanged.
-     *
-     * @throws IllegalStateException if the server is already running.
+     * @param engineFactory The application engine factory.
+     * @param port The port the server listens on.
+     * @param path The JSON-RPC endpoint path that handles incoming requests.
+     * @param wait Whether to block until the server is stopped.
+     * @param agentCard The [AgentCard] to serve at [agentCardPath], if any.
+     * @param agentCardPath The path at which the [agentCard] is served.
+     * @param agentCardCacheMaxAge The `Cache-Control` `max-age` of the served [agentCard]; `null` omits the header. See
+     * [a2aAgentCardRoute].
+     * @param agentCardLastModified The `Last-Modified` of the served [agentCard]; `null` omits the header. Defaults to
+     * the time the server is started. See [a2aAgentCardRoute].
+     * @param heartbeatPeriod The period of the opt-in SSE heartbeats that detect disconnected streaming clients and keep
+     * idle streams alive; `null` sends none. See [a2aJsonRpcTransportRoute].
+     * @param customizeCallContext Customizes the [ServerCallContext] of every request; by default the context built from
+     * the request headers is used unchanged. See [a2aJsonRpcTransportRoute].
+     * @throws IllegalStateException If the server is already running.
      */
     public suspend fun <TEngine : ApplicationEngine, TConfiguration : ApplicationEngine.Configuration> start(
         engineFactory: ApplicationEngineFactory<TEngine, TConfiguration>,
@@ -114,10 +110,9 @@ public class HttpJSONRPCServerTransport(
     /**
      * Stops the server gracefully within the specified time limits.
      *
-     * @param gracePeriodMillis The time in milliseconds to allow ongoing requests to finish gracefully before shutting down.
+     * @param gracePeriodMillis The time in milliseconds to allow ongoing requests to finish before shutting down.
      * @param timeoutMillis The maximum time in milliseconds to wait for the server to stop.
-     *
-     * @throws IllegalStateException if the server is not configured or running.
+     * @throws IllegalStateException If the server is not running.
      */
     public suspend fun stop(gracePeriodMillis: Long = 1000, timeoutMillis: Long = 2000): Unit = serverMutex.withLock {
         check(server != null) { "Server is not configured or running." }
