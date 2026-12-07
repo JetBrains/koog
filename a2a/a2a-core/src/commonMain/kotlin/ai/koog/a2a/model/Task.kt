@@ -136,7 +136,7 @@ public enum class TaskState(public val terminal: Boolean) {
     TASK_STATE_FAILED(terminal = true),
 
     /**
-     *  The task was rejected by the agent and was not started.
+     * The task was rejected by the agent and was not started.
      */
     TASK_STATE_REJECTED(terminal = true),
 

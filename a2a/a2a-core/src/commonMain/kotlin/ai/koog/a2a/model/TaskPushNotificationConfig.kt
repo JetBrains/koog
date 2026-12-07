@@ -14,8 +14,8 @@ import kotlinx.serialization.Serializable
  * notification callbacks per task. May be set by the client; the server assigns one when it is absent.
  * @property token A unique token for this task or session to validate incoming push notifications.
  * @property authentication Authentication details for the agent to use when calling the notification URL.
- * @property tenant Optional. Opaque routing identifier. Must match the [AgentInterface.tenant] value from
- * the selected [AgentInterface] in the Agent Card when that field is set.
+ * @property tenant Opaque routing identifier. Must match the [AgentInterface.tenant] value from the selected
+ * [AgentInterface] in the Agent Card when that field is set.
  */
 @Serializable
 public data class TaskPushNotificationConfig(

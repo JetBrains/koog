@@ -6,9 +6,6 @@ package ai.koog.a2a.exceptions
  * The underlying failure is available as [cause].
  *
  * Protocol errors returned by the server are thrown as [A2AException] instead.
- *
- * @param message The detail message.
- * @param cause The underlying failure.
  */
 public open class A2AClientException(
     message: String,

@@ -12,44 +12,33 @@ import kotlin.jvm.JvmInline
  * identity, capabilities, skills, supported communication methods, and security requirements.
  *
  * @property name A human-readable name for the agent. Examples: ["Recipe Agent"].
- *
- * @property description A human-readable description of the agent, assisting users and other agents in understanding its purpose.
- *
- * @property supportedInterfaces A list of supported interfaces (transport and URL combinations). The first entry is preferred.
+ * @property description A human-readable description of the agent, assisting users and other agents in understanding
+ * its purpose.
+ * @property supportedInterfaces A list of supported interfaces (transport and URL combinations). The first entry is
+ * preferred.
  *
  *   Best practices:
- *   - SHOULD include all supported transports
- *   - MAY reuse URLs if multiple transports are available at the same endpoint
+ *   - SHOULD include all supported transports.
+ *   - MAY reuse URLs if multiple transports are available at the same endpoint.
  *   - MUST accurately declare the protocol binding and protocol version available at each URL.
  *
- *   Clients can select any interface from this list based on their transport capabilities and preferences, enabling transport
- *   negotiation and fallback scenarios.
- *
+ *   Clients can select any interface from this list based on their transport capabilities and preferences, enabling
+ *   transport negotiation and fallback scenarios.
  * @property iconUrl An optional URL to an icon for the agent.
- *
  * @property provider Information about the agent's service provider.
- *
- * @property version The agent's own version number. The format is defined by the provider.
- *
- *   Examples: ["1.0.0"].
- *
+ * @property version The agent's own version number. The format is defined by the provider. Examples: ["1.0.0"].
  * @property documentationUrl An optional URL to the agent's documentation.
- *
  * @property capabilities A declaration of optional capabilities supported by the agent.
- *
- * @property securitySchemes A declaration of the security schemes available to authorize requests. The key is the scheme name.
- *   Follows the OpenAPI Security Scheme Object.
- *
- * @property securityRequirements A list of security requirements that apply to all agent interactions. This list can be seen as an OR of ANDs:
- *   each [SecurityRequirement] describes one possible set of security schemes that must be present on a request. This allows specifying,
- *   for example, "callers must either use OAuth OR an API Key AND mTLS."
- *
- * @property defaultInputModes Default set of supported input MIME types for all skills, which can be overridden on a per-skill basis.
- *
- * @property defaultOutputModes Default set of supported output MIME types for all skills, which can be overridden on a per-skill basis.
- *
+ * @property securitySchemes A declaration of the security schemes available to authorize requests. The key is the
+ * scheme name. Follows the OpenAPI Security Scheme Object.
+ * @property securityRequirements A list of security requirements that apply to all agent interactions. This list can
+ * be seen as an OR of ANDs: each [SecurityRequirement] describes one possible set of security schemes that must be
+ * present on a request. This allows specifying, for example, "callers must either use OAuth OR an API Key AND mTLS."
+ * @property defaultInputModes Default set of supported input MIME types for all skills, which can be overridden on a
+ * per-skill basis.
+ * @property defaultOutputModes Default set of supported output MIME types for all skills, which can be overridden on
+ * a per-skill basis.
  * @property skills The set of skills, or distinct capabilities, that the agent can perform.
- *
  * @property signatures JSON Web Signatures computed for this [AgentCard].
  */
 @Serializable
@@ -102,19 +91,12 @@ public value class TransportProtocol(public val value: String) {
  * This allows agents to expose the same functionality over multiple transport mechanisms.
  *
  * @property url The URL where this interface is available. Must be a valid absolute HTTPS URL in production.
- *
- *   Examples: ["https://api.example.com/a2a/v1", "https://grpc.example.com/a2a", "https://rest.example.com/v1"].
- *
- * @property protocolBinding The transport protocol supported at this URL.
- *
- *   Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
- *
- * @property tenant Optional. An opaque string used for routing requests to a specific agent
- * or tenant when multiple agents are served behind a single A2A endpoint.
- * When set, clients MUST include this value in the `tenant` field of all
- * request messages sent to this interface. The server is responsible for
- * interpreting the value and routing requests accordingly; the protocol
- * does not define its format or semantics.
+ * Examples: ["https://api.example.com/a2a/v1", "https://grpc.example.com/a2a", "https://rest.example.com/v1"].
+ * @property protocolBinding The transport protocol supported at this URL. Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
+ * @property tenant An opaque string used for routing requests to a specific agent or tenant when multiple agents are
+ * served behind a single A2A endpoint. When set, clients MUST include this value in the `tenant` field of all request
+ * messages sent to this interface. The server is responsible for interpreting the value and routing requests
+ * accordingly; the protocol does not define its format or semantics.
  */
 @Serializable
 public data class AgentInterface(
@@ -200,7 +182,7 @@ public data class SecurityRequirement(
  * Defines a security scheme that can be used to secure an agent's endpoints.
  * This is a discriminated union type based on the OpenAPI Security Scheme Object.
  *
- * @see [https://swagger.io/specification/#security-scheme-object]
+ * @see [OpenAPI Security Scheme Object](https://swagger.io/specification/#security-scheme-object)
  */
 @Serializable(with = SecuritySchemeSerializer::class)
 public sealed interface SecurityScheme
@@ -370,8 +352,6 @@ public data class PasswordOAuthFlow(
  *
  * @property deviceAuthorizationUrl The device authorization endpoint URL.
  * @property tokenUrl The token URL to be used for this flow.
- * @property scopes The available scopes for the OAuth2 security scheme.
- * @property refreshUrl The URL to be used for obtaining refresh tokens.
  */
 @Serializable
 public data class DeviceCodeOAuthFlow(
@@ -419,26 +399,18 @@ public data class MutualTLSSecurityScheme(
  * Represents a distinct capability or function that an agent can perform.
  *
  * @property id A unique identifier for the agent's skill.
- *
  * @property name A human-readable name for the skill.
- *
- * @property description A detailed description of the skill, intended to help clients or users understand its purpose and functionality.
- *
- * @property tags A set of keywords describing the skill's capabilities.
- *
- *   Examples: ["cooking", "customer support", "billing"].
- *
- * @property examples Example prompts or scenarios that this skill can handle. Provides a hint to the client on how to use the skill.
- *
- *   Examples: ["I need a recipe for bread"].
- *
+ * @property description A detailed description of the skill, intended to help clients or users understand its purpose
+ * and functionality.
+ * @property tags A set of keywords describing the skill's capabilities. Examples: ["cooking", "customer support",
+ * "billing"].
+ * @property examples Example prompts or scenarios that this skill can handle. Provides a hint to the client on how to
+ * use the skill. Examples: ["I need a recipe for bread"].
  * @property inputModes The set of supported input MIME types for this skill, overriding the agent's defaults.
- *
  * @property outputModes The set of supported output MIME types for this skill, overriding the agent's defaults.
- *
- * @property securityRequirements Security requirements necessary for the agent to leverage this skill. As in [AgentCard.securityRequirements],
- *   this list represents a logical OR of [SecurityRequirement]s. Each one is a set of security schemes that must be
- *   used together (a logical AND).
+ * @property securityRequirements Security requirements necessary for the agent to leverage this skill. As in
+ * [AgentCard.securityRequirements], this list represents a logical OR of [SecurityRequirement]s. Each one is a set of
+ * security schemes that must be used together (a logical AND).
  */
 @Serializable
 public data class AgentSkill(
@@ -453,8 +425,7 @@ public data class AgentSkill(
 )
 
 /**
- * AgentCardSignature represents a JWS signature of an AgentCard.
- * This follows the JSON format of an RFC 7515 JSON Web Signature (JWS).
+ * A JWS signature of an [AgentCard], following the JSON format of an RFC 7515 JSON Web Signature (JWS).
  *
  * @property protected The protected JWS header for the signature. This is a Base64url-encoded JSON object, as per RFC 7515.
  * @property signature The computed signature, Base64url-encoded.

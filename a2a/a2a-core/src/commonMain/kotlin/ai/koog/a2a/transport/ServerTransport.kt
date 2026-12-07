@@ -27,12 +27,13 @@ import kotlinx.coroutines.flow.Flow
  * Server transport processing raw requests made to [A2A protocol methods](https://a2a-protocol.org/v1.0.1/specification/#31-core-operations)
  * and delegating the processing to [RequestHandler].
  *
- * Server transport must respond with appropriate [A2AException] in case of errors while processing the request
- * (e.g. method not found or invalid method parameters). It must also handle [A2AException] thrown by the [RequestHandler] methods.
- * In case non [A2AException] is thrown, it must be converted to [A2AInternalErrorException] with appropriate message.
- *
- * Server transport must convert [A2AException] to appropriate response data format (e.g. JSON error object),
- * preserving the [A2AException.errorCode] so that it can be properly handled by the [ClientTransport].
+ * A server transport must:
+ * - respond with an appropriate [A2AException] for errors while processing the request (e.g., method not found or
+ *   invalid method parameters);
+ * - handle [A2AException] thrown by the [RequestHandler] methods;
+ * - convert any other exception to [A2AInternalErrorException] with an appropriate message;
+ * - convert an [A2AException] to the response data format (e.g., a JSON error object), preserving the
+ *   [A2AException.errorCode] so that the [ClientTransport] can handle it.
  */
 public interface ServerTransport {
     /**
@@ -47,9 +48,9 @@ public interface ServerTransport {
  */
 public interface RequestHandler {
     /**
-     * Handles [GetExtendedAgentCard](https://a2a-protocol.org/v1.0.1/specification/#3111-get-extended-agent-card)
+     * Handles [GetExtendedAgentCard](https://a2a-protocol.org/v1.0.1/specification/#3111-get-extended-agent-card).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onGetExtendedAgentCard(
         request: GetExtendedAgentCardRequest,
@@ -59,7 +60,7 @@ public interface RequestHandler {
     /**
      * Handles [SendMessage](https://a2a-protocol.org/v1.0.1/specification/#311-send-message).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onSendMessage(
         request: SendMessageRequest,
@@ -67,9 +68,9 @@ public interface RequestHandler {
     ): ResponseEvent
 
     /**
-     * Handles [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message)
+     * Handles [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public fun onSendMessageStreaming(
         request: SendMessageRequest,
@@ -77,9 +78,9 @@ public interface RequestHandler {
     ): Flow<Event>
 
     /**
-     * Handles [GetTask](https://a2a-protocol.org/v1.0.1/specification/#313-get-task)
+     * Handles [GetTask](https://a2a-protocol.org/v1.0.1/specification/#313-get-task).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onGetTask(
         request: GetTaskRequest,
@@ -87,9 +88,9 @@ public interface RequestHandler {
     ): Task
 
     /**
-     * Handles [ListTasks](https://a2a-protocol.org/v1.0.1/specification/#314-list-tasks)
+     * Handles [ListTasks](https://a2a-protocol.org/v1.0.1/specification/#314-list-tasks).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onListTasks(
         request: ListTasksRequest,
@@ -97,9 +98,9 @@ public interface RequestHandler {
     ): ListTasksResponse
 
     /**
-     * Handles [CancelTask](https://a2a-protocol.org/v1.0.1/specification/#315-cancel-task)
+     * Handles [CancelTask](https://a2a-protocol.org/v1.0.1/specification/#315-cancel-task).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onCancelTask(
         request: CancelTaskRequest,
@@ -107,9 +108,9 @@ public interface RequestHandler {
     ): Task
 
     /**
-     * Handles [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task)
+     * Handles [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public fun onSubscribeToTask(
         request: SubscribeToTaskRequest,
@@ -117,9 +118,9 @@ public interface RequestHandler {
     ): Flow<Event>
 
     /**
-     * Handles [CreateTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#317-create-push-notification-config)
+     * Handles [CreateTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#317-create-push-notification-config).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onCreateTaskPushNotificationConfig(
         request: TaskPushNotificationConfig,
@@ -127,9 +128,9 @@ public interface RequestHandler {
     ): TaskPushNotificationConfig
 
     /**
-     * Handles [GetTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#318-get-push-notification-config)
+     * Handles [GetTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#318-get-push-notification-config).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onGetTaskPushNotificationConfig(
         request: GetTaskPushNotificationConfigRequest,
@@ -137,9 +138,9 @@ public interface RequestHandler {
     ): TaskPushNotificationConfig
 
     /**
-     * Handles [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#1049-listtaskpushnotificationconfigs)
+     * Handles [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#1049-listtaskpushnotificationconfigs).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onListTaskPushNotificationConfigs(
         request: ListTaskPushNotificationConfigsRequest,
@@ -147,9 +148,9 @@ public interface RequestHandler {
     ): ListTaskPushNotificationConfigsResponse
 
     /**
-     * Handles [DeleteTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#3110-delete-push-notification-config)
+     * Handles [DeleteTaskPushNotificationConfig](https://a2a-protocol.org/v1.0.1/specification/#3110-delete-push-notification-config).
      *
-     * @throws A2AException if there is an error with processsing the request.
+     * @throws A2AException If there is an error processing the request.
      */
     public suspend fun onDeleteTaskPushNotificationConfig(
         request: DeleteTaskPushNotificationConfigRequest,
@@ -160,13 +161,11 @@ public interface RequestHandler {
 /**
  * Represents the server context of a call.
  *
- * This context has [state] associated with it, which is essentially an untyped map. It can be used to store arbitrary
- * user-defined data. This is useful for extending the base logic with business-dependent logic, e.g., storing user
- * information to authorize particular requests. This untyped [state] map has typed accessors for more convenient access,
- * so it is recommended to use them when reading from state: [getFromState], [getFromStateOrNull].
+ * Its [state] is an untyped map for storing arbitrary user-defined data, e.g., user information to authorize
+ * particular requests. Prefer the typed accessors [getFromState] and [getFromStateOrNull] for reading it.
  *
- * **Note**: Make sure the types of [StateKey] and the value match when populating [state], otherwise [getFromState]
- * and [getFromStateOrNull] will throw [IllegalStateException].
+ * The type of a [StateKey] and of its value must match when populating [state]; otherwise the accessors throw
+ * [IllegalStateException].
  *
  * Example usage:
  * ```kotlin
@@ -196,18 +195,16 @@ public interface RequestHandler {
  * @property headers Headers associated with the call. Transports are expected to provide them with
  * case-insensitive name lookup, see [withCaseInsensitiveNames]; [requestedVersion] and [requestedExtensions] always
  * look the headers up case-insensitively.
- * @property state State associated with the call, allows storing arbitrary values. To get typed value from the state,
- * use [getFromState] or [getFromStateOrNull] with appropriate [StateKey].
+ * @property state Arbitrary user-defined values associated with the call, keyed by [StateKey].
  * @property requestedVersion A2A protocol version requested by the client, as `Major.Minor`. Defaults to the value
- * of the `A2A-Version` header (looked up case-insensitively), and to [A2AVersions.VERSION_0_3] if the header is
- * missing or empty, as required by the spec.
+ * of the `A2A-Version` header, and to [A2AVersions.VERSION_0_3] if the header is missing or empty, as required by
+ * the spec.
  * @property requestedExtensions URIs of the extensions the client requested to activate. Defaults to the URIs from
- * all `A2A-Extensions` header values (looked up case-insensitively): comma-separated, trimmed, with empty entries
- * ignored.
+ * all `A2A-Extensions` header values: comma-separated, trimmed, with empty entries ignored.
  * @property tenant The tenant of the call. The JSON-RPC server transport sets it from the request's `tenant` field,
- * if present, for every method, before its call context customizer runs, which may change it. The server and its
- * storages scope data by this value rather than by the requests' own `tenant` fields, which are kept only as wire
- * fields, so that the tenant is known on every storage call, including those that receive no request.
+ * if present, for every method, before its call context customizer runs, and the customizer may change it.
+ * The server and its storages scope data by this value, not by the requests' own `tenant` fields, which are kept
+ * only as wire fields. This way the tenant is known on every storage call, including those that receive no request.
  */
 public class ServerCallContext(
     public val headers: Map<String, List<String>> = emptyMap(),
@@ -217,12 +214,11 @@ public class ServerCallContext(
     public val tenant: String? = null,
 ) {
     /**
-     * Retrieves a value of type [T] associated with the specified [key] from the [state] map.
-     * If the [key] is not found in the state, returns `null`.
+     * Returns the value of type [T] stored in [state] under [key], or `null` if there is none.
      *
-     * Performs unsafe cast under the hood, so make sure the value is of the expected type.
+     * Type arguments of [T] are not checked.
      *
-     * @param key The state key for which the associated value needs to be retrieved.
+     * @throws IllegalStateException If the stored value is not of type [T].
      */
     public inline fun <reified T> getFromStateOrNull(key: StateKey<T>): T? {
         return state[key]?.let {
@@ -231,12 +227,12 @@ public class ServerCallContext(
     }
 
     /**
-     * Retrieves a value of type [T] associated with the specified [key] from the [state] map.
+     * Returns the value of type [T] stored in [state] under [key].
      *
-     * Performs unsafe cast under the hood, so make sure the value is of the expected type.
+     * Type arguments of [T] are not checked.
      *
-     * @param key The state key for which the associated value needs to be retrieved.
-     * @throws NoSuchElementException if the [key] is not found in the state.
+     * @throws NoSuchElementException If [state] has no value for [key].
+     * @throws IllegalStateException If the stored value is not of type [T].
      */
     public inline fun <reified T> getFromState(key: StateKey<T>): T {
         return getFromStateOrNull(key) ?: throw NoSuchElementException("State key $key not found or null")
@@ -257,7 +253,9 @@ public class ServerCallContext(
         tenant: String? = this.tenant,
     ): ServerCallContext = ServerCallContext(headers, state, requestedVersion, requestedExtensions, tenant)
 
-    /** Contexts are equal if all their properties are. */
+    /**
+     * Contexts are equal if all their properties are.
+     */
     override fun equals(other: Any?): Boolean =
         this === other ||
             other is ServerCallContext &&
