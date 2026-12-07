@@ -1,8 +1,5 @@
-@file:OptIn(InternalA2AApi::class)
-
 package ai.koog.a2a.server
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.exceptions.A2AInternalErrorException
 import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.Event
@@ -166,6 +163,29 @@ class A2AServerShutdownTest {
         server.cancel()
 
         assertEquals(A2AMethod.entries.associateWith { shutDown }, failures(server))
+    }
+
+    @Test
+    fun testOverriddenCheckRequestDoesNotBypassShutdownCheck() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
+        val checked = mutableListOf<A2AMethod>()
+        val server = object : A2AServer(
+            agentExecutor = ScriptedAgentExecutor(emptyMap()),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true, extendedAgentCard = true)),
+            taskStorage = taskStorage,
+            coroutineScope = backgroundScope,
+        ) {
+            // Accepts everything, without calling super.
+            override suspend fun checkRequest(method: A2AMethod, ctx: ServerCallContext) {
+                checked += method
+            }
+        }
+
+        server.cancel()
+
+        val expected: Pair<Map<A2AMethod, Pair<Any, String?>?>, List<A2AMethod>> =
+            A2AMethod.entries.associateWith { shutDown } to emptyList()
+        assertEquals(expected, failures(server) to checked)
     }
 
     @Test

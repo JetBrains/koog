@@ -1,8 +1,5 @@
-@file:OptIn(InternalA2AApi::class)
-
 package ai.koog.a2a.server
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.CancelTaskRequest
 import ai.koog.a2a.model.TaskState

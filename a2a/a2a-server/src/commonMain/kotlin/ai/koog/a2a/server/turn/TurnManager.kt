@@ -1,8 +1,8 @@
 package ai.koog.a2a.server.turn
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.exceptions.A2AInternalErrorException
 import ai.koog.a2a.exceptions.A2AInvalidParamsException
+import ai.koog.a2a.exceptions.A2ATaskNotCancelableException
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
 import ai.koog.a2a.exceptions.ErrorInfo
@@ -14,7 +14,11 @@ import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatus
+import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.StreamDeliveryConfig
+import ai.koog.a2a.server.exceptions.TurnNotActiveException
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationDispatcher
 import ai.koog.a2a.server.notifications.PushNotificationSender
@@ -37,6 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -54,6 +59,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
 import kotlin.time.Duration
 
 /**
@@ -85,11 +91,10 @@ import kotlin.time.Duration
  *
  * Lock order: the turn slot, then the turn gate, then either the registry lock or the stream lock. The slot is never
  * acquired while holding another lock. [withTaskProcessor] and [subscribe] don't take it: a [startTurn] holding or
- * waiting for it may be waiting for the very turn a [withTaskProcessor] block (e.g.
- * [ai.koog.a2a.server.A2AServer.onCancelTask]) must end, and a turn can't end without the gate. The registry lock and
- * the stream lock are never nested: the registry lock is held only for short non-suspending bookkeeping and never
- * while acquiring a stream lock, so a stalled task can't block other tasks. The stream lock may be followed by the push
- * queue lock, a leaf lock held only for queue bookkeeping.
+ * waiting for it may be waiting for the very turn a [withTaskProcessor] block (e.g. [cancelTask]) must end, and a turn
+ * can't end without the gate. The registry lock and the stream lock are never nested: the registry lock is held only
+ * for short non-suspending bookkeeping and never while acquiring a stream lock, so a stalled task can't block other
+ * tasks. The stream lock may be followed by the push queue lock, a leaf lock held only for queue bookkeeping.
  *
  * The processor's lock, which serializes its sends, sits between the gate and the stream lock: a [withTaskProcessor]
  * block sending through a processor takes the gate, then the processor's lock, then the stream lock, and the agent
@@ -177,8 +182,7 @@ import kotlin.time.Duration
  * @param streamDelivery How events are queued for [subscribe] flows, and for turn views unless [startTurn] says
  * otherwise, see "Delivery" above. Defaults to [StreamDeliveryConfig.Evict] with its defaults.
  */
-@InternalA2AApi
-public class TurnManager(
+internal class TurnManager(
     coroutineScope: CoroutineScope,
     private val taskStorage: TaskStorage,
     private val pushConfigStorage: PushNotificationConfigStorage? = null,
@@ -192,8 +196,9 @@ public class TurnManager(
      Design rule: methods take data, not caller callbacks that run under this class's locks (the slot, the gate, the
      stream lock). Such callbacks carry hidden locking rules (e.g. calling back into the turn layer deadlocks) and make
      the error and cleanup order part of the contract; callbacks run outside our locks are fine. The only lambdas are the
-     agent block, which runs in the agent job under no lock, the withTaskProcessor block, the cancel logic, which by
-     design runs under the gate, and failureMessage, which runs under no lock and whose result is passed on as data.
+     agent block, which runs in the agent job under no lock, the withTaskProcessor block and the executor cancel of
+     cancelTask, which by design run under the gate, and failureMessage, which runs under no lock and whose result is
+     passed on as data.
      */
 
     private companion object {
@@ -356,7 +361,7 @@ public class TurnManager(
      * @throws A2AUnsupportedOperationException if the continued task is in a terminal state.
      * @throws A2AInternalErrorException if the server is shutting down or shut down, see [LifecycleState.checkAccepting].
      */
-    public suspend fun startTurn(
+    suspend fun startTurn(
         request: SendMessageRequest,
         ctx: ServerCallContext,
         taskId: String,
@@ -656,7 +661,7 @@ public class TurnManager(
      * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller).
      * @throws A2AUnsupportedOperationException if the task is already in a terminal state.
      */
-    public fun subscribe(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> = flow {
+    fun subscribe(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> = flow {
         val stream = acquire(request.id)
 
         try {
@@ -720,7 +725,7 @@ public class TurnManager(
      * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller), before [block] or
      * the processor exist.
      */
-    public suspend fun <T> withTaskProcessor(
+    suspend fun <T> withTaskProcessor(
         lookup: GetTaskRequest,
         ctx: ServerCallContext,
         block: suspend (
@@ -768,6 +773,85 @@ public class TurnManager(
     }
 
     /**
+     * Cancels the task [lookup] identifies (CancelTask), in a [withTaskProcessor] block: the running turn, if any, can't
+     * end and no turn can start until this returns, and a turn waiting to start is rejected if the task ends up
+     * canceled. It doesn't take the turn slot, since the running turn may be the one being cancelled.
+     *
+     * Calls [executorCancel] with the task as read, the processor and the running agent job, if any. If the task is
+     * still not terminal after that, cancels and joins the agent job and publishes a CANCELED status update (without a
+     * status message) straight to the task stream, so a running follow-up's user message isn't persisted.
+     *
+     * @param lookup The task to cancel; also the projection of every read, and so of the result.
+     * @param ctx The context of the call, used for the reads and the forced cancellation.
+     * @param executorCancel Calls [ai.koog.a2a.server.agent.AgentExecutor.cancel], under the turn gate.
+     * @return The canceled task as stored.
+     * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller).
+     * @throws A2ATaskNotCancelableException if the task is terminal already, or ends up in a terminal state other than
+     * CANCELED.
+     * @throws TurnNotActiveException if [executorCancel] sent through a processor closed meanwhile and the task isn't
+     * terminal.
+     */
+    suspend fun cancelTask(
+        lookup: GetTaskRequest,
+        ctx: ServerCallContext,
+        executorCancel: suspend (task: Task, processor: TurnEventProcessor, agentJob: Deferred<Unit>?) -> Unit,
+    ): Task = withTaskProcessor(lookup, ctx) { task, eventProcessor, agentJob, publish ->
+        val taskId = lookup.id
+
+        if (task.status.state.terminal) {
+            throw A2ATaskNotCancelableException("Task '$taskId' is already in terminal state ${task.status.state}")
+        }
+
+        // A running agent may end the task after it was read, closing the turn's processor: report that state below.
+        val processorClosed = try {
+            executorCancel(task, eventProcessor, agentJob)
+            null
+        } catch (e: TurnNotActiveException) {
+            e
+        }
+
+        var current = taskStorage.get(lookup, ctx)
+
+        if (processorClosed != null && (current == null || !current.status.state.terminal)) throw processorClosed
+        if (current == null) throw A2ATaskNotFoundException("Task '$taskId' not found")
+
+        // The executor may have left the task running: force it to canceled.
+        if (!current.status.state.terminal) {
+            // Without an agent, nothing else publishes under the gate, so the task read above is current.
+            if (agentJob != null) {
+                // Nothing may publish for the task after the forced cancellation.
+                agentJob.cancelAndJoin()
+                // The agent may have ended the task before it stopped.
+                current = taskStorage.get(lookup, ctx)
+                    ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+            }
+
+            if (!current.status.state.terminal) {
+                publish(
+                    TaskStatusUpdateEvent(
+                        taskId = taskId,
+                        contextId = current.contextId ?: eventProcessor.contextId,
+                        status = TaskStatus(
+                            state = TaskState.TASK_STATE_CANCELED,
+                            timestamp = Clock.System.now(),
+                        ),
+                    )
+                )
+
+                // Read back rather than built: the result is the task as stored.
+                current = taskStorage.get(lookup, ctx)
+                    ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+            }
+        }
+
+        if (current.status.state != TaskState.TASK_STATE_CANCELED) {
+            throw A2ATaskNotCancelableException("Task '$taskId' was not canceled successfully, current state is ${current.status.state}")
+        }
+
+        current
+    }
+
+    /**
      * Shuts down gracefully, waiting at most [gracePeriod]:
      * 1. switches to [LifecycleState.DRAINING] (unless already shut down), so later turns are rejected (see
      *    [startTurn]); [subscribe] streams stay open;
@@ -787,7 +871,7 @@ public class TurnManager(
      *
      * @param gracePeriod How long to wait for the running turns and pending push notifications.
      */
-    public suspend fun shutdownGracefully(gracePeriod: Duration) {
+    suspend fun shutdownGracefully(gracePeriod: Duration) {
         try {
             registryMutex.withLock { isDraining = true }
 
@@ -835,7 +919,7 @@ public class TurnManager(
      *
      * @param cause The cause of the cancellation of the jobs.
      */
-    public fun shutdown(cause: CancellationException? = null) {
+    fun shutdown(cause: CancellationException? = null) {
         // Switches to SHUT_DOWN, before the jobs are cancelled, which may be delivering to the channels.
         shutdownSignal.cancel()
         supervisor.cancel(cause)
@@ -853,12 +937,12 @@ public class TurnManager(
      * Returns the running turn of the task, if any. A turn still being started by [startTurn] isn't reported until its
      * [Turn.events] is registered.
      */
-    public suspend fun getTurn(taskId: String): Turn? = registryMutex.withLock {
+    suspend fun getTurn(taskId: String): Turn? = registryMutex.withLock {
         turns[taskId]
     }
 
     /** Returns the number of running turns. */
-    public suspend fun activeTurns(): Int = registryMutex.withLock {
+    suspend fun activeTurns(): Int = registryMutex.withLock {
         turns.size
     }
 

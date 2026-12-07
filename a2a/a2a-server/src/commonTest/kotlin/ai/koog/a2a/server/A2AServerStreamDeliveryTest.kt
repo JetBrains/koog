@@ -13,22 +13,28 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -46,13 +52,13 @@ class A2AServerStreamDeliveryTest {
         taskStorage = InMemoryTaskStorage()
     }
 
-    /** A server whose in-process collectors of [onSendMessageCommon] take [collectorDelay] per event. */
+    /** A server whose SendStreamingMessage collectors take [collectorDelay] per event. */
     private class SlowCollectorServer(
         scripts: Map<String, AgentScript>,
         taskStorage: InMemoryTaskStorage,
         scope: CoroutineScope,
         streamDelivery: StreamDeliveryConfig,
-        private val collectorDelay: kotlin.time.Duration,
+        private val collectorDelay: Duration,
     ) : A2AServer(
         agentExecutor = ScriptedAgentExecutor(scripts),
         agentCard = testAgentCard(AgentCapabilities(streaming = true)),
@@ -61,19 +67,27 @@ class A2AServerStreamDeliveryTest {
         coroutineScope = scope,
         streamDelivery = streamDelivery,
     ) {
-        override fun onSendMessageCommon(
-            request: SendMessageRequest,
-            ctx: ServerCallContext,
-            includeTaskSnapshot: Boolean,
-            viewDelivery: StreamDeliveryConfig,
-        ): Flow<Event> = super.onSendMessageCommon(request, ctx, includeTaskSnapshot, viewDelivery)
-            .onEach { delay(collectorDelay) }
+        override fun onSendMessageStreaming(request: SendMessageRequest, ctx: ServerCallContext): Flow<Event> =
+            super.onSendMessageStreaming(request, ctx).onEach { delay(collectorDelay) }
+    }
+
+    /**
+     * Resumes every coroutine running on it [resumeDelay] later in virtual time, so a blocking SendMessage called on it
+     * collects the turn's events too slowly to keep up with the agent.
+     */
+    private class SlowDispatcher(private val scope: CoroutineScope, private val resumeDelay: Duration) : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            scope.launch {
+                delay(resumeDelay)
+                block.run()
+            }
+        }
     }
 
     private fun TestScope.createServer(
         scripts: Map<String, AgentScript>,
         streamDelivery: StreamDeliveryConfig,
-        collectorDelay: kotlin.time.Duration = 0.milliseconds,
+        collectorDelay: Duration = 0.milliseconds,
     ): A2AServer = SlowCollectorServer(scripts, taskStorage, backgroundScope, streamDelivery, collectorDelay)
 
     private val updates = List(5) { statusUpdate(TaskState.TASK_STATE_WORKING, "step-$it") }
@@ -173,7 +187,9 @@ class A2AServerStreamDeliveryTest {
             collectorDelay = 1.seconds,
         )
 
-        val response = server.onSendMessage(request("many", TASK_ID), ctx)
+        val response = withContext(SlowDispatcher(backgroundScope, 1.seconds)) {
+            server.onSendMessage(request("many", TASK_ID), ctx)
+        }
 
         assertEquals(assertNotNull(taskStorage.read(TASK_ID)), response)
         assertEquals(TaskState.TASK_STATE_COMPLETED, (response as Task).status.state)

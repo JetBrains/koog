@@ -1,8 +1,5 @@
-@file:OptIn(InternalA2AApi::class)
-
 package ai.koog.a2a.server.turn
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.exceptions.A2AContentTypeNotSupportedException
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.A2AInternalErrorException
