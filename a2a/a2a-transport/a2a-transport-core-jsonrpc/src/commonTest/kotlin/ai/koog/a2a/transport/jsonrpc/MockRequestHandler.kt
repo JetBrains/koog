@@ -32,7 +32,9 @@ import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 
-/** [RequestHandler] that answers every method with fixed fixtures. */
+/**
+ * [RequestHandler] that answers every method with fixed fixtures.
+ */
 internal object MockRequestHandler : RequestHandler {
     val agentCard = AgentCard(
         name = "Test Agent",

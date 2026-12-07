@@ -31,7 +31,9 @@ import kotlin.test.assertIs
 class A2AServerStorageContextTest {
     private lateinit var taskStorage: OwnerScopedTaskStorage
 
-    /** The referenced tasks of every request context the agent got, SendMessage and CancelTask alike. */
+    /**
+     * The referenced tasks of every request context the agent got, SendMessage and CancelTask alike.
+     */
     private val referencedTasks = mutableListOf<List<Task>?>()
 
     private val replyScript = AgentScript { context, processor ->
@@ -54,7 +56,9 @@ class A2AServerStorageContextTest {
         processor.sendMessage(agentMessage("${context.messageStorage.getAll().size}", taskId = null))
     }
 
-    /** Runs the scripts, and records the referenced tasks of a cancellation, which it leaves to the server. */
+    /**
+     * Runs the scripts, and records the referenced tasks of a cancellation, which it leaves to the server.
+     */
     private inner class Executor(scripts: Map<String, AgentScript>) : AgentExecutor {
         private val scripted = ScriptedAgentExecutor(scripts)
 
@@ -98,7 +102,9 @@ class A2AServerStorageContextTest {
         it.copy(message = it.message.copy(referenceTaskIds = taskIds.toList()), tenant = "tenant-1")
     }
 
-    /** A completed task with history and artifacts, stored by [owner]. */
+    /**
+     * A completed task with history and artifacts, stored by [owner].
+     */
     private suspend fun storeReferenced(taskId: String, owner: String): Task {
         val stored = task(TaskState.TASK_STATE_COMPLETED, userText = "about $taskId", taskId = taskId)
             .copy(artifacts = listOf(Artifact(artifactId = "artifact-$taskId", parts = listOf(TextPart(taskId)))))

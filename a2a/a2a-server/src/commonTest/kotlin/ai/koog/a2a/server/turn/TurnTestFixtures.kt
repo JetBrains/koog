@@ -18,7 +18,9 @@ internal object FixedMessageIdGenerator : IdGenerator {
     override suspend fun generateMessageId(taskId: String, contextId: String): String = MESSAGE_ID
 }
 
-/** The status of a task whose turn has failed: the message is generic, it doesn't expose the exception. */
+/**
+ * The status of a task whose turn has failed: the message is generic, it doesn't expose the exception.
+ */
 internal fun failedStatus(taskId: String, contextId: String, timestamp: Instant?) = TaskStatus(
     state = TaskState.TASK_STATE_FAILED,
     message = Message(
@@ -31,7 +33,9 @@ internal fun failedStatus(taskId: String, contextId: String, timestamp: Instant?
     timestamp = timestamp,
 )
 
-/** Opens the turn view and returns its channel; back-pressured (rendezvous) unless [delivery] says otherwise. */
+/**
+ * Opens the turn view and returns its channel; back-pressured (rendezvous) unless [delivery] says otherwise.
+ */
 internal suspend fun TaskEventStream.openTurnViewChannel(
     delivery: StreamDeliveryConfig = StreamDeliveryConfig.Suspend(),
 ): ReceiveChannel<Event> = openTurnView(delivery).events

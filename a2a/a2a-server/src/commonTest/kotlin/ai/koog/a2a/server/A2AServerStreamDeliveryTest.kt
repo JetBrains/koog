@@ -52,7 +52,9 @@ class A2AServerStreamDeliveryTest {
         taskStorage = InMemoryTaskStorage()
     }
 
-    /** A server whose SendStreamingMessage collectors take [collectorDelay] per event. */
+    /**
+     * A server whose SendStreamingMessage collectors take [collectorDelay] per event.
+     */
     private class SlowCollectorServer(
         scripts: Map<String, AgentScript>,
         taskStorage: InMemoryTaskStorage,
@@ -94,10 +96,14 @@ class A2AServerStreamDeliveryTest {
 
     private val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
 
-    /** Sends [updates], then completes the task. */
+    /**
+     * Sends [updates], then completes the task.
+     */
     private val manyScript = AgentScript { _, processor -> (updates + completed).forEach { processor.sendTaskEvent(it) } }
 
-    /** Sets the task working, then waits for input: the turn ends without a terminal event. */
+    /**
+     * Sets the task working, then waits for input: the turn ends without a terminal event.
+     */
     private val inputScript = AgentScript { _, processor ->
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING))
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED))
@@ -121,7 +127,9 @@ class A2AServerStreamDeliveryTest {
         listOf<ErrorData>(ErrorInfo(reason = "SERVER_SHUTDOWN", metadata = mapOf("taskId" to TASK_ID))),
     )
 
-    /** Subscribes to [TASK_ID], holding the snapshot until [release] completes. */
+    /**
+     * Subscribes to [TASK_ID], holding the snapshot until [release] completes.
+     */
     private fun TestScope.stalledSubscriber(server: A2AServer, release: CompletableDeferred<Unit>) = async {
         server.onSubscribeToTask(SubscribeToTaskRequest(TASK_ID), ctx)
             .onEach { if (it is Task) release.await() }

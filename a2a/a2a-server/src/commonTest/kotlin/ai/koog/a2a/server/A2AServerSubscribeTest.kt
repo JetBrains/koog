@@ -64,13 +64,17 @@ class A2AServerSubscribeTest {
         streamDelivery = streamDelivery,
     )
 
-    /** Creates the task and leaves it waiting for input; the turn ends. */
+    /**
+     * Creates the task and leaves it waiting for input; the turn ends.
+     */
     private val startScript = AgentScript { _, processor ->
         processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED, "start"))
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED))
     }
 
-    /** Follow-up turn that completes the task. */
+    /**
+     * Follow-up turn that completes the task.
+     */
     private val finishScript = AgentScript { _, processor ->
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING))
         processor.sendTaskEvent(artifactChunk("result"))
@@ -83,13 +87,17 @@ class A2AServerSubscribeTest {
         statusUpdate(TaskState.TASK_STATE_COMPLETED),
     )
 
-    /** Runs the `start` script: the task is created and waits for input. */
+    /**
+     * Runs the `start` script: the task is created and waits for input.
+     */
     private suspend fun A2AServer.startIdleTask(): Task {
         onSendMessage(request("start"), ctx)
         return assertNotNull(taskStorage.read(TASK_ID))
     }
 
-    /** Subscribes and waits for the snapshot. */
+    /**
+     * Subscribes and waits for the snapshot.
+     */
     private suspend fun CoroutineScope.subscribeToSnapshot(
         server: A2AServer,
         onEvent: suspend (Event) -> Unit = {},
@@ -126,8 +134,10 @@ class A2AServerSubscribeTest {
         first.job.join()
         second.job.join()
 
-        // The follow-up stream begins with the task snapshot taken when the turn view was registered, i.e. before the
-        // user message of the follow-up is persisted (on the agent's first event).
+        /*
+         * The follow-up stream begins with the task snapshot taken when the turn view was registered, i.e. before the
+         * user message of the follow-up is persisted (on the agent's first event).
+         */
         assertEquals(listOf<Event>(stored) + finishEvents, streamEvents)
         assertEquals(listOf<Event>(stored) + finishEvents, first.events)
         assertEquals(first.events, second.events)
@@ -220,8 +230,10 @@ class A2AServerSubscribeTest {
                 val finalTask = assertNotNull(taskStorage.read(TASK_ID))
                 assertEquals(TaskState.TASK_STATE_COMPLETED, finalTask.status.state)
 
-                // Replaying each subscription (snapshot + events) must give exactly the final stored task:
-                // a missed or duplicated event would change the history or the appended artifact parts.
+                /*
+                 * Replaying each subscription (snapshot + events) must give exactly the final stored task:
+                 * a missed or duplicated event would change the history or the appended artifact parts.
+                 */
                 subscriptions.forEach { subscription ->
                     val replay = InMemoryTaskStorage()
                     subscription.events.forEach { replay.update(it as TaskEvent, ctx) }
@@ -303,8 +315,10 @@ class A2AServerSubscribeTest {
         val response = async { server.onSendMessage(request("many", TASK_ID), ctx) }
         runCurrent()
 
-        // The slow subscriber is still processing the third update: the agent has sent it, but is held back from
-        // sending the fourth one. Nothing is dropped.
+        /*
+         * The slow subscriber is still processing the third update: the agent has sent it, but is held back from
+         * sending the fourth one. Nothing is dropped.
+         */
         assertEquals(3, agentProgress.value)
         assertEquals(false, response.isCompleted)
 

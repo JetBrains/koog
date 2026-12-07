@@ -59,7 +59,9 @@ internal fun testAgentCard(capabilities: AgentCapabilities = AgentCapabilities()
         capabilities = capabilities,
     )
 
-/** An executor for tests that must not reach the agent. */
+/**
+ * An executor for tests that must not reach the agent.
+ */
 internal object UnusedAgentExecutor : AgentExecutor {
     override suspend fun execute(context: RequestContext<SendMessageRequest>, eventProcessor: TurnEventProcessor) =
         error("Not expected to be called")
@@ -117,7 +119,9 @@ internal suspend fun Flow<Event>.collectExpectingFailure(): Pair<Throwable, List
 
 internal class Subscription(val events: MutableList<Event>, val firstEvent: CompletableDeferred<Unit>, val job: Job)
 
-/** Subscribes to [TASK_ID] in a new coroutine, recording the received events. */
+/**
+ * Subscribes to [TASK_ID] in a new coroutine, recording the received events.
+ */
 internal fun CoroutineScope.subscribe(
     server: A2AServer,
     onEvent: suspend (Event) -> Unit = {},

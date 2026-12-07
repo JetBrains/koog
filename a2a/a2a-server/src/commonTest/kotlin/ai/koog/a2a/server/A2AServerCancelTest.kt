@@ -52,11 +52,15 @@ import kotlin.test.assertTrue
  */
 class A2AServerCancelTest {
     private companion object {
-        /** Marks the coroutine of a CancelTask call whose task reads are counted, see [CancelReadCounter]. */
+        /**
+         * Marks the coroutine of a CancelTask call whose task reads are counted, see [CancelReadCounter].
+         */
         private val CANCEL_CALL = CoroutineName("cancel-call")
     }
 
-    /** Counts the task reads made in [CANCEL_CALL] coroutines, i.e. by CancelTask, not by the agent or the turn. */
+    /**
+     * Counts the task reads made in [CANCEL_CALL] coroutines, i.e. by CancelTask, not by the agent or the turn.
+     */
     private class CancelReadCounter(private val delegate: TaskStorage) : TaskStorage by delegate {
         var reads = 0
             private set
@@ -105,11 +109,15 @@ class A2AServerCancelTest {
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
     ) = newServer(scripts, cancelHandler, backgroundScope, streamDelivery = streamDelivery)
 
-    /** Cancels the task, counting its task reads in [cancelReads]. */
+    /**
+     * Cancels the task, counting its task reads in [cancelReads].
+     */
     private suspend fun A2AServer.cancelCountingReads(): Task =
         withContext(CANCEL_CALL) { onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
 
-    /** Creates the task and leaves it waiting for input; the turn ends. */
+    /**
+     * Creates the task and leaves it waiting for input; the turn ends.
+     */
     private val idleScript = AgentScript { _, processor ->
         processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED))
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED, text = null))
@@ -147,7 +155,9 @@ class A2AServerCancelTest {
         return event
     }
 
-    /** Runs the `start` script, which leaves the task idle, and subscribes to it. */
+    /**
+     * Runs the `start` script, which leaves the task idle, and subscribes to it.
+     */
     private suspend fun TestScope.idleTaskWithSubscriber(server: A2AServer): Pair<Task, Subscription> {
         server.onSendMessage(request("start"), ctx)
         val stored = assertNotNull(taskStorage.read(TASK_ID))
@@ -350,7 +360,7 @@ class A2AServerCancelTest {
      * A running agent whose invalid event is rejected, failing its job, while CancelTask holds the turn: the cancellation
      * (by the executor if [executorCancels], else forced by the server) reaches the requester before the turn ends.
      *
-     * @return the CancelTask result and the requester's response
+     * @return The CancelTask result and the requester's response.
      */
     private suspend fun TestScope.cancelAfterRejectedEvent(executorCancels: Boolean): Pair<Task, Event> {
         val started = CompletableDeferred<Unit>()
@@ -499,8 +509,10 @@ class A2AServerCancelTest {
         // An idle task: no turn is running.
         taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
 
-        // The cancellation of the idle task is in progress when the follow-up arrives: it waits for the cancellation
-        // to finish to validate the task and start its turn.
+        /*
+         * The cancellation of the idle task is in progress when the follow-up arrives: it waits for the cancellation
+         * to finish to validate the task and start its turn.
+         */
         val cancel = async { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
         cancelEntered.await()
         val followUpRequest = request("finish").let { it.copy(message = it.message.copy(taskId = TASK_ID)) }

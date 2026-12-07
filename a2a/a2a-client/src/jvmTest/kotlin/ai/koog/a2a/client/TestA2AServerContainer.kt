@@ -10,19 +10,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 /**
- * Object representing a Dockerized test server for Python-based A2A (Agent-to-Agent) communication.
- * This server is instantiated using Testcontainers and is primarily utilized for integration testing
- * purposes, such as validating JSON-RPC HTTP communication in an A2A client context.
+ * The Python A2A test server in a Testcontainers container, shared by the client integration tests.
  *
- * The server is built from a Dockerfile located in the `../test-python-a2a-server` directory and runs
- * on a predefined exposed port. It provides runtime flexibility to inspect the server's dynamically
- * assigned host and port.
- *
- * This `object` ensures the server is only started once for use in test environments, with the
- * capability of shutting it down after the tests are completed.
- *
- * The server should be initialized before tests, retrieving its host and port, and
- * using them to configure a test client.
+ * The image is built from the Dockerfile in `../test-python-a2a-server`. The server is started once, and its host and
+ * mapped port are read after the start to configure the test client.
  */
 object TestA2AServerContainer {
 
@@ -31,8 +22,10 @@ object TestA2AServerContainer {
 
     private val image =
         ImageFromDockerfile("test-python-a2a-server:latest", false) // "false" prevents deleting intermediate images
-            // Pass only the files the Dockerfile needs: Testcontainers ignores .dockerignore, and a local `.venv`
-            // with symlinks pointing outside the context breaks the build context tar
+            /*
+             * Pass only the files the Dockerfile needs: Testcontainers ignores .dockerignore, and a local `.venv`
+             * with symlinks pointing outside the context breaks the build context tar.
+             */
             .withFileFromPath("Dockerfile", Path("../test-python-a2a-server/Dockerfile"))
             .withFileFromPath("pyproject.toml", Path("../test-python-a2a-server/pyproject.toml"))
             .withFileFromPath("uv.lock", Path("../test-python-a2a-server/uv.lock"))

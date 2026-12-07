@@ -16,12 +16,16 @@ import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.transport.ServerCallContext
 import kotlin.time.Instant
 
-// Builders of the events and requests shared by the server tests. Ids and the timestamp default to the constants of
-// the fixtures, message ids are derived from the text, so equal arguments give equal objects.
+/*
+ * Builders of the events and requests shared by the server tests. Ids and the timestamp default to the constants of
+ * the fixtures, message ids are derived from the text, so equal arguments give equal objects.
+ */
 
 internal val ctx = ServerCallContext()
 
-/** Reads the task [taskId] with the whole history and all artifacts, with [ctx]. */
+/**
+ * Reads the task [taskId] with the whole history and all artifacts, with [ctx].
+ */
 internal suspend fun TaskStorage.read(taskId: String): Task? = get(GetTaskRequest(id = taskId), ctx)
 
 internal fun userMessage(
@@ -65,7 +69,9 @@ internal fun request(
     },
 )
 
-/** A task without a status message; its history is the user message [userText], if given. */
+/**
+ * A task without a status message; its history is the user message [userText], if given.
+ */
 internal fun task(
     state: TaskState = TaskState.TASK_STATE_SUBMITTED,
     userText: String? = null,
@@ -78,7 +84,9 @@ internal fun task(
     history = userText?.let { listOf(userMessage(it, contextId = contextId)) },
 )
 
-/** A status update with the agent message [text] (none for `null`). */
+/**
+ * A status update with the agent message [text] (none for `null`).
+ */
 internal fun statusUpdate(
     state: TaskState,
     text: String? = state.name,
@@ -95,7 +103,9 @@ internal fun statusUpdate(
     ),
 )
 
-/** An artifact chunk of [artifactId] to append to. */
+/**
+ * An artifact chunk of [artifactId] to append to.
+ */
 internal fun artifactChunk(
     text: String,
     artifactId: String = "artifact-1",

@@ -80,7 +80,9 @@ import io.ktor.client.plugins.sse.SSE as SSEClient
  * responses and the standalone server. Protocol behavior is covered by `JSONRPCServerTransportTest`.
  */
 class HttpJSONRPCServerTransportTest {
-    /** Answers the fixtures the tests below need; any other method is not expected to be called. */
+    /**
+     * Answers the fixtures the tests below need; any other method is not expected to be called.
+     */
     private object StubRequestHandler : RequestHandler {
         val task = Task(
             id = "task-1",
@@ -415,7 +417,9 @@ class HttpJSONRPCServerTransportTest {
 
     private val userKey = StateKey<String>("user")
 
-    /** Puts the `X-User` request header, read from the [ApplicationCall], into the context state. */
+    /**
+     * Puts the `X-User` request header, read from the [ApplicationCall], into the context state.
+     */
     private val putUserIntoState: suspend ApplicationCall.(ServerCallContext) -> ServerCallContext = { ctx ->
         ctx.copy(state = ctx.state + (userKey to request.headers["X-User"]!!))
     }

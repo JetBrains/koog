@@ -338,13 +338,17 @@ class InMemoryTaskStorageTest {
         assertEquals(listOf(firstUpdateMessage, secondUpdateMessage), finalTask.history)
     }
 
-    /** Delegates everything but [appendHistory], so it runs the default implementation of [TaskStorage]. */
+    /**
+     * Delegates everything but [appendHistory], so it runs the default implementation of [TaskStorage].
+     */
     private class DefaultAppendHistoryStorage(delegate: TaskStorage) : TaskStorage by delegate {
         override suspend fun appendHistory(taskId: String, message: Message, callContext: ServerCallContext) =
             super<TaskStorage>.appendHistory(taskId, message, callContext)
     }
 
-    /** The in-memory override and the default implementation must behave the same. */
+    /**
+     * The in-memory override and the default implementation must behave the same.
+     */
     private fun appendHistoryStorages(): List<TaskStorage> =
         listOf(InMemoryTaskStorage(), DefaultAppendHistoryStorage(InMemoryTaskStorage()))
 

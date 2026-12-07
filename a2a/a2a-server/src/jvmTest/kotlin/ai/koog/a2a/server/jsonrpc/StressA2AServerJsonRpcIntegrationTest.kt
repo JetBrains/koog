@@ -10,8 +10,8 @@ import org.junit.jupiter.api.parallel.ExecutionMode
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Stress-testing event-stream related requests to check that events are processed correctly under a high load.
- * Also more samples help with finding some flaky behavior, e.g. race conditions.
+ * Stress-tests the event-stream requests: events must be processed correctly under high load.
+ * Many repetitions also help to expose flaky behavior such as race conditions.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Execution(ExecutionMode.SAME_THREAD, reason = "Working with the same instance of test server.")

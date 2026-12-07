@@ -80,7 +80,9 @@ class A2AServerShutdownTest {
     ) {
         suspend fun turn(): Turn? = turnManager.getTurn(TASK_ID)
 
-        /** The number of running turns and of task streams held in memory. */
+        /**
+         * The number of running turns and of task streams held in memory.
+         */
         suspend fun held(): Pair<Int, Int> = turnManager.activeTurns() to turnManager.activeStreams()
     }
 
@@ -93,7 +95,9 @@ class A2AServerShutdownTest {
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
     ) = ObservedServer(scripts, taskStorage, pushConfigStorage, pushSender, scope, streamDelivery)
 
-    /** The class and message of the failure of each operation of [server]. */
+    /**
+     * The class and message of the failure of each operation of [server].
+     */
     private suspend fun failures(server: A2AServer): Map<A2AMethod, Pair<Any, String?>?> {
         val operations = operations(server)
 
@@ -106,17 +110,23 @@ class A2AServerShutdownTest {
 
     private val shuttingDown = A2AInternalErrorException::class to "Server is shutting down"
 
-    /** The class and message of the failure, and the events received before it. */
+    /**
+     * The class and message of the failure, and the events received before it.
+     */
     private fun Pair<Throwable, List<Event>>.described() = (first::class to first.message) to second
 
     private fun TestScope.subscribeExpectingFailure(server: A2AServer) =
         async { server.onSubscribeToTask(SubscribeToTaskRequest(TASK_ID), ctx).collectExpectingFailure() }
 
-    /** The task created by [RunningAgent] for the message [text]. */
+    /**
+     * The task created by [RunningAgent] for the message [text].
+     */
     private fun runningTask(text: String = "run") =
         task(TaskState.TASK_STATE_WORKING).copy(history = listOf(request(text).message.copy(taskId = TASK_ID)))
 
-    /** Creates the task and keeps the agent running until it is cancelled. */
+    /**
+     * Creates the task and keeps the agent running until it is cancelled.
+     */
     private class RunningAgent {
         val started = CompletableDeferred<Unit>()
         val interrupted = CompletableDeferred<Unit>()
@@ -132,7 +142,9 @@ class A2AServerShutdownTest {
         }
     }
 
-    /** Sets the task working, waits for [release], then sets it to [finalState]. */
+    /**
+     * Sets the task working, waits for [release], then sets it to [finalState].
+     */
     private class GatedAgent(private val finalState: TaskState = TaskState.TASK_STATE_COMPLETED) {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -144,11 +156,15 @@ class A2AServerShutdownTest {
             processor.sendTaskEvent(statusUpdate(finalState, taskId = context.taskId))
         }
 
-        /** The updates the agent sends to [TASK_ID]. */
+        /**
+         * The updates the agent sends to [TASK_ID].
+         */
         val updates = listOf(statusUpdate(TaskState.TASK_STATE_WORKING), statusUpdate(finalState))
     }
 
-    /** Starts a turn of [agent] (registered as "hold") on another task, keeping a graceful shutdown draining. */
+    /**
+     * Starts a turn of [agent] (registered as "hold") on another task, keeping a graceful shutdown draining.
+     */
     private suspend fun holdDrain(server: A2AServer, agent: GatedAgent) {
         taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED, taskId = OTHER_TASK_ID), ctx)
         server.onSendMessage(request("hold", OTHER_TASK_ID, returnImmediately = true), ctx)
@@ -498,7 +514,9 @@ class A2AServerShutdownTest {
         assertEquals(shutDown to listOf<Event>(stored), subscriber.await().described())
     }
 
-    /** Lets the agent complete [TASK_ID] while every push to the config "hook" is blocked. */
+    /**
+     * Lets the agent complete [TASK_ID] while every push to the config "hook" is blocked.
+     */
     private suspend fun TestScope.completeWithBlockedPushes(): Pair<ObservedServer, GatedPushNotificationSender> {
         taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
         pushConfigStorage.save(pushConfig(TASK_ID, "hook"), ctx)
@@ -614,7 +632,9 @@ class A2AServerShutdownTest {
         assertEquals(0L, shutDownAt)
     }
 
-    /** Waits for [release] in every save, after completing [saving]. */
+    /**
+     * Waits for [release] in every save, after completing [saving].
+     */
     private class GatedSaveConfigStorage(
         private val delegate: PushNotificationConfigStorage,
     ) : PushNotificationConfigStorage by delegate {
@@ -631,7 +651,9 @@ class A2AServerShutdownTest {
         }
     }
 
-    /** Once [hang] is called, every update waits for [release]. */
+    /**
+     * Once [hang] is called, every update waits for [release].
+     */
     private class HangingTaskStorage(private val delegate: TaskStorage) : TaskStorage by delegate {
         val release = CompletableDeferred<Unit>()
         private var hangs = false

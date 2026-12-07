@@ -65,21 +65,29 @@ import kotlin.test.assertTrue
  */
 class A2AServerSendMessageTest {
     private companion object {
-        /** Marks the coroutine of a request whose task reads are recorded, see [RequesterReadRecorder]. */
+        /**
+         * Marks the coroutine of a request whose task reads are recorded, see [RequesterReadRecorder].
+         */
         private val REQUEST_CALL = CoroutineName("request-call")
     }
 
     private lateinit var taskStorage: InMemoryTaskStorage
 
-    /** Released by the test to let a gated agent go on. */
+    /**
+     * Released by the test to let a gated agent go on.
+     */
     private lateinit var gate: CompletableDeferred<Unit>
 
-    /** Completed when a gated agent has returned from `execute`. */
+    /**
+     * Completed when a gated agent has returned from `execute`.
+     */
     private lateinit var agentFinished: CompletableDeferred<Unit>
 
     private lateinit var executor: ScriptedAgentExecutor
 
-    /** Request contexts of the turns the agent has executed, in order. */
+    /**
+     * Request contexts of the turns the agent has executed, in order.
+     */
     private val executed get() = executor.executed
 
     @BeforeTest
@@ -121,16 +129,22 @@ class A2AServerSendMessageTest {
             delegate.get(request, callContext).also { record(request to callContext) }
     }
 
-    /** A standalone reply of the agent: a [Message] instead of a task. */
+    /**
+     * A standalone reply of the agent: a [Message] instead of a task.
+     */
     private val reply = agentMessage("reply", taskId = null)
 
-    /** Creates the task and leaves it waiting for input; the turn ends. */
+    /**
+     * Creates the task and leaves it waiting for input; the turn ends.
+     */
     private val askScript = AgentScript { _, processor ->
         processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED, "ask"))
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED))
     }
 
-    /** The task stored after [askScript]. */
+    /**
+     * The task stored after [askScript].
+     */
     private val inputRequiredTask = Task(
         id = TASK_ID,
         contextId = CONTEXT_ID,
@@ -138,7 +152,9 @@ class A2AServerSendMessageTest {
         history = listOf(userMessage("ask")),
     )
 
-    /** Follow-up turn that completes the task. */
+    /**
+     * Follow-up turn that completes the task.
+     */
     private val finishScript = AgentScript { _, processor ->
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING))
         processor.sendTaskEvent(artifactChunk("result"))
@@ -151,12 +167,16 @@ class A2AServerSendMessageTest {
         statusUpdate(TaskState.TASK_STATE_COMPLETED),
     )
 
-    /** Replies with a [Message] that is not part of a task. */
+    /**
+     * Replies with a [Message] that is not part of a task.
+     */
     private val messageReplyScript = AgentScript { context, processor ->
         processor.sendMessage(agentMessage("reply", taskId = null, contextId = context.contextId))
     }
 
-    /** Runs [script], then waits for [gate] before returning. */
+    /**
+     * Runs [script], then waits for [gate] before returning.
+     */
     private fun gated(script: AgentScript) = AgentScript { context, processor ->
         script.run(context, processor)
         gate.await()
@@ -264,7 +284,9 @@ class A2AServerSendMessageTest {
         assertEquals(null, taskStorage.read(TASK_ID))
     }
 
-    /** How the requester sees an error: its type, message, and A2A error code. */
+    /**
+     * How the requester sees an error: its type, message, and A2A error code.
+     */
     private fun Throwable.asError() = Triple(this::class, message, (this as? A2AException)?.errorCode)
 
     @Test
@@ -334,7 +356,9 @@ class A2AServerSendMessageTest {
 
     @Test
     fun testFollowUpFailureOtherThanA2AErrorBeforeFirstEventFailsTask() = runTest(timeout = TEST_TIMEOUT) {
-        /** The FAILED task the server stores, with [history]; the message id and timestamp are taken from [stored]. */
+        /**
+         * The FAILED task the server stores, with [history]; the message id and timestamp are taken from [stored].
+         */
         fun failedTask(stored: Task?, history: List<Message>): Task {
             val storedStatus = assertNotNull(stored).status
             return inputRequiredTask.copy(
@@ -377,7 +401,9 @@ class A2AServerSendMessageTest {
 
     @Test
     fun testAgentOwnCancellationFailsLikeAnyCrash() = runTest(timeout = TEST_TIMEOUT) {
-        /** Runs a blocking SendMessage whose agent creates the task, then fails with [failure]. */
+        /**
+         * Runs a blocking SendMessage whose agent creates the task, then fails with [failure].
+         */
         suspend fun sendFailing(failure: suspend () -> Unit): Pair<Any, Task?> {
             taskStorage = InMemoryTaskStorage()
             val server = createServer(
@@ -391,7 +417,9 @@ class A2AServerSendMessageTest {
             return server.onSendMessage(request("work"), ctx) to taskStorage.read(TASK_ID)
         }
 
-        /** The FAILED task the server stores; the message id and timestamp are taken from [stored]. */
+        /**
+         * The FAILED task the server stores; the message id and timestamp are taken from [stored].
+         */
         fun failedTask(stored: Task?): Task {
             val storedStatus = assertNotNull(stored).status
             return Task(
@@ -544,8 +572,10 @@ class A2AServerSendMessageTest {
 
         val events = server.onSendMessageStreaming(request("finish", TASK_ID), ctx).toList()
 
-        // The snapshot is taken when the turn view is registered: the follow-up message is persisted later, with the
-        // agent's first event.
+        /*
+         * The snapshot is taken when the turn view is registered: the follow-up message is persisted later, with the
+         * agent's first event.
+         */
         assertEquals(listOf<Event>(inputRequiredTask) + finishEvents, events)
     }
 
@@ -561,8 +591,10 @@ class A2AServerSendMessageTest {
 
         val events = server.onSendMessageStreaming(request("replace", TASK_ID), ctx).toList()
 
-        // The Task replacement is neither streamed nor stored (not even its terminal state), so the stream begins with
-        // the snapshot.
+        /*
+         * The Task replacement is neither streamed nor stored (not even its terminal state), so the stream begins with
+         * the snapshot.
+         */
         assertEquals(
             listOf<Event>(
                 inputRequiredTask,
@@ -711,8 +743,10 @@ class A2AServerSendMessageTest {
     @Test
     fun testRequesterCancelledRightAfterTurnStartDoesNotBlockAgent() = runTest(timeout = TEST_TIMEOUT) {
         lateinit var requester: Job
-        // Cancels the requester while the turn saves its inline push config: the turn's view is registered, so the
-        // cancellation is first observed after the turn has started, before the requester collects the view.
+        /*
+         * Cancels the requester while the turn saves its inline push config: the turn's view is registered, so the
+         * cancellation is first observed after the turn has started, before the requester collects the view.
+         */
         val pushStorage = InMemoryPushNotificationConfigStorage()
         val cancellingPushStorage = object : PushNotificationConfigStorage by pushStorage {
             override suspend fun save(config: TaskPushNotificationConfig, callContext: ServerCallContext) =
@@ -976,8 +1010,10 @@ class A2AServerSendMessageTest {
 
     @Test
     fun testAgentThatAlreadyIncludesUserMessageDoesNotDuplicateIt() = runTest(timeout = TEST_TIMEOUT) {
-        // askScript creates the task with the user message in the history, and the same user message as the status
-        // message of a Task, which the storage moves into the history on the next status update.
+        /*
+         * askScript creates the task with the user message in the history, and the same user message as the status
+         * message of a Task, which the storage moves into the history on the next status update.
+         */
         val selfPersisting = AgentScript { _, processor ->
             val user = userMessage("self")
             processor.sendTaskEvent(bareTask(TaskState.TASK_STATE_WORKING, user).copy(history = listOf(user)))
@@ -1008,8 +1044,10 @@ class A2AServerSendMessageTest {
             Task(
                 id = TASK_ID,
                 contextId = CONTEXT_ID,
-                // As stored when the turn starts: the follow-up message is not in it, and the status message is still
-                // the status message.
+                /*
+                 * As stored when the turn starts: the follow-up message is not in it, and the status message is still
+                 * the status message.
+                 */
                 status = statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED).status,
                 history = listOf(userMessage("ask", TASK_ID)),
                 artifacts = listOf(artifact),

@@ -24,32 +24,46 @@ import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.a2a.transport.StateKey
 
-// Authorization-aware storages for the server tests: data belongs to the owner of the call that created it and is
-// visible to that owner only. They record the context of every call, so tests can check which context the server uses.
+/*
+ * Authorization-aware storages for the server tests: data belongs to the owner of the call that created it and is
+ * visible to that owner only. They record the context of every call, so tests can check which context the server uses.
+ */
 
-/** The owner of a call, read by the owner-scoped storages. */
+/**
+ * The owner of a call, read by the owner-scoped storages.
+ */
 internal val OWNER_KEY = StateKey<String>("owner")
 
-/** Tells apart the calls of the same owner, e.g. two requests of one user. */
+/**
+ * Tells apart the calls of the same owner, e.g. two requests of one user.
+ */
 private val CALL_KEY = StateKey<String>("call")
 
-/** A call context of [owner]; contexts with different [call]s are different requests of that owner. */
+/**
+ * A call context of [owner]; contexts with different [call]s are different requests of that owner.
+ */
 internal fun ownerContext(owner: String, call: String = owner): ServerCallContext =
     ServerCallContext(state = mapOf(OWNER_KEY to owner, CALL_KEY to call))
 
 private val ServerCallContext.owner: String? get() = getFromStateOrNull(OWNER_KEY)
 
-/** A call made to an owner-scoped storage: what was done, and with which context. */
+/**
+ * A call made to an owner-scoped storage: what was done, and with which context.
+ */
 internal data class StorageCall(val operation: String, val callContext: ServerCallContext) {
     override fun toString(): String = "StorageCall($operation, ${callContext.getFromStateOrNull(CALL_KEY)})"
 }
 
-/** A [TaskStorage] in which a task is visible only to the owner of the context that created it. */
+/**
+ * A [TaskStorage] in which a task is visible only to the owner of the context that created it.
+ */
 internal class OwnerScopedTaskStorage : TaskStorage {
     private val delegate = InMemoryTaskStorage()
     private val owners = mutableMapOf<String, String?>()
 
-    /** Every call, in order. */
+    /**
+     * Every call, in order.
+     */
     val calls = mutableListOf<StorageCall>()
 
     private fun isVisible(taskId: String, callContext: ServerCallContext): Boolean =
@@ -60,13 +74,17 @@ internal class OwnerScopedTaskStorage : TaskStorage {
         return if (isVisible(request.id, callContext)) delegate.get(request, callContext) else null
     }
 
-    /** Recorded as `get <id> status` for [STATUS_ONLY], the projection of the server's bookkeeping reads. */
+    /**
+     * Recorded as `get <id> status` for [STATUS_ONLY], the projection of the server's bookkeeping reads.
+     */
     override suspend fun get(taskId: String, projection: TaskProjection, callContext: ServerCallContext): Task? {
         calls += StorageCall("get $taskId ${if (projection == STATUS_ONLY) "status" else "$projection"}", callContext)
         return if (isVisible(taskId, callContext)) delegate.get(taskId, projection, callContext) else null
     }
 
-    /** Filters the page of the in-memory storage, so paging isn't owner-scoped; enough for the tests. */
+    /**
+     * Filters the page of the in-memory storage, so paging isn't owner-scoped; enough for the tests.
+     */
     override suspend fun list(request: ListTasksRequest, callContext: ServerCallContext): ListTasksResponse {
         calls += StorageCall("list", callContext)
         val page = delegate.list(request, callContext)
@@ -85,16 +103,22 @@ internal class OwnerScopedTaskStorage : TaskStorage {
         if (isVisible(taskId, callContext)) delegate.appendHistory(taskId, message, callContext)
     }
 
-    /** Unscoped, like the in-memory storage: a service method. */
+    /**
+     * Unscoped, like the in-memory storage: a service method.
+     */
     override suspend fun getAll(taskIds: List<String>): List<Task> = delegate.getAll(taskIds)
 
-    /** Unscoped, like the in-memory storage: a service method. */
+    /**
+     * Unscoped, like the in-memory storage: a service method.
+     */
     override suspend fun deleteAll(taskIds: List<String>) {
         delegate.deleteAll(taskIds)
         owners -= taskIds.toSet()
     }
 
-    /** The writes among [calls]. */
+    /**
+     * The writes among [calls].
+     */
     fun writes(): List<StorageCall> = calls.filterNot { it.operation.startsWith("get ") || it.operation == "list" }
 
     private fun TaskEvent.describe(): String = when (this) {
@@ -104,7 +128,9 @@ internal class OwnerScopedTaskStorage : TaskStorage {
     }
 }
 
-/** A [MessageStorage] that keeps the messages of every owner apart. */
+/**
+ * A [MessageStorage] that keeps the messages of every owner apart.
+ */
 internal class OwnerScopedMessageStorage : MessageStorage {
     private val byOwner = mutableMapOf<String?, InMemoryMessageStorage>()
 
@@ -132,7 +158,9 @@ internal class OwnerScopedPushConfigStorage : PushNotificationConfigStorage {
     private val delegate = InMemoryPushNotificationConfigStorage()
     private val owners = mutableMapOf<Pair<String?, String?>, String?>()
 
-    /** Every call that takes a context, in order. */
+    /**
+     * Every call that takes a context, in order.
+     */
     val calls = mutableListOf<StorageCall>()
 
     private fun isVisible(taskId: String, id: String, callContext: ServerCallContext): Boolean =
@@ -171,7 +199,9 @@ internal class OwnerScopedPushConfigStorage : PushNotificationConfigStorage {
 
     override suspend fun getAll(taskId: String): List<TaskPushNotificationConfig> = delegate.getAll(taskId)
 
-    /** Deletes the configs of [taskId] that the owner of [callContext] saved. */
+    /**
+     * Deletes the configs of [taskId] that the owner of [callContext] saved.
+     */
     override suspend fun deleteAll(taskId: String, callContext: ServerCallContext) {
         calls += StorageCall("deleteAll $taskId", callContext)
         delegate.getAll(taskId)

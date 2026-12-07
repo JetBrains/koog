@@ -17,9 +17,7 @@ import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Integration test class for testing the JSON-RPC HTTP communication in the A2A client context.
- * This class ensures the proper functioning and correctness of the A2A protocol over HTTP
- * using the JSON-RPC standard.
+ * Runs the shared A2A client tests against the Python test server over JSON-RPC on HTTP.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DockerAvailableCondition::class)

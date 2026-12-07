@@ -26,7 +26,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
-/** Tests the HTTP caching behavior of [a2aAgentCardRoute]. */
+/**
+ * Tests the HTTP caching behavior of [a2aAgentCardRoute].
+ */
 class AgentCardRouteTest {
     private val agentCard = AgentCard(
         name = "Test agent",
