@@ -157,8 +157,8 @@ class A2AServerRequiredExtensionsTest {
             agentExecutor = UnusedAgentExecutor,
             agentCard = agentCard(AgentExtension(uri = REQUIRED, required = true)),
         ) {
-            override fun checkAccepting(method: A2AMethod, ctx: ServerCallContext) {
-                if (method != A2AMethod.ListTasks) super.checkAccepting(method, ctx)
+            override suspend fun checkRequest(method: A2AMethod, ctx: ServerCallContext) {
+                if (method != A2AMethod.ListTasks) super.checkRequest(method, ctx)
             }
         }
 

@@ -15,7 +15,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * Validates the events the agent sends and publishes them to the task's event stream, which persists them and
- * delivers them to every stream of the task: the current turn's [Turn.events] and all SubscribeToTask streams.
+ * delivers them to every stream of the task: the current turn's requester and all SubscribeToTask streams.
  *
  * Rules:
  * - **Turn type exclusivity**: a turn handles either a [Message] or [TaskEvent]s, never both.
@@ -33,7 +33,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * Sending from elsewhere, e.g. through a processor kept after that call, is unsupported: such an event may still be
  * delivered after the processor has closed.
  *
- * Instances are created by [TurnManager].
+ * Instances are created by the server.
  *
  * @property contextId The context id of this turn: the incoming request's or a generated one.
  * @property taskId The task id of this turn: the incoming request's or a generated one for a new task. The task might
@@ -93,7 +93,7 @@ public class TurnEventProcessor internal constructor(
 
     /**
      * Sends a [Message]. Validates it against the turn context and closes the processor. The message is delivered only
-     * to the current turn's [Turn.events]; it is not part of the task and is not persisted.
+     * to the current turn's requester; it is not part of the task and is not persisted.
      *
      * @param message The message to be sent.
      * @throws [InvalidEventException] for invalid events.
@@ -128,8 +128,8 @@ public class TurnEventProcessor internal constructor(
      *
      * The server adds the request's user message to the task history (unless it has that [Message.messageId] already),
      * so the agent needn't: appended to [Task.history] when the agent creates the task, or persisted right before the
-     * first status or artifact update for an existing task (not at all if none is sent), see [TurnManager]. A [Task]
-     * event for an existing task is ignored, see [TurnEventProcessor].
+     * first status or artifact update for an existing task (not at all if none is sent). A [Task] event for an
+     * existing task is ignored, see [TurnEventProcessor].
      *
      * @param event The event to be sent.
      * @throws [InvalidEventException] for invalid events.

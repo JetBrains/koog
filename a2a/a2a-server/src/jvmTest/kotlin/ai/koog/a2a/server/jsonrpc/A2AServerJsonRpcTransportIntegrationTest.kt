@@ -1,6 +1,5 @@
 package ai.koog.a2a.server.jsonrpc
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.client.A2AClient
 import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.consts.A2AVersions
@@ -91,7 +90,6 @@ import io.ktor.server.cio.CIO as ServerCIO
  * Tests of an [A2AServer] served by [HttpJSONRPCServerTransport] on a real HTTP server, checking the JSON-RPC
  * responses and the SSE streams on the wire.
  */
-@OptIn(InternalA2AApi::class)
 class A2AServerJsonRpcTransportIntegrationTest {
     private val testPath = "/a2a"
     private val heartbeatPeriod = 50.milliseconds

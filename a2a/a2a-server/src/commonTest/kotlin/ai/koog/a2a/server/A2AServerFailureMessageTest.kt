@@ -1,6 +1,5 @@
 package ai.koog.a2a.server
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.exceptions.A2AContentTypeNotSupportedException
 import ai.koog.a2a.exceptions.A2AInternalErrorException
 import ai.koog.a2a.exceptions.A2AInvalidAgentResponseException
@@ -35,7 +34,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
 /** [A2AServer.failureMessage]: the status message of a task the server marks as failed. */
-@OptIn(InternalA2AApi::class)
 class A2AServerFailureMessageTest {
     private companion object {
         private const val GENERIC_MESSAGE_ID = "generic-message-id"

@@ -1,6 +1,5 @@
 package ai.koog.a2a.server.turn
 
-import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.Task
@@ -28,11 +27,10 @@ import kotlinx.coroutines.flow.consumeAsFlow
  * A [kotlinx.coroutines.CancellationException] thrown by the agent itself (e.g. from its own `withTimeout`) is
  * rethrown as a failure, with the original exception as its cause.
  */
-@InternalA2AApi
-public class Turn internal constructor(
-    public val taskId: String,
-    public val contextId: String,
-    public val agentJob: Deferred<Unit>,
+internal class Turn(
+    val taskId: String,
+    val contextId: String,
+    val agentJob: Deferred<Unit>,
     internal val eventProcessor: TurnEventProcessor,
     /** This turn's view of the task stream, see [events]. */
     private val view: ReceiveChannel<Event>,
@@ -64,7 +62,7 @@ public class Turn internal constructor(
      * flow must be collected (and collection cancelled when the consumer goes away), see [TurnManager]. It can be
      * collected **only once**.
      */
-    public val events: Flow<Event> = view.consumeAsFlow()
+    val events: Flow<Event> = view.consumeAsFlow()
 
     /** Stops [events] for a consumer that won't collect it (any more), so deliveries to it don't wait. */
     internal fun cancelEvents() {
@@ -76,7 +74,7 @@ public class Turn internal constructor(
      * Suspends until the turn has fully ended: the agent job completed, its events were published, the turn was
      * removed, and its resources were released.
      */
-    public suspend fun join() {
+    suspend fun join() {
         monitor.join()
     }
 }
