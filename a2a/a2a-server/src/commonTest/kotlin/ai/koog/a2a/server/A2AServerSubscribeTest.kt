@@ -207,7 +207,7 @@ class A2AServerSubscribeTest {
 
                 repeat(eventCount) { i ->
                     processor.sendTaskEvent(
-                        if (i % 2 == 0) artifactChunk("chunk-$i") else statusUpdate(TaskState.TASK_STATE_WORKING, "step-$i")
+                        if (i % 2 == 0) artifactChunk("chunk-$i", append = i > 0) else statusUpdate(TaskState.TASK_STATE_WORKING, "step-$i")
                     )
                 }
 

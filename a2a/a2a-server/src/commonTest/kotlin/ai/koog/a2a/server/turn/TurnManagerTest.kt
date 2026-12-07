@@ -14,6 +14,7 @@ import ai.koog.a2a.model.SendMessageConfiguration
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
@@ -812,6 +813,8 @@ class TurnManagerTest {
         }
 
         override suspend fun generateTaskId(message: Message): String = error("Not expected")
+        override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
+            error("Not expected")
         override suspend fun generateMessageId(taskId: String, contextId: String): String = FixedMessageIdGenerator.MESSAGE_ID
     }
 

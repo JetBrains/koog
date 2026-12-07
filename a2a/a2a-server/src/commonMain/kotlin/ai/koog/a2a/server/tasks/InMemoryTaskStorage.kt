@@ -7,15 +7,12 @@ import ai.koog.a2a.model.ListTasksRequest
 import ai.koog.a2a.model.ListTasksResponse
 import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.Task
-import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
-import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.exceptions.TaskOperationException
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.agents.lock.RWLock
-import kotlinx.serialization.json.JsonObject
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Instant
@@ -78,62 +75,11 @@ public class InMemoryTaskStorage : TaskStorage {
         }
 
     override suspend fun update(event: TaskEvent, callContext: ServerCallContext): Unit = rwLock.withWriteLock {
-        when (event) {
-            is Task -> {
-                val oldTask = tasks[event.id]
-
-                if (oldTask != null && event.contextId != oldTask.contextId) {
-                    throw TaskOperationException("Cannot change context for existing task: ${event.id}")
-                }
-
-                tasks[event.id] = event
-            }
-
-            is TaskStatusUpdateEvent -> {
-                val existingTask = tasks[event.taskId]
-                    ?: throw TaskOperationException("Cannot update status for non-existing task: ${event.taskId}")
-
-                val updatedTask = existingTask.copy(
-                    status = event.status,
-                    history = existingTask.status.message
-                        ?.let { existingTask.history.plusIfAbsent(it) }
-                        ?: existingTask.history,
-                    metadata = existingTask.metadata
-                        ?.let { JsonObject(it + event.metadata.orEmpty()) }
-                        ?: event.metadata,
-                )
-
-                tasks[event.taskId] = updatedTask
-            }
-
-            is TaskArtifactUpdateEvent -> {
-                val existingTask = tasks[event.taskId]
-                    ?: throw TaskOperationException("Cannot update artifact for non-existing task: ${event.taskId}")
-
-                val currentArtifacts = existingTask.artifacts?.toMutableList() ?: mutableListOf()
-                val existingArtifactIndex = currentArtifacts.indexOfFirst { it.artifactId == event.artifact.artifactId }
-
-                if (existingArtifactIndex >= 0) {
-                    val existingArtifact = currentArtifacts[existingArtifactIndex]
-
-                    currentArtifacts[existingArtifactIndex] = if (event.append == true) {
-                        existingArtifact.copy(parts = existingArtifact.parts + event.artifact.parts)
-                    } else {
-                        event.artifact
-                    }
-                } else {
-                    currentArtifacts.add(event.artifact)
-                }
-
-                val updatedTask = existingTask.copy(
-                    artifacts = currentArtifacts,
-                    metadata = existingTask.metadata
-                        ?.let { JsonObject(it + event.metadata.orEmpty()) }
-                        ?: event.metadata
-                )
-
-                tasks[event.taskId] = updatedTask
-            }
+        val existingTask = tasks[event.taskId]
+        tasks[event.taskId] = when {
+            existingTask != null -> existingTask.apply(event)
+            event is Task -> event
+            else -> throw TaskOperationException("Cannot apply an update to non-existing task: ${event.taskId}")
         }
     }
 
@@ -143,12 +89,31 @@ public class InMemoryTaskStorage : TaskStorage {
             tasks[taskId] = updatedTask
         }
 
-    override suspend fun getAll(taskIds: List<String>): List<Task> = rwLock.withReadLock {
+    /**
+     * Service method, not scoped.
+     *
+     * @return The full tasks of [taskIds], in that order, skipping missing ones.
+     */
+    public suspend fun getAll(taskIds: List<String>): List<Task> = rwLock.withReadLock {
         taskIds.mapNotNull { tasks[it] }
     }
 
-    override suspend fun deleteAll(taskIds: List<String>): Unit = rwLock.withWriteLock {
+    /**
+     * Service method, not scoped: deletes the tasks of [taskIds]. Missing ones are ignored.
+     */
+    public suspend fun deleteAll(taskIds: List<String>): Unit = rwLock.withWriteLock {
         tasks -= taskIds.toSet()
+    }
+
+    /**
+     * Returns this task with [message] added to its history by the rules of [TaskStorage.appendHistory], or `null` if
+     * the history already contains a message with the same [Message.messageId] and the task stays unchanged.
+     */
+    private fun Task.withAppendedHistory(message: Message): Task? {
+        if (history.orEmpty().any { it.messageId == message.messageId }) return null
+
+        val withStatusMessage = status.message?.let { history.plusIfAbsent(it) } ?: history
+        return copy(history = withStatusMessage.plusIfAbsent(message), status = status.copy(message = null))
     }
 
     /**

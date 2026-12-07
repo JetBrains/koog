@@ -51,6 +51,8 @@ private object NewTaskIdGenerator : IdGenerator {
     override suspend fun generateTaskId(message: Message): String = NEW_TASK_ID
     override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
         error("Not expected")
+    override suspend fun generateMessageId(taskId: String, contextId: String): String =
+        UuidIdGenerator.generateMessageId(taskId, contextId)
 }
 
 class A2AServerPushNotificationsTest {
@@ -145,6 +147,7 @@ class A2AServerPushNotificationsTest {
             override suspend fun generateTaskId(message: Message): String = error("Not expected")
             override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
                 "generated-${config.taskId}"
+            override suspend fun generateMessageId(taskId: String, contextId: String): String = error("Not expected")
         }
         val customServer = createServer(idGenerator = generator)
 

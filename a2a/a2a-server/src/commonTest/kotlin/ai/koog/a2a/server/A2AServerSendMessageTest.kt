@@ -205,7 +205,7 @@ class A2AServerSendMessageTest {
         val completeScript = AgentScript { _, processor ->
             processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING, "complete"))
             processor.sendTaskEvent(artifactChunk("part-1"))
-            processor.sendTaskEvent(artifactChunk("part-2"))
+            processor.sendTaskEvent(artifactChunk("part-2", append = true))
             processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_COMPLETED))
         }
         val server = createServer(mapOf("complete" to gated(completeScript)))
@@ -475,6 +475,8 @@ class A2AServerSendMessageTest {
         val idGenerator = object : IdGenerator {
             override suspend fun generateContextId(message: Message): String = CONTEXT_ID
             override suspend fun generateTaskId(message: Message): String = "task-${message.messageId}"
+            override suspend fun generatePushNotificationConfigId(config: TaskPushNotificationConfig): String =
+                error("Not expected")
             override suspend fun generateMessageId(taskId: String, contextId: String): String = "server-message"
         }
         fun newTask(context: RequestContext<SendMessageRequest>, state: TaskState) = Task(
@@ -690,6 +692,27 @@ class A2AServerSendMessageTest {
         assertEquals(A2AInvalidAgentResponseException::class, failure::class)
         assertEquals(emptyList(), received)
         assertEquals(null, taskStorage.read(TASK_ID))
+    }
+
+    @Test
+    fun testAppendToMissingArtifactIsInvalidAgentResponse() = runTest(timeout = TEST_TIMEOUT) {
+        val agentFailure = CompletableDeferred<Throwable>()
+        val appendFirstScript = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING, "append"))
+            try {
+                processor.sendTaskEvent(artifactChunk("part-1", append = true))
+            } catch (e: Exception) {
+                agentFailure.complete(e)
+                throw e
+            }
+        }
+        val server = createServer(mapOf("append" to appendFirstScript))
+
+        assertFailsWith<A2AInvalidAgentResponseException> { server.onSendMessage(request("append"), ctx) }
+
+        assertEquals(TaskOperationException::class, agentFailure.await()::class)
+        val stored = assertNotNull(taskStorage.read(TASK_ID))
+        assertEquals(TaskState.TASK_STATE_FAILED to null, stored.status.state to stored.artifacts)
     }
 
     @Test
