@@ -33,7 +33,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
-/** [A2AServer.failureMessage]: the status message of a task the server marks as failed. */
+/**
+ * [A2AServer.failureMessage]: the status message of a task the server marks as failed.
+ */
 class A2AServerFailureMessageTest {
     private companion object {
         private const val GENERIC_MESSAGE_ID = "generic-message-id"
@@ -48,7 +50,9 @@ class A2AServerFailureMessageTest {
 
     private class FailureMessageCall(val taskId: String, val contextId: String, val error: Throwable)
 
-    /** A server whose [failureMessage] records its calls and delegates to [onFailure]. */
+    /**
+     * A server whose [failureMessage] records its calls and delegates to [onFailure].
+     */
     private class CustomFailureServer(
         executor: ScriptedAgentExecutor,
         taskStorage: InMemoryTaskStorage,
@@ -78,7 +82,9 @@ class A2AServerFailureMessageTest {
         onFailure: suspend (taskId: String, contextId: String, error: Throwable) -> Message = { _, _, _ -> custom },
     ) = CustomFailureServer(ScriptedAgentExecutor(scripts, cancelHandler), taskStorage, scope, onFailure)
 
-    /** Returned by the override with wrong ids and role, which the server replaces. */
+    /**
+     * Returned by the override with wrong ids and role, which the server replaces.
+     */
     private val custom = Message(
         messageId = "custom-message-id",
         role = Role.ROLE_USER,
@@ -100,7 +106,9 @@ class A2AServerFailureMessageTest {
 
     private val workingTask = task(TaskState.TASK_STATE_WORKING)
 
-    /** Creates the task, then fails with [failure]. */
+    /**
+     * Creates the task, then fails with [failure].
+     */
     private fun failingScript(failure: suspend () -> Unit) = AgentScript { _, processor ->
         processor.sendTaskEvent(workingTask)
         failure()
@@ -108,7 +116,9 @@ class A2AServerFailureMessageTest {
 
     private val crashScript = failingScript { throw IllegalStateException("Agent crashed") }
 
-    /** The FAILED status the server stored, with [message]; the timestamp is taken from the storage. */
+    /**
+     * The FAILED status the server stored, with [message]; the timestamp is taken from the storage.
+     */
     private suspend fun storedFailedStatus(message: Message): TaskStatus {
         val stored = assertNotNull(taskStorage.read(TASK_ID))
         return TaskStatus(state = TaskState.TASK_STATE_FAILED, message = message, timestamp = stored.status.timestamp)

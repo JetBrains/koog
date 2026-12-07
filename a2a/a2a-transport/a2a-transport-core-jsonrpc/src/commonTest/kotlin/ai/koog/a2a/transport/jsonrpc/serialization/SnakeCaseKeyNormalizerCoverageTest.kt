@@ -76,7 +76,9 @@ class SnakeCaseKeyNormalizerCoverageTest {
         ListTaskPushNotificationConfigsResponse.serializer(),
     )
 
-    /** Custom serializers whose descriptors do not expose their variants: variant key to variant serializer. */
+    /**
+     * Custom serializers whose descriptors do not expose their variants: variant key to variant serializer.
+     */
     private val variants: Map<SerialDescriptor, Map<String, KSerializer<*>>> = mapOf(
         PartSerializer.descriptor to mapOf(
             TextPart.DISCRIMINATOR to TextPart.serializer(),

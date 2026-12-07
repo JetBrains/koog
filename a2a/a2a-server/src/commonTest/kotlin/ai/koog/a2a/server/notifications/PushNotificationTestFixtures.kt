@@ -9,13 +9,19 @@ import kotlinx.coroutines.CompletableDeferred
  * one through, or [unblock] lets all through.
  */
 internal class GatedPushNotificationSender : PushNotificationSender {
-    /** Notifications whose send has started, in call order. */
+    /**
+     * Notifications whose send has started, in call order.
+     */
     val started = mutableListOf<Pair<String, Event>>()
 
-    /** Notifications whose send has returned normally, in completion order. */
+    /**
+     * Notifications whose send has returned normally, in completion order.
+     */
     val sent = mutableListOf<Pair<String, Event>>()
 
-    /** Returns the failure to throw for a notification, or `null` to send it. */
+    /**
+     * Returns the failure to throw for a notification, or `null` to send it.
+     */
     var failure: (configId: String, event: Event) -> Exception? = { _, _ -> null }
 
     private val gates = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
@@ -46,5 +52,7 @@ internal class GatedPushNotificationSender : PushNotificationSender {
 internal fun pushConfig(taskId: String, id: String) =
     TaskPushNotificationConfig(taskId = taskId, id = id, url = "https://example.com/$id")
 
-/** The notifications of [events] to the config [configId], as recorded by [GatedPushNotificationSender]. */
+/**
+ * The notifications of [events] to the config [configId], as recorded by [GatedPushNotificationSender].
+ */
 internal fun pushes(configId: String, events: List<Event>): List<Pair<String, Event>> = events.map { configId to it }

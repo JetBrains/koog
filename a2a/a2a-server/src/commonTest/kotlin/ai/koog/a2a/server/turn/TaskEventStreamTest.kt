@@ -74,7 +74,9 @@ class TaskEventStreamTest {
 
     private fun createStream() = TaskEventStream(taskId, taskStorage, FixedMessageIdGenerator)
 
-    /** Delivery is back-pressured by default, so a channel must be consumed while events are published. */
+    /**
+     * Delivery is back-pressured by default, so a channel must be consumed while events are published.
+     */
     private fun TestScope.collect(channel: ReceiveChannel<Event>): Deferred<List<Event>> = async { channel.toList() }
 
     private suspend fun TaskEventStream.subscribeToStored(
@@ -384,8 +386,10 @@ class TaskEventStreamTest {
         }
         advanceUntilIdle()
 
-        // The slow subscriber holds the first event, so the second one can't be delivered to anybody: the publisher
-        // and the fast subscriber are paced by the slow one.
+        /*
+         * The slow subscriber holds the first event, so the second one can't be delivered to anybody: the publisher
+         * and the fast subscriber are paced by the slow one.
+         */
         assertEquals(listOf<Event>(updates[0]), slowReceived)
         assertEquals(listOf<Event>(updates[0]), fastReceived)
         assertTrue(publisher.isActive)
@@ -474,8 +478,10 @@ class TaskEventStreamTest {
     fun testCommittedEventIsReportedEvenIfPublisherIsCancelledMeanwhile() = runTest(timeout = TEST_TIMEOUT) {
         taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
         lateinit var publisher: Job
-        // Commits the event on another dispatcher while the publisher is cancelled: without protection, returning to
-        // the cancelled publisher throws although the event is stored.
+        /*
+         * Commits the event on another dispatcher while the publisher is cancelled: without protection, returning to
+         * the cancelled publisher throws although the event is stored.
+         */
         val storage = object : TaskStorage by taskStorage {
             override suspend fun update(event: TaskEvent, callContext: ServerCallContext) =
                 withContext(StandardTestDispatcher(testScheduler)) {
@@ -514,7 +520,9 @@ class TaskEventStreamTest {
 
     private val evict = StreamDeliveryConfig.Evict(capacity = 2, timeout = 5.seconds)
 
-    /** What an evicted subscriber fails with, see [StreamDeliveryConfig.Evict]. */
+    /**
+     * What an evicted subscriber fails with, see [StreamDeliveryConfig.Evict].
+     */
     private val evicted = Triple(
         A2AInternalErrorException::class,
         "Stream closed because the client is not reading events fast enough; resubscribe with SubscribeToTask or " +
@@ -524,7 +532,9 @@ class TaskEventStreamTest {
 
     private fun Throwable.described() = Triple(this::class, message, (this as? A2AException)?.details)
 
-    /** Receives everything [channel] still delivers: the events and, if it ends with one, the failure. */
+    /**
+     * Receives everything [channel] still delivers: the events and, if it ends with one, the failure.
+     */
     private suspend fun drainChannel(channel: ReceiveChannel<Event>): Pair<List<Event>, Throwable?> {
         val received = mutableListOf<Event>()
         val failure = runCatching { for (event in channel) received += event }.exceptionOrNull()

@@ -106,7 +106,9 @@ class TurnManagerTest {
         taskId = taskId,
     ) { _, processor -> block(processor) }
 
-    /** Back-pressured delivery by default, so a stalled collector holds up its task. */
+    /**
+     * Back-pressured delivery by default, so a stalled collector holds up its task.
+     */
     private fun TestScope.createManager(
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Suspend(),
     ) = TurnManager(
@@ -328,7 +330,9 @@ class TurnManagerTest {
         assertEquals(working.withUserMessage(), taskStorage.read(taskId))
     }
 
-    /** A scope with a plain, non-supervisor job, like `CoroutineScope(Dispatchers.IO)`. */
+    /**
+     * A scope with a plain, non-supervisor job, like `CoroutineScope(Dispatchers.IO)`.
+     */
     private fun TestScope.nonSupervisorScope(): CoroutineScope =
         CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
 
@@ -711,7 +715,9 @@ class TurnManagerTest {
         assertEquals(inputRequired, taskStorage.read(taskId))
     }
 
-    /** Asserts that a follow-up turn fails with [expected] without running the agent, and leaves the task usable. */
+    /**
+     * Asserts that a follow-up turn fails with [expected] without running the agent, and leaves the task usable.
+     */
     private suspend fun TestScope.assertFollowUpFails(
         expected: A2AException,
         turnManager: TurnManager,
@@ -794,7 +800,9 @@ class TurnManagerTest {
         assertEquals(contextId to contextId, processorContextId to turn.contextId)
     }
 
-    /** Records the messages [generateContextId] is called with. */
+    /**
+     * Records the messages [generateContextId] is called with.
+     */
     private class RecordingContextIdGenerator : IdGenerator {
         val contextIdRequests = mutableListOf<Message>()
 
@@ -988,7 +996,9 @@ class TurnManagerTest {
         assertEquals(listOf<Pair<String, Event>>("c1" to working, "c1" to completed), pushSender.sent)
     }
 
-    /** Starts the SubscribeToTask flow in a new coroutine. [onEvent] is called for every received event. */
+    /**
+     * Starts the SubscribeToTask flow in a new coroutine. [onEvent] is called for every received event.
+     */
     private fun TestScope.subscribeWith(
         turnManager: TurnManager,
         onEvent: suspend (Event) -> Unit,

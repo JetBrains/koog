@@ -41,7 +41,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** The id of the task created by a turn of the agent, see [NewTaskIdGenerator]. */
+/**
+ * The id of the task created by a turn of the agent, see [NewTaskIdGenerator].
+ */
 private const val NEW_TASK_ID = "task-2"
 
 private object NewTaskIdGenerator : IdGenerator {
@@ -266,10 +268,14 @@ class A2AServerPushNotificationsTest {
 
     // Inline push notification config of SendMessage
 
-    /** The push configs of the turn's task when the agent started, per turn. */
+    /**
+     * The push configs of the turn's task when the agent started, per turn.
+     */
     private val configsAtAgentStart = mutableListOf<List<TaskPushNotificationConfig>>()
 
-    /** The configs passed to [A2AServer.validatePushNotificationConfig]. */
+    /**
+     * The configs passed to [A2AServer.validatePushNotificationConfig].
+     */
     private val validated = mutableListOf<TaskPushNotificationConfig>()
 
     private lateinit var executor: ScriptedAgentExecutor
@@ -292,7 +298,9 @@ class A2AServerPushNotificationsTest {
 
     private fun inputRequired(text: String) = statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED, text, taskId = NEW_TASK_ID)
 
-    /** The task stored after the "ask" turn. */
+    /**
+     * The task stored after the "ask" turn.
+     */
     private val inputRequiredTask = submittedTask.copy(status = inputRequired("ask").status)
 
     private val scripts = mapOf(
@@ -695,7 +703,9 @@ class A2AServerPushNotificationsTest {
     }
 }
 
-/** Records the calls to [save], [delete], [getAll] and [deleteAll] of [delegate], in call order. */
+/**
+ * Records the calls to [save], [delete], [getAll] and [deleteAll] of [delegate], in call order.
+ */
 private class RecordingPushConfigStorage(
     private val delegate: PushNotificationConfigStorage,
     private val onSave: () -> Unit = {},

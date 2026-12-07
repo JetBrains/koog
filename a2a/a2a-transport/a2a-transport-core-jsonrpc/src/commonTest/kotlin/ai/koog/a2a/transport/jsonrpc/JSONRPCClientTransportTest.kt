@@ -241,7 +241,9 @@ class JSONRPCClientTransportTest {
         assertEquals(expected, transport.decodeResponse(responseJson))
     }
 
-    /** Answers requests with [response] and streaming requests with [stream]. */
+    /**
+     * Answers requests with [response] and streaming requests with [stream].
+     */
     private class LambdaJSONRPCClientTransport(
         private val response: suspend (JSONRPCRequest) -> JSONRPCResponse,
         private val stream: (JSONRPCRequest) -> Flow<JSONRPCResponse> = { emptyFlow() },

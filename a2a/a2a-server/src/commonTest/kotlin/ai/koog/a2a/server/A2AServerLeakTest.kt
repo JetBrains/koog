@@ -40,13 +40,17 @@ class A2AServerLeakTest {
         idGenerator = FixedIdGenerator(messageId = "generated-message-id"),
         coroutineScope = scope,
     ) {
-        /** The number of running turns and of task streams held in memory. */
+        /**
+         * The number of running turns and of task streams held in memory.
+         */
         suspend fun held(): Pair<Int, Int> = turnManager.activeTurns() to turnManager.activeStreams()
     }
 
     private val started = CompletableDeferred<Unit>()
 
-    /** Creates the task and leaves it waiting for input; the turn ends. */
+    /**
+     * Creates the task and leaves it waiting for input; the turn ends.
+     */
     private val startScript = AgentScript { _, processor ->
         processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED, "start"))
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED))
@@ -62,7 +66,9 @@ class A2AServerLeakTest {
         throw IllegalStateException("Agent crashed")
     }
 
-    /** Creates the task and keeps running until the server interrupts it. */
+    /**
+     * Creates the task and keeps running until the server interrupts it.
+     */
     private val runScript = AgentScript { _, processor ->
         processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING, "run"))
         started.complete(Unit)

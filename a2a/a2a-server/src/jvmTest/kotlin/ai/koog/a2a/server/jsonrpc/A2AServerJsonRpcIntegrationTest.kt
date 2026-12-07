@@ -40,9 +40,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * Integration test class for testing the JSON-RPC HTTP communication in the A2A server context.
- * This class ensures the proper functioning and correctness of the A2A protocol over HTTP
- * using the JSON-RPC standard.
+ * Runs the shared A2A tests against the server over JSON-RPC on HTTP.
  */
 @OptIn(ExperimentalUuidApi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -109,9 +107,9 @@ class A2AServerJsonRpcIntegrationTest : BaseA2AServerJsonRpcTest() {
         super.`test push notification configs`()
 
     /**
-     * Extended test that wouldn't work with Python A2A SDK server, because their implementation has some problems.
-     * It doesn't send events emitted in the `cancel` method in AgentExecutor to the subscribers of message/stream or tasks/resubscribe.
-     * But our server implementation should handle it properly.
+     * Events the agent emits in `cancel` reach the subscribers of the message stream and of SubscribeToTask.
+     *
+     * Not part of the shared tests: the Python A2A SDK server doesn't send those events to subscribers.
      */
     @Test
     fun `test cancel task cancellation events received`() = runTest(timeout = testTimeout) {
@@ -242,8 +240,10 @@ class A2AServerJsonRpcIntegrationTest : BaseA2AServerJsonRpcTest() {
 
         events shouldHaveSize 2
 
-        // The agents of these tests don't persist user messages: the server does, on the agent's first event, moving
-        // the agent's prompt in between, and sets the ids of the task on the stored user message.
+        /*
+         * The agents of these tests don't persist user messages: the server does, on the agent's first event, moving
+         * the agent's prompt in between, and sets the ids of the task on the stored user message.
+         */
         val expectedHistory = listOf(
             initialRequest.message.copy(taskId = task.id),
             task.status.message!!,

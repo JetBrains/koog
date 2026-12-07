@@ -100,14 +100,18 @@ class A2AServerJsonRpcTransportIntegrationTest {
     private lateinit var client: A2AClient
     private lateinit var serverUrl: String
 
-    /** Exposes the stream registry and the completion of the server-side SubscribeToTask flow. */
+    /**
+     * Exposes the stream registry and the completion of the server-side SubscribeToTask flow.
+     */
     private class ObservedServer(agentExecutor: AgentExecutor, streamDelivery: StreamDeliveryConfig) : A2AServer(
         agentExecutor = agentExecutor,
         agentCard = testAgentCard(AgentCapabilities(streaming = true)),
         idGenerator = FixedIdGenerator(),
         streamDelivery = streamDelivery,
     ) {
-        /** Completed when the first SubscribeToTask flow ends, however it ends. */
+        /**
+         * Completed when the first SubscribeToTask flow ends, however it ends.
+         */
         val subscriptionCompletion = CompletableDeferred<Unit>()
 
         override fun onSubscribeToTask(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> =
@@ -141,7 +145,9 @@ class A2AServerJsonRpcTransportIntegrationTest {
         client = A2AClient(card, HttpJSONRPCClientTransport(serverUrl, httpClient))
     }
 
-    /** Scripts of a task that waits for input after "ask" and completes after "finish" once [finishGate] is open. */
+    /**
+     * Scripts of a task that waits for input after "ask" and completes after "finish" once [finishGate] is open.
+     */
     private fun inputRequiredScripts(finishGate: CompletableDeferred<Unit> = CompletableDeferred(Unit)) = mapOf(
         "ask" to AgentScript { _, processor ->
             processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
@@ -153,7 +159,9 @@ class A2AServerJsonRpcTransportIntegrationTest {
         },
     )
 
-    /** Opens a SubscribeToTask stream with a raw socket and reads the response until its first event. */
+    /**
+     * Opens a SubscribeToTask stream with a raw socket and reads the response until its first event.
+     */
     private fun openSubscription(): SocketStream {
         val body = JSONRPCJson.encodeToString(
             JSONRPCRequest(
@@ -215,7 +223,9 @@ class A2AServerJsonRpcTransportIntegrationTest {
         }
     }
 
-    /** Decodes an HTTP/1.1 chunked body. */
+    /**
+     * Decodes an HTTP/1.1 chunked body.
+     */
     private class ChunkedInputStream(private val input: InputStream) : InputStream() {
         private var remaining = 0
         private var isEnd = false
@@ -245,7 +255,9 @@ class A2AServerJsonRpcTransportIntegrationTest {
         }
     }
 
-    /** A raw HTTP connection whose response lines are read directly, to observe the stream bytes. */
+    /**
+     * A raw HTTP connection whose response lines are read directly, to observe the stream bytes.
+     */
     private class SocketStream(val socket: Socket, private val reader: BufferedReader) : Closeable {
         fun readLine(): String = reader.readLine() ?: error("The server closed the stream")
 
@@ -294,7 +306,9 @@ class A2AServerJsonRpcTransportIntegrationTest {
 
     /**
      * A SubscribeToTask stream on a task waiting for input, whose client closes the connection normally, is released
-     * by the heartbeat writes failing, although the task produces no events. Netty.
+     * by the heartbeat writes failing, although the task produces no events.
+     *
+     * Runs on Netty.
      */
     @Test
     fun testHeartbeatReleasesIdleSubscriptionOfClosedClientOnNetty() = runTest(timeout = TEST_TIMEOUT) {
@@ -302,14 +316,18 @@ class A2AServerJsonRpcTransportIntegrationTest {
         assertSubscriberReleasedAfterClientCloses()
     }
 
-    /** Same as [testHeartbeatReleasesIdleSubscriptionOfClosedClientOnNetty], on CIO, which needs more writes. */
+    /**
+     * Same as [testHeartbeatReleasesIdleSubscriptionOfClosedClientOnNetty], on CIO, which needs more writes.
+     */
     @Test
     fun testHeartbeatReleasesIdleSubscriptionOfClosedClientOnCio() = runTest(timeout = TEST_TIMEOUT) {
         startServer(ServerCIO, inputRequiredScripts())
         assertSubscriberReleasedAfterClientCloses()
     }
 
-    /** The server sends SSE comment heartbeats on an idle stream, and none with the default (disabled) period. */
+    /**
+     * The server sends SSE comment heartbeats on an idle stream, and none with the default (disabled) period.
+     */
     @Test
     fun testHeartbeatIsSentOnlyWhenEnabled() = runTest(timeout = TEST_TIMEOUT) {
         withContext(Dispatchers.Default) {
@@ -365,7 +383,9 @@ class A2AServerJsonRpcTransportIntegrationTest {
         val DISCONNECT_TIMEOUT = 10.seconds
         val DRAIN_TIMEOUT = 20.milliseconds
 
-        /** Reads a line terminated by CRLF or LF, without it; `null` at the end of the stream. */
+        /**
+         * Reads a line terminated by CRLF or LF, without it; `null` at the end of the stream.
+         */
         fun InputStream.readAsciiLine(): String? {
             val line = StringBuilder()
             while (true) {
@@ -380,8 +400,12 @@ class A2AServerJsonRpcTransportIntegrationTest {
 
     /**
      * A SubscribeToTask client that stops reading while the agent sends more than the kernel, Ktor, and the stream's
-     * queue can hold is evicted, without holding up the agent beyond the timeout: once it reads again, it gets the
-     * events sent before, in order, and then a final `-32603` error frame with the `SLOW_CONSUMER` reason. Netty.
+     * queue can hold is evicted, without holding up the agent beyond the timeout.
+     *
+     * Once it reads again, it gets the events sent before, in order, and then a final `-32603` error frame with the
+     * `SLOW_CONSUMER` reason.
+     *
+     * Runs on Netty.
      */
     @Test
     fun testStalledSseSubscriberIsEvictedWithFinalErrorFrame() = runTest(timeout = 60.seconds) {

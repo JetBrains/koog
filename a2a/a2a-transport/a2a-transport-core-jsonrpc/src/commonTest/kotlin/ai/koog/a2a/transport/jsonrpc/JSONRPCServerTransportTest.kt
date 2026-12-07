@@ -63,7 +63,9 @@ class JSONRPCServerTransportTest {
     private val getTaskParams = json.encodeToJsonElement(GetTaskRequest(id = "task-1"))
     private val subscribeParams = json.encodeToJsonElement(SubscribeToTaskRequest(id = "task-1"))
 
-    /** What the transport passed to `respond` and, if the response was streamed, the collected stream. */
+    /**
+     * What the transport passed to `respond` and, if the response was streamed, the collected stream.
+     */
     private class Outcome(val responses: List<JSONRPCResponse>, val streamed: List<JSONRPCResponse>?)
 
     private fun rawRequest(method: String, params: JsonElement = JsonNull, id: RequestId = requestId): String =

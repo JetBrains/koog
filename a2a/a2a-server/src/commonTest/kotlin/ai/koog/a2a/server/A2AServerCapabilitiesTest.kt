@@ -92,7 +92,9 @@ class A2AServerCapabilitiesTest {
 
     private data class Operation(
         val name: String,
-        /** The agent capabilities with the capability of this operation set to the given value. */
+        /**
+         * The agent capabilities with the capability of this operation set to the given value.
+         */
         val capabilities: (Boolean?) -> AgentCapabilities,
         val expectedError: Int,
         val expectedType: KClass<out A2AException>,

@@ -132,8 +132,7 @@ class KeyedMutexTest {
         assertEquals(6, results.size, "All operations should complete")
         assertEquals(3, completionOrder.size, "All keys should complete")
 
-        // If running in parallel, fast operations should finish before slow ones
-        // even if they started later. Check that "fast" completes before "slow"
+        // Under parallel execution, "fast" completes before "slow" even if it started later.
         val fastIndex = completionOrder.indexOf("fast")
         val slowIndex = completionOrder.indexOf("slow")
         assertTrue(
@@ -383,14 +382,12 @@ class KeyedMutexTest {
         val key = "test-key"
         var innerReached = false
 
-        // This test verifies that the mutex is NOT re-entrant
-        // According to the documentation, it's "Not re-entrant for the same key within the same coroutine"
+        // The mutex is documented as not re-entrant for the same key within the same coroutine.
 
         val job = this.async {
             mutex.withLock(key) {
                 try {
-                    // This should deadlock since we're trying to lock the same key again
-                    // in the same coroutine. We use a timeout to detect this.
+                    // Deadlocks: the same coroutine locks the same key again.
                     mutex.withLock(key) {
                         innerReached = true
                     }
