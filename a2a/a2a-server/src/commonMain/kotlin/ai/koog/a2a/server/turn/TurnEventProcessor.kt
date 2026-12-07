@@ -17,7 +17,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * Validates the events the agent sends and publishes them to the task's event stream, which persists them and
  * delivers them to every stream of the task: the current turn's requester and all SubscribeToTask streams.
  *
- * Rules:
+ * Instances are created by the server.
+ *
+ * ### Rules
+ *
  * - **Turn type exclusivity**: a turn handles either a [Message] or [TaskEvent]s, never both.
  * - **Existing task**: when the turn continues an existing task, only [TaskEvent]s are accepted: the agent may send
  *   status and artifact updates right away, without a [Task] first, and can't reply with a [Message].
@@ -28,12 +31,12 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *   doesn't close the processor even if terminal. To change an existing task, send status and artifact updates.
  * - **Turn end**: when [ai.koog.a2a.server.agent.AgentExecutor.execute] returns, the processor closes.
  *
+ * ### Where to send from
+ *
  * Send only from within the [ai.koog.a2a.server.agent.AgentExecutor.execute] or
  * [ai.koog.a2a.server.agent.AgentExecutor.cancel] call the processor was passed to (including its child coroutines).
  * Sending from elsewhere, e.g. through a processor kept after that call, is unsupported: such an event may still be
  * delivered after the processor has closed.
- *
- * Instances are created by the server.
  *
  * @property contextId The context id of this turn: the incoming request's or a generated one.
  * @property taskId The task id of this turn: the incoming request's or a generated one for a new task. The task might
@@ -73,20 +76,28 @@ public class TurnEventProcessor internal constructor(
             "Task already exists, only TaskEvent's with the same taskId can be sent in this turn"
     }
 
-    /** The user message as stored in the task history, with the ids of this turn. */
+    /**
+     * The user message as stored in the task history, with the ids of this turn.
+     */
     private val storedUserMessage: Message? = userMessage?.copy(taskId = taskId, contextId = contextId)
 
-    /** The user message of a follow-up turn that is not persisted yet, see [sendTaskEvent]. */
+    /**
+     * The user message of a follow-up turn that is not persisted yet.
+     */
     private var pendingFollowUpMessage: Message? = storedUserMessage.takeIf { taskExists }
 
     init {
         require(stream.taskId == taskId) { "Event stream of task '${stream.taskId}' can't be used for task '$taskId'" }
     }
 
-    /** Atomic since [close] writes it without [turnMutex]. */
+    /**
+     * Whether events are accepted. Atomic since [close] writes it without [turnMutex].
+     */
     private val isOpen: AtomicBoolean = AtomicBoolean(true)
 
-    /** Whether a task event was sent through this processor, after which [Message] events are rejected. */
+    /**
+     * Whether a task event was sent through this processor, after which [Message] events are rejected.
+     */
     private var isTaskEventSent: Boolean = false
 
     private val turnMutex = Mutex()
@@ -95,10 +106,8 @@ public class TurnEventProcessor internal constructor(
      * Sends a [Message]. Validates it against the turn context and closes the processor. The message is delivered only
      * to the current turn's requester; it is not part of the task and is not persisted.
      *
-     * @param message The message to be sent.
-     * @throws [InvalidEventException] for invalid events.
-     * @throws [TurnNotActiveException] if the processor is closed.
-     * @see TurnEventProcessor
+     * @throws InvalidEventException If the message is invalid.
+     * @throws TurnNotActiveException If the processor is closed.
      */
     public suspend fun sendMessage(message: Message): Unit = turnMutex.withLock {
         if (isOpen.load()) {
@@ -126,15 +135,14 @@ public class TurnEventProcessor internal constructor(
      * Sends a [TaskEvent]. Validates it against the turn context, persists it, and delivers it to all streams of the
      * task. When this method returns, the event is persisted.
      *
-     * The server adds the request's user message to the task history (unless it has that [Message.messageId] already),
-     * so the agent needn't: appended to [Task.history] when the agent creates the task, or persisted right before the
-     * first status or artifact update for an existing task (not at all if none is sent). A [Task] event for an
-     * existing task is ignored, see [TurnEventProcessor].
+     * The server adds the request's user message to the task history, unless it has that [Message.messageId] already,
+     * so the agent needn't:
+     * - when the agent creates the task, it is appended to [Task.history];
+     * - for an existing task, it is persisted right before the first status or artifact update, and not at all if none
+     *   is sent.
      *
-     * @param event The event to be sent.
-     * @throws [InvalidEventException] for invalid events.
-     * @throws [TurnNotActiveException] if the processor is closed.
-     * @see TurnEventProcessor
+     * @throws InvalidEventException If the event is invalid.
+     * @throws TurnNotActiveException If the processor is closed.
      */
     public suspend fun sendTaskEvent(event: TaskEvent): Unit = turnMutex.withLock {
         if (!isOpen.load()) {
@@ -182,7 +190,7 @@ public class TurnEventProcessor internal constructor(
 
     /**
      * Closes the processor: later events are rejected with [TurnNotActiveException]. Doesn't wait for an event being
-     * sent, see [TurnEventProcessor] for where sending is supported.
+     * sent.
      */
     internal fun close() {
         isOpen.store(false)

@@ -18,53 +18,49 @@ import kotlinx.coroutines.flow.consumeAsFlow
  * [TurnManager.startTurn].
  *
  * Events of the task outside this turn (earlier or later turns, cancellation of an idle task) are not part of
- * [events]; use [TurnManager.subscribe] to follow a task across turns.
+ * [events]; [TurnManager.subscribe] follows a task across turns.
  *
- * @property taskId Task ID associated with this turn. The task might not exist yet, e.g. when the agent hasn't
- * created it yet or replies with a message instead.
- * @property contextId Context ID associated with this turn.
- * @property agentJob The job executing the agent for this turn; awaiting it propagates the agent's exception, if any.
- * A [kotlinx.coroutines.CancellationException] thrown by the agent itself (e.g. from its own `withTimeout`) is
- * rethrown as a failure, with the original exception as its cause.
+ * @property taskId The id of the turn's task. The task might not exist yet, e.g. when the agent hasn't created it yet
+ * or replies with a message instead.
+ * @property agentJob The job running the agent; awaiting it propagates the agent's exception, if any. A
+ * [CancellationException] thrown by the agent itself (e.g. from its own `withTimeout`) is rethrown as a failure, with
+ * the original exception as its cause.
+ * @param view This turn's view of the task stream, see [events].
+ * @param viewShutdownHandle The registration of [view] with the server shutdown.
+ * @param monitor The job that waits for the agent job and then ends the turn.
+ * @param taskSnapshot For a turn of an existing task: the stored task as of right before the turn's first event, with
+ * the request's history limit applied. `null` for a turn of a new task.
+ * @param outcome How the turn ended. Completed before the turn's end completes [events], so it tells a consumer of
+ * [events] why the turn ended without a terminal update, but not which party sent an update it received.
  */
 internal class Turn(
     val taskId: String,
     val contextId: String,
     val agentJob: Deferred<Unit>,
     internal val eventProcessor: TurnEventProcessor,
-    /** This turn's view of the task stream, see [events]. */
     private val view: ReceiveChannel<Event>,
-    /** The registration of [view] with the server shutdown, see [TurnManager.shutdown]. */
     private val viewShutdownHandle: DisposableHandle,
-    /** The job that waits for the agent job and then ends the turn, see [TurnManager.startTurn]. */
     private val monitor: Job,
-    /**
-     * For a turn that continues an existing task: the stored task as of right before the turn's first event (read when
-     * the turn started, see [TurnManager.startTurn]), with the request's history limit applied. `null` for a turn of a
-     * new task.
-     */
     internal val taskSnapshot: Task?,
-    /**
-     * How the turn ended. Completed by [TurnManager] before the turn's end completes [events], so it tells a consumer
-     * of [events] why the turn ended without a terminal update, but not which party sent an update it received.
-     */
     internal val outcome: Deferred<TurnOutcome>,
 ) {
     /**
      * This turn's view of the task's event stream: every event the task receives while the turn runs (including
      * events published by a concurrent cancellation), plus the agent's [ai.koog.a2a.model.Message] reply, if any.
-     * Completes when the turn ends or the task reaches a terminal state, whichever comes first. If the server is shut
-     * down before, it fails instead with [ServerShutdownException], a [CancellationException], see
-     * [TurnManager.shutdown]. If it is evicted for falling behind, it fails with an
-     * [ai.koog.a2a.exceptions.A2AInternalErrorException] after the queued events, while the turn goes on.
      *
-     * Events are queued for it as its [TurnManager.startTurn] call says, and a full queue holds up the agent, so the
-     * flow must be collected (and collection cancelled when the consumer goes away), see [TurnManager]. It can be
-     * collected **only once**.
+     * Completes when the turn ends or the task reaches a terminal state, whichever comes first. Fails instead with:
+     * - [ServerShutdownException], a [CancellationException], if the server is shut down before;
+     * - an [ai.koog.a2a.exceptions.A2AInternalErrorException] after the queued events, if it is evicted for falling
+     *   behind; the turn goes on.
+     *
+     * A full queue holds up the agent, so the flow must be collected, and the collection cancelled when the consumer
+     * goes away. It can be collected **only once**.
      */
     val events: Flow<Event> = view.consumeAsFlow()
 
-    /** Stops [events] for a consumer that won't collect it (any more), so deliveries to it don't wait. */
+    /**
+     * Stops [events] for a consumer that won't collect it (any more), so deliveries to it don't wait.
+     */
     internal fun cancelEvents() {
         viewShutdownHandle.dispose()
         view.cancel()
@@ -79,12 +75,15 @@ internal class Turn(
     }
 }
 
-/** How a [Turn] ended, decided by [TurnManager] once the agent job has completed. */
+/**
+ * How a [Turn] ended, decided by [TurnManager] once the agent job has completed.
+ */
 internal sealed interface TurnOutcome {
     /**
      * The agent returned, or its job was cancelled (e.g. by CancelTask or server shutdown).
      *
-     * @property rejection the first event of the turn rejected as invalid, if the agent went on despite it
+     * @property rejection The rejection of the first event of the turn rejected as invalid, if the agent went on
+     * despite it.
      */
     data class Completed(val rejection: Exception?) : TurnOutcome
 
@@ -109,10 +108,12 @@ internal sealed interface TurnOutcome {
 
     companion object {
         /**
-         * The outcome of a turn whose agent job ended with [failure] (`null` if it returned), with [rejection] being
-         * the first of its events rejected as invalid, if any, and [isEventPublished] telling whether any event of the
-         * turn was published (or may have been written to the storage). Rejected events and ignored [Task]s aren't
-         * published events.
+         * Decides the outcome of a turn.
+         *
+         * @param failure The exception the agent job ended with, or `null` if it returned.
+         * @param rejection The rejection of the first event of the turn rejected as invalid, if any.
+         * @param isEventPublished Whether any event of the turn was published, or may have been written to the
+         * storage. Rejected events and ignored [Task]s don't count.
          */
         fun of(failure: Throwable?, rejection: Exception?, isEventPublished: Boolean): TurnOutcome = when (failure) {
             null, is CancellationException -> Completed(rejection)

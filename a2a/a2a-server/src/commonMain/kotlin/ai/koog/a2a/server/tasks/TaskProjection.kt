@@ -8,7 +8,7 @@ import ai.koog.a2a.model.Task
  * @property historyLength `null` keeps all history, `0` drops it (`history = null`), `N` keeps the `N` most recent
  * messages.
  * @property includeArtifacts `false` drops the artifacts (`artifacts = null`).
- * @throws IllegalArgumentException if [historyLength] is negative.
+ * @throws IllegalArgumentException If [historyLength] is negative.
  */
 public data class TaskProjection(
     public val historyLength: Int? = null,
@@ -21,14 +21,15 @@ public data class TaskProjection(
     }
 }
 
-/** Only the task's id, contextId, status and metadata: for the server's bookkeeping reads. */
+/**
+ * Only the task's id, contextId, status and metadata: for the server's bookkeeping reads.
+ */
 internal val STATUS_ONLY: TaskProjection = TaskProjection(historyLength = 0, includeArtifacts = false)
 
 /**
- * Trims this task.
+ * Trims this task to the parts [projection] keeps.
  *
- * @param projection the parts of the task to keep
- * @return this task trimmed as [projection] says, or `this` if nothing changes
+ * @return The trimmed task, or `this` if nothing changes.
  */
 public fun Task.project(projection: TaskProjection): Task {
     val projectedHistory = when (val historyLength = projection.historyLength) {

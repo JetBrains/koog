@@ -38,7 +38,6 @@ public class InMemoryMessageStorage : MessageStorage {
         messages: List<Message>,
         callContext: ServerCallContext,
     ): Unit = rwLock.withWriteLock {
-        // Validate that all messages have the correct contextId
         val invalidMessages = messages.filter { it.contextId != contextId }
         if (invalidMessages.isNotEmpty()) {
             throw MessageOperationException(
@@ -47,7 +46,6 @@ public class InMemoryMessageStorage : MessageStorage {
             )
         }
 
-        // Replace all messages for the context
         messagesByContext[contextId] = messages.toMutableList()
     }
 }

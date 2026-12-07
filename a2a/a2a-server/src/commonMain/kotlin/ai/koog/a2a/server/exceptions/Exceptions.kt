@@ -11,16 +11,16 @@ public class TaskOperationException(message: String, cause: Throwable? = null) :
 public class MessageOperationException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * Indicates a failure in sending an event because it was invalid.
+ * Indicates that an event sent through a [ai.koog.a2a.server.turn.TurnEventProcessor] was rejected as invalid.
  */
 public class InvalidEventException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * Indicates errors occurring during push notification operations.
+ * Indicates an error with push notification operations.
  */
 public class PushNotificationException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * Indicates a turn is not in the active state.
+ * Indicates that an event was sent through a closed [ai.koog.a2a.server.turn.TurnEventProcessor].
  */
 public class TurnNotActiveException(message: String, cause: Throwable? = null) : Exception(message, cause)
