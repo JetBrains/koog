@@ -70,46 +70,84 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 - Changing turn management behavior
 - Doing other sorts of major architectural changes
 
-### Code Style Conventions
-
-#### API Visibility
+### API Visibility
 - Use `explicitApi()` - all public APIs must have explicit visibility modifiers
 - Prefer `public` declarations for APIs, `internal` for implementation details
 - Use `@InternalA2AApi` annotation for APIs that are public but internal to the module
 
-#### Naming Conventions
+### Naming Conventions
 - Classes: PascalCase (`A2AServer`, `TurnManager`, `AgentExecutor`)
 - Interfaces: Same as classes, often ending in -or/-er for behaviors (`AgentExecutor`)
 - Functions: camelCase with descriptive names (`onSendMessage`, `getByContext`)
 - Properties: camelCase (`agentCard`, `turnMutex`)
 
-#### Async Patterns
+### Async Patterns
 - Use `suspend` functions for all async operations
 - Prefer `Flow` for streaming APIs (task events, message streams)
 - Use `RWLock` pattern: `rwLock.withReadLock/withWriteLock` for concurrent access
 - Use `Mutex` for single-threaded critical sections: `mutex.withLock`
 
-#### Error Handling
+### Error Handling
 - Use domain-specific exceptions (`A2AInternalErrorException`, `TaskOperationException`)
 - Propagate errors properly in async contexts
 - Include contextual information in exception messages
 
-#### KDoc Documentation
-- **Placement**: KDoc directly above declarations (classes, functions, properties)
-- **Constructor properties**: Document using `@param` tags in class KDoc
-- **Public class properties**: Document using `@property` tags in class KDoc
-- **Cross-references**: Use `[ClassName]`, `[ClassName.propertyName]` syntax for linking components
-- **Examples**: Include practical code examples for complex APIs
-- **Validation rules**: Document constraints with bullet points and clear explanations
-- **Exception documentation**: Use `@throws` with specific conditions
-- **Required**: All public APIs must have KDoc (enforced by `explicitApi()`)
+### Comments and KDoc
+Comments explain intent, constraints, protocol requirements, lifecycle and concurrency subtleties, or non-obvious
+trade-offs.
 
-#### Comments
-- Keep comments and KDoc concise; explain *why* or non-obvious behavior, not what the code obviously does
-- No narration of history or refactors ("previously...", "after M8...") and no slice, milestone, or decision ids (`D-3`)
-- Write longer explanations only for genuinely complex behavior: concurrency, lock order, protocol edge cases
-- The KDoc requirement for public APIs still applies; keep it short and informative
-- Use block comments (`/* ... */`) for multi-line comments instead of consecutive `//` lines
+- Keep comments concise, concrete, and in plain language. Comment only where the code is non-trivial or needs context;
+  never restate the code.
+- No narration of history or refactors ("previously...", "after M8...") and no slice, milestone, or decision ids (`D-3`).
+- Use a block comment (`/* ... */`) for a multi-line non-KDoc comment, never consecutive `//` lines.
+- Start every KDoc on a new line after `/**`, even a one-sentence one: no `/** Sends one frame. */`.
+
+```kotlin
+/*
+ * Release the stream lock before publishing, so a slow subscriber can't block the agent.
+ */
+
+/**
+ * Sends one event to every subscriber of the task.
+ */
+```
+
+#### Public versus internal
+All public APIs have KDoc (`explicitApi()`).
+- Public KDoc documents the contract: parameters, results, exceptions (`@throws` with conditions), cancellation,
+  ownership, lifecycle, when the signature doesn't make them evident. It may be detailed. Link with `[Type]` /
+  `[Type.member]`; add an example only for complex APIs.
+- Internal and private declarations get a few short sentences: why it exists and what it does.
+- Explain an implementation detail inline, at the line it concerns, not in the KDoc above.
+- Drop what a reader wouldn't get wrong without it: restatements, "see [X]" chains, invariants stated in another KDoc.
+  If a short comment leaves the code unclear, prefer a clearer name or extraction over a longer comment.
+
+#### Properties and parameters
+- A public primary-constructor property: `@property` in the class KDoc, never a KDoc above the property.
+- A property declared in the class body: a KDoc directly above it.
+- A constructor argument that isn't a public property: `@param` in the class KDoc.
+- Tag only what name and type don't make evident. Tag text starts with a capital letter and ends with a period.
+
+#### Long comments
+Long comments must be easy to scan; never a wall of text.
+- Short paragraphs, one idea each. Put enumerations, alternatives, and case lists in bullets, not chained clauses.
+- Split a KDoc with several topics into `###` sections (`####` for subsections), each heading on its own line followed
+  by a blank KDoc line. Keep a one- or two-paragraph KDoc as plain prose.
+- A long block comment gets the same structure (paragraphs, lists); headings are optional.
+
+```kotlin
+/**
+ * Shuts the server down after letting running turns finish for [gracePeriod].
+ *
+ * ### Requests
+ *
+ * New turns are rejected at once; reads stay accepted until the grace period ends.
+ *
+ * ### Failure
+ *
+ * Turns still running after [gracePeriod] are cancelled, and their tasks keep their last persisted state.
+ */
+```
 
 ## Testing Requirements
 
