@@ -5,13 +5,14 @@ import ai.koog.a2a.server.exceptions.MessageOperationException
 import ai.koog.a2a.transport.ServerCallContext
 
 /**
- * Storage of the messages of a context, e.g. an agent's conversation memory. Agents use it through
- * [ContextMessageStorage].
+ * Storage of the messages of a context, e.g. an agent's conversation memory. Agents bind and use it through
+ * [ContextMessageStorage]; the server never reads or writes it.
  *
  * Scoping: a client can send any context id, so storages may partition the messages by the [ServerCallContext] of
  * the call the agent acts for, e.g. by an owner in [ServerCallContext.state] and by [ServerCallContext.tenant].
  *
- * Implementations must ensure concurrency safety.
+ * Implementations must ensure concurrency safety. The server serializes turns per task, not per context, so
+ * concurrent turns of one context may interleave writes, and a read followed by a replace can lose updates.
  */
 public interface MessageStorage {
     /**

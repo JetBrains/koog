@@ -32,9 +32,6 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.agent.AgentExecutor
 import ai.koog.a2a.server.exceptions.InvalidEventException
-import ai.koog.a2a.server.messages.ContextMessageStorage
-import ai.koog.a2a.server.messages.InMemoryMessageStorage
-import ai.koog.a2a.server.messages.MessageStorage
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationSender
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
@@ -83,6 +80,10 @@ import kotlin.time.Duration
  * - runs the turns of each task one at a time and delivers their events to every stream of the task;
  * - sends push notifications using [PushNotificationSender].
  *
+ * The server keeps no agent memory: [AgentExecutor]s can use [ai.koog.a2a.server.messages.MessageStorage] and
+ * [ai.koog.a2a.server.messages.ContextMessageStorage] as a simple pre-made message-storage abstraction, bound by the
+ * executor itself.
+ *
  * ### Production usage with authorization
  *
  * Extend this class to add authorization and custom validation. Use [ServerCallContext.state] to pass user-defined
@@ -102,14 +103,12 @@ import kotlin.time.Duration
  *     agentCard: AgentCard,
  *     agentCardExtended: AgentCard? = null,
  *     taskStorage: TaskStorage = InMemoryTaskStorage(),
- *     messageStorage: MessageStorage = InMemoryMessageStorage(),
  *     private val authService: AuthService,  // Your auth service
  * ) : A2AServer(
  *     agentExecutor = agentExecutor,
  *     agentCard = agentCard,
  *     agentCardExtended = agentCardExtended,
  *     taskStorage = taskStorage,
- *     messageStorage = messageStorage,
  * ) {
  *     // Helper method for common auth pattern
  *     private suspend fun authenticateAndAuthorize(
@@ -319,7 +318,6 @@ import kotlin.time.Duration
  * @param agentCard The agent card describing this agent's capabilities and metadata.
  * @param agentCardExtended The extended agent card for authenticated requests, if any.
  * @param taskStorage The storage for tasks.
- * @param messageStorage The storage for messages.
  * @param pushConfigStorage The storage for push notification configurations. Push notifications are enabled only if
  * both it and [pushSender] are set.
  * @param pushSender The push notification sender, see [pushConfigStorage].
@@ -342,7 +340,6 @@ public open class A2AServer(
     protected val agentCard: AgentCard,
     protected val agentCardExtended: AgentCard? = null,
     protected val taskStorage: TaskStorage = InMemoryTaskStorage(),
-    protected val messageStorage: MessageStorage = InMemoryMessageStorage(),
     protected val pushConfigStorage: PushNotificationConfigStorage? = null,
     protected val pushSender: PushNotificationSender? = null,
     protected val idGenerator: IdGenerator = UuidIdGenerator,
@@ -439,8 +436,8 @@ public open class A2AServer(
          * read then.
          */
         val turn = turnManager.startTurn(request, ctx, taskId, inlinePushConfig, viewDelivery) { turnRequest, task, eventProcessor ->
-            val requestContext = newRequestContext(
-                ctx = ctx,
+            val requestContext = RequestContext(
+                callContext = ctx,
                 params = turnRequest,
                 contextId = eventProcessor.contextId,
                 taskId = eventProcessor.taskId,
@@ -561,23 +558,6 @@ public open class A2AServer(
         request.message.referenceTaskIds.orEmpty().distinct().mapNotNull { id ->
             taskStorage.get(GetTaskRequest(id = id, tenant = ctx.tenant), ctx)
         }
-
-    private fun <T> newRequestContext(
-        ctx: ServerCallContext,
-        params: T,
-        contextId: String,
-        taskId: String,
-        task: Task?,
-        referencedTasks: List<Task>?,
-    ): RequestContext<T> = RequestContext(
-        callContext = ctx,
-        params = params,
-        messageStorage = ContextMessageStorage(contextId, ctx, messageStorage),
-        contextId = contextId,
-        taskId = taskId,
-        task = task,
-        referencedTasks = referencedTasks,
-    )
 
     /**
      * Handles SendMessage: starts a turn of the agent (one [AgentExecutor.execute] call) and responds by its events.
@@ -789,8 +769,8 @@ public open class A2AServer(
         val lookup = GetTaskRequest(id = request.id, historyLength = 0, tenant = ctx.tenant)
 
         return turnManager.cancelTask(lookup, ctx) { task, eventProcessor, agentJob ->
-            val requestContext = newRequestContext(
-                ctx = ctx,
+            val requestContext = RequestContext(
+                callContext = ctx,
                 params = request,
                 contextId = eventProcessor.contextId,
                 taskId = eventProcessor.taskId,
