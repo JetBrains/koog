@@ -17,49 +17,36 @@ public interface MessageStorage {
     /**
      * Saves [message] to its context.
      *
-     * @param message the message to save
-     * @param callContext the call the agent acts for
-     * @throws MessageOperationException if the message can't be saved, e.g. it has no context id
+     * @throws MessageOperationException If the message can't be saved, e.g. it has no context id.
      */
     public suspend fun save(message: Message, callContext: ServerCallContext)
 
     /**
-     * Reads the messages of a context.
-     *
-     * @param contextId the context ID
-     * @param callContext the call the agent acts for
-     * @return the messages of [contextId] visible to [callContext], in the order they were saved
+     * Returns the messages of [contextId] visible to [callContext], in the order they were saved.
      */
     public suspend fun getByContext(contextId: String, callContext: ServerCallContext): List<Message>
 
     /**
      * Deletes the messages of [contextId] visible to [callContext].
      *
-     * @param contextId the context ID
-     * @param callContext the call the agent acts for
-     * @throws MessageOperationException if the messages can't be deleted
+     * @throws MessageOperationException If the messages can't be deleted.
      */
     public suspend fun deleteByContext(contextId: String, callContext: ServerCallContext)
 
     /**
      * Replaces the messages of [contextId] visible to [callContext] with [messages].
      *
-     * @param contextId the context ID
-     * @param messages the new messages
-     * @param callContext the call the agent acts for
-     * @throws MessageOperationException if the messages can't be replaced, e.g. one has another context id
+     * @throws MessageOperationException If the messages can't be replaced, e.g. one has another context id.
      */
     public suspend fun replaceByContext(contextId: String, messages: List<Message>, callContext: ServerCallContext)
 }
 
 /**
- * Wrapper class around [MessageStorage] for interacting with a particular context.
- * Provides convenience methods and verification for context ID, and passes [callContext] to every [MessageStorage]
- * call.
+ * A view of a [MessageStorage] bound to one context: checks the context id of the messages and passes [callContext]
+ * to every [MessageStorage] call.
  *
- * @param contextId the context identifier
- * @param callContext the call the agent acts for, see [MessageStorage]
- * @param messageStorage the underlying [MessageStorage] implementation
+ * @param contextId The context the storage is bound to.
+ * @param callContext The call the agent acts for, see [MessageStorage].
  */
 public class ContextMessageStorage(
     private val contextId: String,
@@ -67,10 +54,9 @@ public class ContextMessageStorage(
     private val messageStorage: MessageStorage,
 ) {
     /**
-     * Saves a message to the storage.
+     * Saves [message] to the context.
      *
-     * @param message the message to save
-     * @see [MessageStorage.save]
+     * @throws IllegalArgumentException If the message has another context id.
      */
     public suspend fun save(message: Message) {
         require(message.contextId == contextId) {
@@ -81,29 +67,23 @@ public class ContextMessageStorage(
     }
 
     /**
-     * Retrieves all messages associated with the current context.
-     *
-     * @return the messages, in the order they were saved
-     * @see [MessageStorage.getByContext]
+     * Returns the messages of the context, in the order they were saved.
      */
     public suspend fun getAll(): List<Message> {
         return messageStorage.getByContext(contextId, callContext)
     }
 
     /**
-     * Deletes all messages associated with the current context.
-     *
-     * @see [MessageStorage.deleteByContext]
+     * Deletes the messages of the context.
      */
     public suspend fun deleteAll() {
         messageStorage.deleteByContext(contextId, callContext)
     }
 
     /**
-     * Replaces all messages associated with the current context.
+     * Replaces the messages of the context with [messages].
      *
-     * @param messages the list of messages to replace
-     * @see [MessageStorage.replaceByContext]
+     * @throws IllegalArgumentException If a message has another context id.
      */
     public suspend fun replaceAll(messages: List<Message>) {
         require(messages.all { it.contextId == contextId }) {

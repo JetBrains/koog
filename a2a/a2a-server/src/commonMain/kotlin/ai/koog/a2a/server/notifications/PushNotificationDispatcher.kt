@@ -21,18 +21,15 @@ import kotlinx.coroutines.withContext
 /**
  * Sends a push notification for every persisted task event to every push notification config of its task.
  *
- * Events are queued per task, without bound, and sent by one worker per task with pending events, in enqueue order.
- * The configs are read from [configStorage] when an event is sent, so a deleted config gets no later events and a new
- * one may also get events queued before it was created. Each event is sent to all configs concurrently, and the next
- * event of the task only after that, so every config receives the events of its task in order. Tasks don't wait for
- * each other.
+ * Events are queued per task, without bound, and sent in enqueue order by one worker per task with pending events.
+ * Each event goes to all configs concurrently, and the next one only after that, so every config receives the events
+ * of its task in order. Tasks don't wait for each other.
  *
- * Failures of [sender] are logged and skipped, without retries. Queued events are dropped when [scope] is cancelled;
- * [awaitIdle] waits until none are left instead.
+ * The configs are read from [configStorage] when an event is sent: a deleted config gets no later events, and a new
+ * one may get events queued before it was created. Failures of [sender] are logged and skipped, without retries.
+ * Queued events are dropped when [scope] is cancelled.
  *
- * @param scope the scope the workers run in
- * @param configStorage the storage of the push notification configs
- * @param sender sends a notification to a single config
+ * @param scope The scope the workers run in.
  */
 internal class PushNotificationDispatcher(
     private val scope: CoroutineScope,
@@ -43,13 +40,19 @@ internal class PushNotificationDispatcher(
         private val logger = KotlinLogging.logger {}
     }
 
-    /** A leaf lock: held only for map and queue operations, never while suspending on anything else. */
+    /**
+     * A leaf lock: held only for map and queue operations, never while suspending on anything else.
+     */
     private val lock = Mutex()
 
-    /** Pending events by task id. A key exists if and only if a worker for that task runs. */
+    /**
+     * Pending events by task id. A key exists if and only if a worker for that task runs.
+     */
     private val queues = mutableMapOf<String, ArrayDeque<TaskEvent>>()
 
-    /** The size of [queues], updated under [lock] with every change of it, for [awaitIdle]. */
+    /**
+     * The size of [queues], updated under [lock] with every change of it, for [awaitIdle].
+     */
     private val workers = MutableStateFlow(0)
 
     /**
@@ -78,7 +81,9 @@ internal class PushNotificationDispatcher(
         }
     }
 
-    /** Returns the number of tasks with a running worker. */
+    /**
+     * Returns the number of tasks with a running worker.
+     */
     internal suspend fun activeWorkers(): Int = lock.withLock { queues.size }
 
     /**
@@ -94,8 +99,10 @@ internal class PushNotificationDispatcher(
             while (true) {
                 currentCoroutineContext().ensureActive()
 
-                // The emptiness check and the removal of the key are atomic, so a concurrent enqueue either lands in
-                // this queue or starts a new worker.
+                /*
+                 * The emptiness check and the removal of the key are atomic, so a concurrent enqueue either lands in
+                 * this queue or starts a new worker.
+                 */
                 val event = lock.withLock {
                     queue.removeFirstOrNull() ?: run {
                         queues -= taskId

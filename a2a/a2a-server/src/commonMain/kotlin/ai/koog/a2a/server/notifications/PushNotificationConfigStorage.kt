@@ -25,10 +25,8 @@ public interface PushNotificationConfigStorage {
      * Serves `CreateTaskPushNotificationConfig`, and saves the config sent inline in SendMessage when its turn starts.
      * Creates the config, or replaces the task's config with the same id; the server has set the task id and the id.
      *
-     * @param config the config to save
-     * @param callContext the context of the call
-     * @return the config as stored, which [get] and [list] return unchanged
-     * @throws PushNotificationException if the config can't be saved
+     * @return The config as stored, which [get] and [list] return unchanged.
+     * @throws PushNotificationException If the config can't be saved.
      */
     public suspend fun save(
         config: TaskPushNotificationConfig,
@@ -38,9 +36,7 @@ public interface PushNotificationConfigStorage {
     /**
      * Serves `GetTaskPushNotificationConfig`.
      *
-     * @param request the config to read
-     * @param callContext the context of the call
-     * @return the config, or `null` if it doesn't exist or isn't visible to [callContext]
+     * @return The config, or `null` if it doesn't exist or isn't visible to [callContext].
      */
     public suspend fun get(
         request: GetTaskPushNotificationConfigRequest,
@@ -50,9 +46,7 @@ public interface PushNotificationConfigStorage {
     /**
      * Serves `ListTaskPushNotificationConfigs`.
      *
-     * @param request the task and the page of its configs
-     * @param callContext the context of the call
-     * @return the configs of the task visible to [callContext]
+     * @return The configs of the task visible to [callContext].
      */
     public suspend fun list(
         request: ListTaskPushNotificationConfigsRequest,
@@ -62,17 +56,14 @@ public interface PushNotificationConfigStorage {
     /**
      * Serves `DeleteTaskPushNotificationConfig`. A missing config is a no-op.
      *
-     * @param request the config to delete
-     * @param callContext the context of the call
-     * @throws PushNotificationException if the config can't be deleted
+     * @throws PushNotificationException If the config can't be deleted.
      */
     public suspend fun delete(request: DeleteTaskPushNotificationConfigRequest, callContext: ServerCallContext)
 
     /**
      * The dispatch read, not scoped.
      *
-     * @param taskId the task ID
-     * @return the configs of [taskId] saved by every caller
+     * @return The configs of [taskId] saved by every caller.
      */
     public suspend fun getAll(taskId: String): List<TaskPushNotificationConfig>
 
@@ -80,9 +71,8 @@ public interface PushNotificationConfigStorage {
      * Deletes the configs of [taskId] when a turn that saved one inline ends without creating its task. A no-op if
      * there are none.
      *
-     * @param taskId the task ID
-     * @param callContext the context of that turn; an owner-aware storage may delete only the configs saved with it
-     * @throws PushNotificationException if the configs can't be deleted
+     * @param callContext The context of that turn; an owner-aware storage may delete only the configs saved with it.
+     * @throws PushNotificationException If the configs can't be deleted.
      */
     public suspend fun deleteAll(taskId: String, callContext: ServerCallContext)
 }

@@ -25,10 +25,12 @@ import kotlin.time.Instant
  *
  * The [ServerCallContext] and the requests' tenant are ignored: all tasks are visible to every caller.
  *
- * [list] ordering: by status timestamp, newest first; tasks without one go last; ties are broken by task id in
- * descending order (compared as strings), so the order is total. The page token holds the sort key of the last task
- * of the previous page, so adding or removing tasks between calls doesn't shift the pages. A status update changes a
- * task's sort key, though, so a task updated between calls may move across the cursor and be skipped or repeated.
+ * [list] orders the tasks by status timestamp, newest first; tasks without one go last, and ties are broken by task id
+ * in descending order (compared as strings), so the order is total.
+ *
+ * The page token holds the sort key of the last task of the previous page, so adding or removing tasks between calls
+ * doesn't shift the pages. A status update changes a task's sort key, though, so a task updated between calls may move
+ * across the cursor and be skipped or repeated.
  */
 @OptIn(InternalA2AApi::class)
 public class InMemoryTaskStorage : TaskStorage {
@@ -175,7 +177,9 @@ public class InMemoryTaskStorage : TaskStorage {
     private companion object {
         const val DEFAULT_PAGE_SIZE = 50
 
-        /** Newest status timestamp first; tasks without one go last; ties are broken by descending task id. */
+        /**
+         * Newest status timestamp first; tasks without one go last; ties are broken by descending task id.
+         */
         val TASK_ORDER: Comparator<Task> = Comparator { a, b ->
             val timestampA = a.status.timestamp
             val timestampB = b.status.timestamp

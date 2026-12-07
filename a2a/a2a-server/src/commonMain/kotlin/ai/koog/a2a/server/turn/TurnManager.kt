@@ -66,7 +66,7 @@ import kotlin.time.Duration
  * Manages the turns ([Turn]s) of tasks and the per-task event streams that connect the agent to every stream of a
  * task.
  *
- * ## Turns and task streams
+ * ### Turns and task streams
  *
  * - A **turn** is one [ai.koog.a2a.server.agent.AgentExecutor.execute] call, started with [startTurn] and represented
  *   by a [Turn]. Its [Turn.events] only cover that turn.
@@ -75,12 +75,13 @@ import kotlin.time.Duration
  *   has a running turn, a [withTaskProcessor] block, or a subscriber, and is recreated from [TaskStorage] when
  *   needed, so idle tasks (e.g. waiting for input) hold no memory.
  *
- * ## Locking
+ * ### Locking
  *
  * - The per-task **turn slot** serializes turns: [startTurn] waits until the previous turn of the same task has ended
  *   (including its teardown), so turns of a task never overlap and start in the order their [startTurn] calls began to
- *   wait. The slot is held from the moment a turn is admitted until the turn has ended. Waiting for it holds no other
- *   lock, and a caller cancelled while waiting just leaves the queue. Only [startTurn] takes it.
+ *   wait. The slot is held from the moment [startTurn] acquires it until the turn has ended, or released at once if
+ *   the turn doesn't start. Waiting for it holds no other lock, and a caller cancelled while waiting just leaves the
+ *   queue. Only [startTurn] takes it.
  * - The **stream lock** is internal: each task stream persists an event, delivers it to every stream of the task, and
  *   updates its subscriber set under one per-task lock. This gives all streams of a task the same events in the same
  *   order, and makes [subscribe]'s snapshot and registration atomic.
@@ -89,98 +90,108 @@ import kotlin.time.Duration
  *   turn, and then no turn starts until the block is done. [startTurn] reads and checks a continued task under the
  *   gate, so a block that left the task in a terminal state makes the turn fail.
  *
- * Lock order: the turn slot, then the turn gate, then either the registry lock or the stream lock. The slot is never
- * acquired while holding another lock. [withTaskProcessor] and [subscribe] don't take it: a [startTurn] holding or
- * waiting for it may be waiting for the very turn a [withTaskProcessor] block (e.g. [cancelTask]) must end, and a turn
- * can't end without the gate. The registry lock and the stream lock are never nested: the registry lock is held only
- * for short non-suspending bookkeeping and never while acquiring a stream lock, so a stalled task can't block other
- * tasks. The stream lock may be followed by the push queue lock, a leaf lock held only for queue bookkeeping.
+ * #### Lock order
  *
- * The processor's lock, which serializes its sends, sits between the gate and the stream lock: a [withTaskProcessor]
- * block sending through a processor takes the gate, then the processor's lock, then the stream lock, and the agent
- * takes the processor's lock, then the stream lock, without the gate. Nothing takes the gate while holding the
- * processor's lock. The internal lock of the slots' [KeyedMutex] is a leaf lock shared by all tasks.
+ * The turn slot, then the turn gate, then either the registry lock or the stream lock:
+ * - The slot is never acquired while holding another lock. [withTaskProcessor] and [subscribe] don't take it: a
+ *   [startTurn] holding or waiting for it may be waiting for the very turn a [withTaskProcessor] block (e.g.
+ *   [cancelTask]) must end, and a turn can't end without the gate.
+ * - The registry lock and the stream lock are never nested: the registry lock is held only for short non-suspending
+ *   bookkeeping and never while acquiring a stream lock, so a stalled task can't block other tasks.
+ * - The processor's lock, which serializes its sends, sits between the gate and the stream lock: a
+ *   [withTaskProcessor] block sending through a processor takes the gate, then the processor's lock, then the stream
+ *   lock, and the agent takes the processor's lock, then the stream lock, without the gate. Nothing takes the gate
+ *   while holding the processor's lock.
+ * - The stream lock may be followed by the push queue lock, a leaf lock held only for queue bookkeeping. The internal
+ *   lock of the slots' [KeyedMutex] is a leaf lock shared by all tasks.
  *
- * Storage I/O happens under the gate: task reads and writes of the task stream, the task reads of [startTurn] and
- * [withTaskProcessor], and the save of a turn's inline push notification config in [startTurn]. A slow storage delays
- * only turns and [withTaskProcessor] blocks of the same task.
+ * #### Storage I/O
  *
- * ## Shutdown
+ * Storage I/O is never made under a lock shared by tasks: the task stream reads and writes the task under its stream
+ * lock, and [startTurn] and [withTaskProcessor] read the task (and [startTurn] saves a turn's inline push notification
+ * config) under the gate. A slow storage delays only turns, [subscribe] calls, and [withTaskProcessor] blocks of the
+ * same task.
+ *
+ * ### Shutdown
  *
  * [shutdownGracefully] switches the server to [LifecycleState.DRAINING] under the registry lock. That switch is
- * decisive: [startTurn] checks the state under that lock right before the turn's side effects (saving the inline push
- * notification config, launching the agent) and counts the turn as admitted there, so no turn is admitted after it, and
- * the drain waits until the admitted count drops to zero, which then is final. The count includes turns not yet in
- * [getTurn] (still being started), and a turn leaves it only when its monitor has fully ended. Then the drain waits for
- * the push queue to be empty, and ends with [shutdown], as does the deadline. [subscribe] streams aren't waited for:
- * they stay open during the drain and are ended by [shutdown].
+ * decisive:
+ * - [startTurn] checks the state under that lock right before the turn's side effects (saving the inline push
+ *   notification config, launching the agent) and counts the turn as admitted there, so no turn is admitted after it;
+ * - the drain waits until the admitted count drops to zero, which then is final. The count includes turns not yet in
+ *   [getTurn] (still being started), and a turn leaves it only when its monitor has fully ended.
+ *
+ * Then the drain waits for the push queue to be empty, and ends with [shutdown], as does the deadline. [subscribe]
+ * streams aren't waited for: they stay open during the drain and are ended by [shutdown].
  *
  * [shutdown] switches the server to [LifecycleState.SHUT_DOWN], ends every open turn view and [subscribe] channel with
  * [ServerShutdownException], and then cancels every job launched here. It doesn't take any lock: a [startTurn] that
  * passed its check just before may still start, in the cancelled scope, so its agent never runs, and its view is
- * ended too. If the drain has completed, the channels are closed, so their readers still get the queued events first;
- * otherwise (at the deadline, or a direct [shutdown]) they are cancelled, dropping the queued events. A channel ended
- * by its task stream before (terminal event, end of turn, eviction) keeps its queued events either way.
+ * ended too. How a channel ends:
+ * - if the drain has completed, it is closed, so its reader still gets the queued events first;
+ * - otherwise (at the deadline, or a direct [shutdown]), it is cancelled, dropping the queued events;
+ * - a channel ended by its task stream before (terminal event, end of turn, eviction) keeps its queued events either
+ *   way.
  *
- * The channels are ended first, without the stream lock, so no delivery waits for a stalled collector any more,
- * not even the non-cancellable delivery of a failed turn's FAILED update. Each channel is registered with
- * [shutdownSignal] (a lock-free handler list) when it is opened, and unregistered when it is done. Shutdown is thus
- * bounded, except for non-cancellable storage I/O (persisting an event, saving an inline push notification config) and
- * the [ai.koog.a2a.server.agent.AgentExecutor.cancel] of a running CancelTask, which holds the task's gate: a turn of
- * that task can't end until they return.
+ * The channels are ended first, without the stream lock, so no delivery waits for a stalled collector any more, not
+ * even the non-cancellable delivery of a failed turn's FAILED update. Each channel is registered with [shutdownSignal]
+ * (a lock-free handler list) when it is opened, and unregistered when it is done.
  *
- * ## Delivery
+ * Shutdown is thus bounded, except for the following, which a turn of the task can't end before:
+ * - non-cancellable storage I/O (persisting an event, saving an inline push notification config);
+ * - the [ai.koog.a2a.server.agent.AgentExecutor.cancel] of a running CancelTask, which holds the task's gate.
+ *
+ * ### Delivery
  *
  * The agent's `sendTaskEvent`/`sendMessage` returns once the event is persisted and queued for every stream of the
- * task (the requester's [Turn.events], every [subscribe] flow), each queued as its [StreamDeliveryConfig] says:
- * [subscribe] flows and, by default, turn views as [streamDelivery], a turn view as its [startTurn] call says. A full
- * [StreamDeliveryConfig.Suspend] queue makes the publisher wait for its collector, so a slow collector slows the agent
- * and the other collectors of that task, and operations needing its stream lock ([subscribe], [startTurn], turn end,
- * [withTaskProcessor] publishing) wait behind it. A full [StreamDeliveryConfig.Evict] queue is waited for at most its
- * timeout, then that flow fails with an [A2AInternalErrorException] after its queued events; the turn and the other
- * flows go on. Other tasks, [getTurn], and [activeTurns] never wait.
+ * task: the requester's [Turn.events] and every [subscribe] flow. [subscribe] flows are queued as [streamDelivery]
+ * says, a turn view as its [startTurn] call says (by default as [streamDelivery]). When a queue is full:
+ * - [StreamDeliveryConfig.Suspend] makes the publisher wait for its collector, so a slow collector slows the agent and
+ *   the other collectors of that task, and operations needing its stream lock ([subscribe], [startTurn], turn end,
+ *   [withTaskProcessor] publishing) wait behind it;
+ * - [StreamDeliveryConfig.Evict] is waited for at most its timeout, then that flow fails with an
+ *   [A2AInternalErrorException] after its queued events; the turn and the other flows go on.
+ *
+ * Other tasks, [getTurn], and [activeTurns] never wait.
  *
  * A cancelled collector (e.g. the client went away) stops being a delivery target immediately: the delivery waiting
  * for it fails, the collector is dropped, and the agent and the other collectors go on.
  *
- * ## History
+ * ### History
  *
- * The user message of a turn is persisted into [ai.koog.a2a.model.Task.history] by the task stream, deduplicated by
- * [ai.koog.a2a.model.Message.messageId], with its task id and context id set to those of the task:
+ * The user message of a turn is persisted into [Task.history] by the task stream, deduplicated by [Message.messageId],
+ * with its task id and context id set to those of the task:
  * - for a follow-up, lazily, right before the first status or artifact update the agent sends in the turn: the task's
- *   current status message is moved into the history, the user message is appended, and the status message is cleared.
- *   If the agent sends no such event, the user message is not persisted;
- * - for a new task, when the agent sends the initial [ai.koog.a2a.model.Task].
+ *   current status message is moved into the history, the user message is appended, and the status message is
+ *   cleared. If the agent sends no such event, the user message is not persisted;
+ * - for a new task, when the agent sends the initial [Task].
  *
- * An agent's [ai.koog.a2a.model.Task] event for an existing task is ignored.
+ * An agent's [Task] event for an existing task is ignored.
  *
- * ## Push notifications
+ * ### Push notifications
  *
- * If [pushConfigStorage] and [pushSender] are configured, every [TaskEvent] persisted to a task
- * (by the agent, or by the server, e.g. a failed or canceled status) is sent as a push notification to every push
- * notification config of the task. [ai.koog.a2a.model.Message] replies, ignored [ai.koog.a2a.model.Task] events, and
- * user messages added to the history are not pushed.
+ * If [pushConfigStorage] and [pushSender] are configured, every [TaskEvent] persisted to a task (by the agent, or by
+ * the server, e.g. a failed or canceled status) is sent as a push notification to every push notification config of
+ * the task. [Message] replies, ignored [Task] events, and user messages added to the history are not pushed.
  *
  * Push notifications are queued when the event is persisted and sent in the background, holding no lock, so a slow
- * webhook never delays the agent, the streams, or other tasks. The configs are read when an event is sent. Every config
- * receives the events of its task in storage order. Failed sends are logged and not retried. [shutdownGracefully] waits
- * for the pending notifications; they are dropped on [shutdown] or when [coroutineScope] is cancelled.
+ * webhook never delays the agent, the streams, or other tasks. The configs are read when an event is sent. Every
+ * config receives the events of its task in storage order. Failed sends are logged and not retried.
+ * [shutdownGracefully] waits for the pending notifications; they are dropped on [shutdown] or when [coroutineScope] is
+ * cancelled.
  *
  * @param coroutineScope The scope in which agent jobs, turn monitoring jobs, and push notification jobs are launched.
  * They run under a child [SupervisorJob] of its job, so a failing agent doesn't cancel the scope or other jobs, even if
  * the scope isn't a supervisor. [shutdown] cancels only that child. Cancelling the scope cancels them all and counts as
  * a shutdown, see [lifecycleState].
- * @param taskStorage The storage for tasks.
- * @param pushConfigStorage The storage for push notification configurations.
- * @param pushSender The push notification sender.
  * @param idGenerator The generator of the context id of a turn that has none, and of ids of messages created by the
- * server, e.g. the generic status message of a task marked as failed. Defaults to [UuidIdGenerator].
+ * server, e.g. the generic status message of a task marked as failed.
  * @param failureMessage Builds the status message of a task marked as failed when its turn fails, see
  * [ai.koog.a2a.server.A2AServer.failureMessage]. Called by the turn's monitor with no lock held and cancellably, before
  * the turn ends, with the task id, the turn's context id, and the agent's exception. If it throws or is cancelled, the
- * generic message is used. Defaults to the generic message.
+ * generic message is used.
  * @param streamDelivery How events are queued for [subscribe] flows, and for turn views unless [startTurn] says
- * otherwise, see "Delivery" above. Defaults to [StreamDeliveryConfig.Evict] with its defaults.
+ * otherwise.
  */
 internal class TurnManager(
     coroutineScope: CoroutineScope,
@@ -193,33 +204,40 @@ internal class TurnManager(
     private val streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
 ) {
     /*
-     Design rule: methods take data, not caller callbacks that run under this class's locks (the slot, the gate, the
-     stream lock). Such callbacks carry hidden locking rules (e.g. calling back into the turn layer deadlocks) and make
-     the error and cleanup order part of the contract; callbacks run outside our locks are fine. The only lambdas are the
-     agent block, which runs in the agent job under no lock, the withTaskProcessor block and the executor cancel of
-     cancelTask, which by design run under the gate, and failureMessage, which runs under no lock and whose result is
-     passed on as data.
+     * Design rule: methods take data, not caller callbacks that run under this class's locks (the slot, the gate, the
+     * stream lock). Such callbacks carry hidden locking rules (e.g. calling back into the turn layer deadlocks) and
+     * make the error and cleanup order part of the contract; callbacks run outside our locks are fine.
+     *
+     * The only lambdas are:
+     * - the agent block, which runs in the agent job under no lock;
+     * - the withTaskProcessor block and the executor cancel of cancelTask, which by design run under the gate;
+     * - failureMessage, which runs under no lock and whose result is passed on as data.
      */
 
     private companion object {
         private val logger = KotlinLogging.logger {}
     }
 
-    /** The parent of all jobs launched here, isolating their failures from each other and from `coroutineScope`. */
+    /**
+     * The parent of all jobs launched here, isolating their failures from each other and from `coroutineScope`.
+     */
     private val supervisor = SupervisorJob(coroutineScope.coroutineContext[Job])
 
     private val scope: CoroutineScope = CoroutineScope(coroutineScope.coroutineContext + supervisor)
 
     /**
-     * Cancelled by [shutdown], or with [supervisor] when `coroutineScope` is cancelled; its cancellation is the switch to
-     * [LifecycleState.SHUT_DOWN], see [lifecycleState]. Cancelled with [DrainCompleted] by [shutdownGracefully] once the
-     * drain has completed. Its completion handlers end the open turn views and [subscribe] channels, see
-     * [endOnShutdown]. The first child of [supervisor], so even a
-     * cancellation from outside reaches it before any agent job.
+     * Its cancellation is the switch to [LifecycleState.SHUT_DOWN]. Cancelled:
+     * - by [shutdown], or with [supervisor] when `coroutineScope` is cancelled;
+     * - with [DrainCompleted] by [shutdownGracefully] once the drain has completed.
+     *
+     * Its completion handlers end the open turn views and [subscribe] channels. The first child of [supervisor], so
+     * even a cancellation from outside reaches it before any agent job.
      */
     private val shutdownSignal = Job(supervisor)
 
-    /** Set by [shutdownGracefully] under the registry lock, read without a lock, see "Shutdown" above. */
+    /**
+     * Set by [shutdownGracefully] under the registry lock, read without a lock, see "Shutdown" above.
+     */
     @Volatile
     private var isDraining = false
 
@@ -255,7 +273,9 @@ internal class TurnManager(
     private val turnSlots = KeyedMutex<String>()
 
     private class StreamEntry(val stream: TaskEventStream) {
-        /** Number of turns, [withTaskProcessor] blocks, and subscribers using the stream. */
+        /**
+         * Number of turns, [withTaskProcessor] blocks, and subscribers using the stream.
+         */
         var holders: Int = 0
     }
 
@@ -282,7 +302,9 @@ internal class TurnManager(
 
         private var rejection: Exception? = null
 
-        /** Read by [endsFailed] without the processor's lock. */
+        /**
+         * Read by [endsFailed] without the processor's lock.
+         */
         @Volatile
         private var isEventPublished = false
 
@@ -314,52 +336,61 @@ internal class TurnManager(
      * bound to the task stream.
      *
      * First waits until the previous turn of the task, if any, has ended; turns of a task waiting here start in the
-     * order they began to wait, see "Locking" above. Cancelling the caller while it waits starts nothing.
+     * order they began to wait. Cancelling the caller while it waits starts nothing. The returned [Turn.events] is
+     * registered before [block] starts, so it receives every event of the turn.
      *
-     * The returned [Turn.events] is registered before [block] starts, so it receives every event of the turn.
-     * If the turn continues an existing task ([request]'s [ai.koog.a2a.model.Message.taskId] is set):
+     * ### Continued task
+     *
+     * If [request]'s [Message.taskId] is set:
      * - the task is read with [TaskStorage.get] (with [ctx] and its tenant) and checked, under the turn gate,
      *   so no event of the task is persisted between that read and the turn's first event;
      * - [block] receives the task as read (full history, all artifacts), and the turn keeps it as its task snapshot,
      *   with the history limited to the request's [ai.koog.a2a.model.SendMessageConfiguration.historyLength];
      * - the processor starts in task mode, see [TurnEventProcessor];
-     * - the request's user message is persisted when the agent sends its first status or artifact update, see
-     *   "History" above.
+     * - the request's user message is persisted when the agent sends its first status or artifact update.
      *
      * The turn's context id is the continued task's, else the message's, else one generated with
      * [IdGenerator.generateContextId] (called only then).
      *
-     * The turn is rejected, starting nothing, if the server isn't [LifecycleState.RUNNING], checked under the registry
-     * lock after the slot and the gate are acquired, so it also rejects a turn that waited for the previous one. Once
-     * past that check, the turn is admitted: [shutdownGracefully] waits for it.
+     * ### Admission
+     *
+     * The turn is rejected, starting nothing, if the server isn't [LifecycleState.RUNNING]. This is checked under the
+     * registry lock after the slot and the gate are acquired, so it also rejects a turn that waited for the previous
+     * one. Once past that check, the turn is admitted: [shutdownGracefully] waits for it.
+     *
+     * ### Inline push notification config
      *
      * [inlinePushConfig] is saved to [pushConfigStorage] once the turn is sure to start (after the checks), and before
-     * [block] starts, so the turn's first task event is pushed to it. If the turn doesn't start, it isn't saved. If the
-     * turn creates no task (it is for a new task and no task is stored when the turn ends, e.g. the agent replied with
-     * a [ai.koog.a2a.model.Message] or never ran because the server was shut down meanwhile), every push notification
-     * config of the task is deleted when the turn ends.
+     * [block] starts, so the turn's first task event is pushed to it. If the turn doesn't start, it isn't saved.
      *
-     * When [block] completes: if it failed (other than by cancellation) and the task exists in a non-terminal state,
-     * the task is marked [ai.koog.a2a.model.TaskState.TASK_STATE_FAILED], with the status message from
-     * `failureMessage`, and every stream of the task receives that update, except [Turn.events] if the failure is the
-     * rejection of one of the agent's events. An
-     * [ai.koog.a2a.exceptions.A2AException] thrown before the turn published any event leaves the task unchanged
-     * instead. Then the processor is closed, [Turn.events] completes, and the turn is removed.
+     * If the turn creates no task, every push notification config of the task is deleted when the turn ends. That is
+     * when the turn is for a new task and no task is stored when it ends, e.g. the agent replied with a [Message] or
+     * never ran because the server was shut down meanwhile.
      *
-     * @param request The SendMessage request of the turn.
+     * ### End of the turn
+     *
+     * When [block] completes:
+     * - if it failed (other than by cancellation) and the task exists in a non-terminal state, the task is marked
+     *   [TaskState.TASK_STATE_FAILED], with the status message from `failureMessage`, and every stream of the task
+     *   receives that update, except [Turn.events] if the failure is the rejection of one of the agent's events;
+     * - an [ai.koog.a2a.exceptions.A2AException] thrown before the turn published any event leaves the task unchanged
+     *   instead.
+     *
+     * Then the processor is closed, [Turn.events] completes, and the turn is removed.
+     *
      * @param ctx The context of the call, used to read a continued task and to save [inlinePushConfig].
-     * @param taskId The id of the turn's task: [request]'s [ai.koog.a2a.model.Message.taskId] if set, else the id
-     * of the task the turn may create.
+     * @param taskId The id of the turn's task: [request]'s [Message.taskId] if set, else the id of the task the turn
+     * may create.
      * @param inlinePushConfig The resolved and validated push notification config of the turn's task to save, if any;
      * ignored without [pushConfigStorage].
-     * @param viewDelivery How events are queued for [Turn.events], see "Delivery" above. Defaults to `streamDelivery`.
+     * @param viewDelivery How events are queued for [Turn.events].
      * @param block The agent logic of the turn. Receives the continued task, or `null` for a new task, and the
      * processor, whose [TurnEventProcessor.contextId] and [TurnEventProcessor.taskId] are those of the turn.
-     * @return The started turn.
-     * @throws A2ATaskNotFoundException if the continued task doesn't exist (or isn't visible to the caller).
-     * @throws A2AInvalidParamsException if the message's context id differs from the continued task's.
-     * @throws A2AUnsupportedOperationException if the continued task is in a terminal state.
-     * @throws A2AInternalErrorException if the server is shutting down or shut down, see [LifecycleState.checkAccepting].
+     * @throws A2ATaskNotFoundException If the continued task doesn't exist (or isn't visible to the caller).
+     * @throws A2AInvalidParamsException If the message's context id differs from the continued task's.
+     * @throws A2AUnsupportedOperationException If the continued task is in a terminal state.
+     * @throws A2AInternalErrorException If the server is shutting down or shut down, see
+     * [LifecycleState.checkAccepting].
      */
     suspend fun startTurn(
         request: SendMessageRequest,
@@ -391,11 +422,13 @@ internal class TurnManager(
 
             try {
                 /*
-                 Under the gate no withTaskProcessor block runs, and holding the slot no other turn of the task runs, so
-                 nothing publishes to the task until this turn's agent does: the task read here is the snapshot as of
-                 right before the turn's first event. The turn becomes visible only after its view is registered, so a
-                 block either finds the turn with its view in place or runs entirely before this read. The registry lock
-                 isn't held in openTurnView, which waits for the stream lock.
+                 * Under the gate no withTaskProcessor block runs, and holding the slot no other turn of the task runs,
+                 * so nothing publishes to the task until this turn's agent does: the task read here is the snapshot as
+                 * of right before the turn's first event.
+                 *
+                 * The turn becomes visible only after its view is registered, so a block either finds the turn with
+                 * its view in place or runs entirely before this read. The registry lock isn't held in openTurnView,
+                 * which waits for the stream lock.
                  */
                 return stream.processorGate.withLock {
                     val task = if (isFollowUp) getFollowUpTask(request, ctx, taskId) else null
@@ -433,10 +466,12 @@ internal class TurnManager(
                         val agentJob = scope.async { runAgent(processor) { block(task, it) } }
 
                         /*
-                         Ends the turn under the gate, which is held until the turn is registered below, so it can be
-                         launched before that. ATOMIC: if the scope is already cancelled (server shutdown), the agent job
-                         never runs, but the monitor still does and ends the turn, so the view completes, join() doesn't
-                         hang, and the slot is released.
+                         * Ends the turn under the gate, which is held until the turn is registered below, so it can be
+                         * launched before that.
+                         *
+                         * ATOMIC: if the scope is already cancelled (server shutdown), the agent job never runs, but
+                         * the monitor still does and ends the turn, so the view completes, join() doesn't hang, and the
+                         * slot is released.
                          */
                         @OptIn(DelicateCoroutinesApi::class)
                         val monitor = scope.launch(start = CoroutineStart.ATOMIC) {
@@ -498,9 +533,9 @@ internal class TurnManager(
     /**
      * Reads the task continued by [request] for [startTurn] and checks that it can take a new turn.
      *
-     * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller).
-     * @throws A2AInvalidParamsException if the message's context id differs from the task's.
-     * @throws A2AUnsupportedOperationException if the task is in a terminal state.
+     * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller).
+     * @throws A2AInvalidParamsException If the message's context id differs from the task's.
+     * @throws A2AUnsupportedOperationException If the task is in a terminal state.
      */
     private suspend fun getFollowUpTask(request: SendMessageRequest, ctx: ServerCallContext, taskId: String): Task {
         val messageContextId = request.message.contextId
@@ -539,11 +574,10 @@ internal class TurnManager(
     /**
      * Waits for the turn's agent job to complete, ends the turn, and cleans up.
      *
-     * @param ctx the context of the turn's request, used for the storage calls that end the turn.
-     * @param viewShutdownHandle the registration of the turn's view with [shutdownSignal], disposed once the view is
+     * @param ctx The context of the turn's request, used for the storage calls that end the turn.
+     * @param viewShutdownHandle The registration of the turn's view with [shutdownSignal], disposed once the view is
      * closed.
-     * @param deletesPushConfigsIfTaskAbsent whether the turn saved an inline push config for a task it was to create,
-     * see [startTurn].
+     * @param deletesPushConfigsIfTaskAbsent Whether the turn saved an inline push config for a task it was to create.
      */
     private suspend fun monitorTurn(
         agentJob: Deferred<Unit>,
@@ -579,10 +613,13 @@ internal class TurnManager(
             withContext(NonCancellable) {
                 try {
                     /*
-                     Waits for any withTaskProcessor block still publishing through this turn's processor; the agent job
-                     has completed, so no supported send is in flight. Then closes the processor, decides the outcome
-                     before the view can complete, closes the view (endTurn closes it even if it fails) and removes the
-                     turn. Removal under the gate means a block never gets the closed processor of an ended turn.
+                     * Waits for any withTaskProcessor block still publishing through this turn's processor; the agent
+                     * job has completed, so no supported send is in flight. Then:
+                     * - closes the processor;
+                     * - decides the outcome before the view can complete;
+                     * - closes the view (endTurn closes it even if it fails);
+                     * - removes the turn. Removal under the gate means a block never gets the closed processor of an
+                     *   ended turn.
                      */
                     stream.processorGate.withLock {
                         processor.close()
@@ -648,18 +685,20 @@ internal class TurnManager(
      *
      * The first event is the task as returned by [TaskStorage.get] (full history and artifacts), followed by every
      * later event of the task across turns. The snapshot is read and the subscription is registered atomically, so no
-     * event is missed or repeated. The flow completes when the task reaches a terminal state. On [shutdown] (also once
-     * `coroutineScope` is cancelled), it fails with [ServerShutdownException] instead, unless the terminal event was
-     * delivered to it already. Events are queued for it as `streamDelivery` says; if it is evicted, it fails with an
-     * [A2AInternalErrorException] after the queued events.
+     * event is missed or repeated.
+     *
+     * The flow completes when the task reaches a terminal state. Events are queued for it as `streamDelivery` says. It
+     * fails instead:
+     * - with [ServerShutdownException] on [shutdown] (also once `coroutineScope` is cancelled), unless the terminal
+     *   event was delivered to it already;
+     * - with an [A2AInternalErrorException] after the queued events, if it is evicted.
      *
      * Other errors are thrown on collection, before the first event.
      *
-     * @param request The SubscribeToTask request.
      * @param ctx The context of the call, passed to [TaskStorage.get] to scope the lookup.
      * @return A cold flow; each collection is a separate subscription.
-     * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller).
-     * @throws A2AUnsupportedOperationException if the task is already in a terminal state.
+     * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller).
+     * @throws A2AUnsupportedOperationException If the task is already in a terminal state.
      */
     fun subscribe(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> = flow {
         val stream = acquire(request.id)
@@ -696,33 +735,35 @@ internal class TurnManager(
      * a task.
      *
      * The task is first read with [TaskStorage.get] ([lookup], [ctx]) under the turn gate and passed to [block]. No turn
-     * starts or ends between that read and the end of [block] (a running agent may still change the task).
-     *
-     * If a turn of the task is running, [block] receives that turn's processor and agent job, and the turn can't finish
-     * until [block] returns, so everything [block] publishes reaches the turn's requester as well. Otherwise, [block]
-     * receives a new processor and `null`; the processor is closed when [block] returns (later events are rejected with
-     * [ai.koog.a2a.server.exceptions.TurnNotActiveException]). Either way, published events reach every [subscribe]
-     * stream of the task. The turn's processor persists events with the turn's context, a new one with [ctx].
-     *
-     * [block] also receives `publish`, which persists (with [ctx]) and delivers a [TaskEvent] originated by the server
-     * (e.g. the forced cancellation) straight to the task stream, bypassing the processor: it isn't validated against
-     * the turn, doesn't close the processor, and doesn't persist the running turn's pending user message (see
-     * "History" above).
-     * It must not be called after [block] returns.
-     *
-     * No turn of the task starts while [block] runs: a starting turn waits, and is rejected if [block] left the task
-     * terminal, see [startTurn].
+     * starts or ends between that read and the end of [block], though a running agent may still change the task: a
+     * starting turn waits, and is rejected if [block] left the task terminal, see [startTurn].
      *
      * [block] may cancel and join the agent job, but must not wait for the turn to end (e.g. [Turn.join]) or for a turn
      * to start, since neither can happen while [block] runs.
+     *
+     * ### Processor
+     *
+     * - If a turn of the task is running, [block] receives that turn's processor and agent job, and the turn can't
+     *   finish until [block] returns, so everything [block] publishes reaches the turn's requester as well. The
+     *   processor persists events with the turn's context.
+     * - Otherwise, [block] receives a new processor and `null`. The processor persists events with [ctx], and is closed
+     *   when [block] returns: later events are rejected with [TurnNotActiveException].
+     *
+     * Either way, published events reach every [subscribe] stream of the task.
+     *
+     * ### Publishing directly
+     *
+     * [block] also receives `publish`, which persists (with [ctx]) and delivers a [TaskEvent] originated by the server
+     * (e.g. the forced cancellation) straight to the task stream, bypassing the processor: it isn't validated against
+     * the turn, doesn't close the processor, and doesn't persist the running turn's pending user message. It must not
+     * be called after [block] returns.
      *
      * @param lookup The task to read, with the history and artifacts [block] needs. The task's context id is used for
      * the new processor when no turn is running.
      * @param ctx The context of the call, passed to [TaskStorage.get] to scope the lookup, and to the storage calls of
      * `publish` and of a new processor.
-     * @param block The action to run.
      * @return The result of [block].
-     * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller), before [block] or
+     * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller), before [block] or
      * the processor exist.
      */
     suspend fun <T> withTaskProcessor(
@@ -773,9 +814,11 @@ internal class TurnManager(
     }
 
     /**
-     * Cancels the task [lookup] identifies (CancelTask), in a [withTaskProcessor] block: the running turn, if any, can't
-     * end and no turn can start until this returns, and a turn waiting to start is rejected if the task ends up
-     * canceled. It doesn't take the turn slot, since the running turn may be the one being cancelled.
+     * Cancels the task [lookup] identifies (CancelTask), in a [withTaskProcessor] block.
+     *
+     * The running turn, if any, can't end and no turn can start until this returns, and a turn waiting to start is
+     * rejected if the task ends up canceled. It doesn't take the turn slot, since the running turn may be the one being
+     * cancelled.
      *
      * Calls [executorCancel] with the task as read, the processor and the running agent job, if any. If the task is
      * still not terminal after that, cancels and joins the agent job and publishes a CANCELED status update (without a
@@ -785,10 +828,10 @@ internal class TurnManager(
      * @param ctx The context of the call, used for the reads and the forced cancellation.
      * @param executorCancel Calls [ai.koog.a2a.server.agent.AgentExecutor.cancel], under the turn gate.
      * @return The canceled task as stored.
-     * @throws A2ATaskNotFoundException if the task doesn't exist (or isn't visible to the caller).
-     * @throws A2ATaskNotCancelableException if the task is terminal already, or ends up in a terminal state other than
+     * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller).
+     * @throws A2ATaskNotCancelableException If the task is terminal already, or ends up in a terminal state other than
      * CANCELED.
-     * @throws TurnNotActiveException if [executorCancel] sent through a processor closed meanwhile and the task isn't
+     * @throws TurnNotActiveException If [executorCancel] sent through a processor closed meanwhile and the task isn't
      * terminal.
      */
     suspend fun cancelTask(
@@ -860,11 +903,14 @@ internal class TurnManager(
      * 3. then, or at the deadline, whichever comes first, shuts down as [shutdown] does, which also ends the
      *    [subscribe] streams; if the drain has completed, they get their queued events first, see "Shutdown" above.
      *
-     * Returns once the server is [LifecycleState.SHUT_DOWN], also when that happens otherwise meanwhile: by [shutdown],
-     * by another call of this function whose deadline comes earlier or whose drain completes, or when `coroutineScope`
-     * is cancelled. So concurrent calls return together, at the earliest deadline at the latest. If the caller is
-     * cancelled while waiting, shuts down at once, then rethrows the [CancellationException]. A non-positive
-     * [gracePeriod] shuts down at once.
+     * Returns once the server is [LifecycleState.SHUT_DOWN], also when that happens otherwise meanwhile:
+     * - by [shutdown];
+     * - by another call of this function whose deadline comes earlier or whose drain completes;
+     * - when `coroutineScope` is cancelled.
+     *
+     * So concurrent calls return together, at the earliest deadline at the latest. If the caller is cancelled while
+     * waiting, shuts down at once, then rethrows the [CancellationException]. A non-positive [gracePeriod] shuts down
+     * at once.
      *
      * The wait for the push notifications also covers those queued meanwhile, e.g. by a CancelTask; one queued after
      * the drain completed is dropped by the shutdown.
@@ -880,8 +926,10 @@ internal class TurnManager(
                     val drain = async { awaitDrained() }
                     select {
                         drain.onAwait { true }
-                        // Shut down meanwhile: the admitted turns may never be counted out, e.g. after the scope's
-                        // cancellation they can still be waiting for storage I/O.
+                        /*
+                         * Shut down meanwhile: the admitted turns may never be counted out, e.g. after the scope's
+                         * cancellation they can still be waiting for storage I/O.
+                         */
                         shutdownSignal.onJoin { false }
                     }.also { drain.cancel() }
                 }
@@ -894,7 +942,9 @@ internal class TurnManager(
         }
     }
 
-    /** Waits for the admitted turns, then for the push notifications, see [shutdownGracefully]. */
+    /**
+     * Waits for the admitted turns, then for the push notifications.
+     */
     private suspend fun awaitDrained() {
         // Final once zero: no turn is admitted while draining.
         admittedTurns.first { it == 0 }
@@ -905,14 +955,14 @@ internal class TurnManager(
      * Shuts down immediately, in this order:
      * 1. switches to [LifecycleState.SHUT_DOWN], so later turns are rejected (see [startTurn]);
      * 2. ends every open [Turn.events] and [subscribe] channel, and every one opened later, with
-     *    [ServerShutdownException], so their flows fail with it, dropping their queued events, unless
-     *    [shutdownGracefully] has completed its drain (a channel already closed, e.g. at a terminal state, still
-     *    delivers its queued events and ends as before), and no delivery waits for their collectors any more;
+     *    [ServerShutdownException], so no delivery waits for their collectors any more. Their flows fail with it,
+     *    after their queued events if [shutdownGracefully] has completed its drain, else dropping them. A channel
+     *    already closed, e.g. at a terminal state, still delivers its queued events and ends as before;
      * 3. cancels every agent job, turn monitor, and push notification job, dropping the pending notifications.
      *
      * `coroutineScope` itself isn't cancelled. Running turns end once their cancelled agents stop; their tasks keep
-     * their last persisted state. Cancelling `coroutineScope` from outside does all three steps as well. A running
-     * [shutdownGracefully] returns.
+     * their last persisted state. A running [shutdownGracefully] returns. Cancelling `coroutineScope` from outside
+     * does all three steps as well.
      *
      * Takes no lock and doesn't wait, so it never waits for a stalled task; see "Shutdown" above for what the jobs may
      * still wait for. Idempotent.
@@ -941,12 +991,16 @@ internal class TurnManager(
         turns[taskId]
     }
 
-    /** Returns the number of running turns. */
+    /**
+     * Returns the number of running turns.
+     */
     suspend fun activeTurns(): Int = registryMutex.withLock {
         turns.size
     }
 
-    /** Returns the number of task streams currently held in memory. */
+    /**
+     * Returns the number of task streams currently held in memory.
+     */
     internal suspend fun activeStreams(): Int = registryMutex.withLock {
         streams.size
     }
@@ -990,12 +1044,16 @@ internal class ServerShutdownException : CancellationException(SHUT_DOWN_MESSAGE
     fun toA2AException(taskId: String?): A2AInternalErrorException = shutdownError(SHUT_DOWN_MESSAGE, taskId)
 }
 
-/** The cause [TurnManager.shutdownGracefully] cancels the shutdown signal with once the drain has completed. */
+/**
+ * The cause [TurnManager.shutdownGracefully] cancels the shutdown signal with once the drain has completed.
+ */
 private class DrainCompleted : CancellationException("The graceful shutdown has completed its drain")
 
 private const val SHUT_DOWN_MESSAGE = "Server is shut down"
 
-/** The [ErrorInfo.reason] of the shutdown errors, see [shutdownError]. */
+/**
+ * The [ErrorInfo.reason] of the shutdown errors.
+ */
 internal const val SERVER_SHUTDOWN_REASON = "SERVER_SHUTDOWN"
 
 /**
@@ -1017,20 +1075,27 @@ internal class AgentCancellationFailure(cause: CancellationException) : IllegalS
  * The lifecycle states of the server, see [TurnManager.lifecycleState].
  */
 internal enum class LifecycleState {
-    /** Accepting every request. */
+    /**
+     * Accepting every request.
+     */
     RUNNING,
 
-    /** Shutting down gracefully: no new turns or subscriptions, the running turns finish. */
+    /**
+     * Shutting down gracefully: no new turns or subscriptions, the running turns finish.
+     */
     DRAINING,
 
-    /** Shut down: no request is accepted. */
+    /**
+     * Shut down: no request is accepted.
+     */
     SHUT_DOWN;
 
     /**
      * Throws the shutdown error unless [RUNNING].
      *
-     * @param taskId the task the rejected request refers to, if any, see [shutdownError]
-     * @throws A2AInternalErrorException "Server is shutting down" if [DRAINING], "Server is shut down" if [SHUT_DOWN].
+     * @param taskId The task the rejected request refers to, if any.
+     * @throws A2AInternalErrorException If [DRAINING] ("Server is shutting down") or [SHUT_DOWN] ("Server is shut
+     * down").
      */
     fun checkAccepting(taskId: String? = null) {
         when (this) {

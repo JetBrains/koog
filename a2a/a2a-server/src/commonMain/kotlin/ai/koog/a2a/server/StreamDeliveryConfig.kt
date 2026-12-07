@@ -5,8 +5,10 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * How [A2AServer] delivers task events to the streams of a task: SubscribeToTask streams and the requester's
- * SendStreamingMessage stream. A blocking or `returnImmediately` SendMessage is always served as [Suspend] with
- * capacity 0, since its in-process collector never stalls.
+ * SendStreamingMessage stream.
+ *
+ * A blocking or `returnImmediately` SendMessage is always served as [Suspend] with capacity 0, since its in-process
+ * collector never stalls.
  *
  * Every stream has its own queue of [capacity] events. The agent's `sendTaskEvent`/`sendMessage` persists the event
  * and returns once it is in the queue of every stream of the task. Events of a task reach every stream in the same
@@ -18,18 +20,22 @@ import kotlin.time.Duration.Companion.seconds
  */
 public sealed interface StreamDeliveryConfig {
     /**
-     * The number of events queued per stream before the publisher waits. 0 means no queue: each event is handed over
-     * directly, so the publisher waits until every reader has taken it.
+     * The number of events queued per stream before the publisher waits.
+     *
+     * 0 means no queue: each event is handed over directly, so the publisher waits until every reader has taken it.
      */
     public val capacity: Int
 
     /**
      * Never drops an event: when the queue of a stream is full, the publisher waits until its reader takes an event.
      *
-     * A stalled reader that stays connected therefore pauses its whole task: the agent, every other stream of the
-     * task, CancelTask, follow-up messages, new SubscribeToTask calls, and the end of the turn (also when the turn
-     * fails), until the reader reads, disconnects, or the server is shut down. A graceful shutdown then waits for it
-     * until its grace period ends. Other tasks aren't affected.
+     * A stalled reader that stays connected therefore pauses its whole task until it reads, disconnects, or the
+     * server is shut down:
+     * - the agent and every other stream of the task;
+     * - CancelTask, follow-up messages, and new SubscribeToTask calls;
+     * - the end of the turn, also when the turn fails.
+     *
+     * A graceful shutdown then waits for it until its grace period ends. Other tasks aren't affected.
      *
      * With [capacity] 0, a publisher always waits for every reader.
      *
