@@ -154,6 +154,9 @@ public interface AgentExecutor {
      * the server cancels [agentJob] (if any) and sets [TaskState.TASK_STATE_CANCELED] itself. If the task ends up in
      * another terminal state, the requester gets [A2ATaskNotCancelableException].
      *
+     * If it throws, the exception reaches the CancelTask caller; if it cancelled [agentJob] first, the server also marks
+     * the task [TaskState.TASK_STATE_FAILED] (with a generic status message) unless it is terminal.
+     *
      * ### Example
      *
      * ```kotlin

@@ -841,6 +841,10 @@ internal class TurnManager(
      * still not terminal after that, cancels and joins the agent job and publishes a CANCELED status update (without a
      * status message) straight to the task stream, so a running follow-up's user message isn't persisted.
      *
+     * If [executorCancel] cancels the agent job and then throws, joins the job, publishes a FAILED status update with
+     * the generic message unless the task is terminal, and rethrows. The `failureMessage` hook isn't called: it must
+     * run under no lock.
+     *
      * @param lookup The task to cancel; also the projection of every read, and so of the result.
      * @param ctx The context of the call, used for the reads and the forced cancellation.
      * @param executorCancel Calls [ai.koog.a2a.server.agent.AgentExecutor.cancel], under the turn gate.
@@ -868,6 +872,33 @@ internal class TurnManager(
             null
         } catch (e: TurnNotActiveException) {
             e
+        } catch (e: Exception) {
+            // A cancelled agent job counts as completed, so nothing else would end a task the executor left running.
+            if (e !is CancellationException && agentJob?.isCancelled == true) {
+                try {
+                    agentJob.join()
+                    val stored = taskStorage.get(lookup, ctx)
+                    if (stored != null && !stored.status.state.terminal) {
+                        val contextId = stored.contextId ?: eventProcessor.contextId
+                        publish(
+                            TaskStatusUpdateEvent(
+                                taskId = taskId,
+                                contextId = contextId,
+                                status = TaskStatus(
+                                    state = TaskState.TASK_STATE_FAILED,
+                                    message = idGenerator.genericFailureMessage(taskId, contextId),
+                                    timestamp = Clock.System.now(),
+                                ),
+                            )
+                        )
+                    }
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    // E.g. the task became terminal after the read: the caller still gets the executor's exception.
+                    e.addSuppressed(failure)
+                }
+            }
+            throw e
         }
 
         var current = taskStorage.get(lookup, ctx)

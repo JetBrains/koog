@@ -13,6 +13,7 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.exceptions.InvalidEventException
 import ai.koog.a2a.server.exceptions.TurnNotActiveException
@@ -22,6 +23,7 @@ import ai.koog.a2a.server.notifications.pushConfig
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.genericFailureMessage
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
@@ -47,6 +49,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -91,7 +94,7 @@ class A2AServerCancelTest {
 
     private fun newServer(
         scripts: Map<String, AgentScript>,
-        cancelHandler: CancelHandler,
+        cancelHandler: CancelHandler?,
         scope: CoroutineScope,
         storage: TaskStorage = cancelReads,
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
@@ -108,7 +111,7 @@ class A2AServerCancelTest {
 
     private fun TestScope.createServer(
         scripts: Map<String, AgentScript>,
-        cancelHandler: CancelHandler,
+        cancelHandler: CancelHandler?,
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
     ) = newServer(scripts, cancelHandler, backgroundScope, streamDelivery = streamDelivery)
 
@@ -545,6 +548,61 @@ class A2AServerCancelTest {
         // Also re-read after the agent is stopped, since it may have ended the task first.
         assertEquals(4, cancelReads.reads)
         response.await()
+    }
+
+    @Test
+    fun testExecutorCancelThatStopsAgentAndThrowsMarksTaskFailed() = runTest(timeout = TEST_TIMEOUT) {
+        val running = RunningTask()
+        val cancelFailure = IllegalStateException("cleanup failed")
+        val failingCancel = CancelHandler { _, agentJob ->
+            assertNotNull(agentJob).cancelAndJoin()
+            throw cancelFailure
+        }
+        val server = createServer(mapOf("run" to running.script), failingCancel)
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        running.started.await()
+        val working = assertNotNull(taskStorage.read(TASK_ID))
+
+        val failure = assertFailsWith<IllegalStateException> { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+
+        assertSame(cancelFailure, failure)
+        val stored = assertNotNull(taskStorage.read(TASK_ID))
+        // The timestamp is taken by the server's clock.
+        assertNotNull(stored.status.timestamp)
+        val failedStatus = TaskStatus(
+            state = TaskState.TASK_STATE_FAILED,
+            message = FixedIdGenerator(messageId = "generated-message-id").genericFailureMessage(TASK_ID, CONTEXT_ID),
+            timestamp = stored.status.timestamp,
+        )
+        assertEquals(working.copy(status = failedStatus), stored)
+        // The requester's blocking call ends with the failed task.
+        assertEquals<Event>(stored, response.await())
+    }
+
+    @Test
+    fun testUnsupportedExecutorCancelLeavesAgentRunning() = runTest(timeout = TEST_TIMEOUT) {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null)
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            finish.await()
+            processor.sendTaskEvent(completed)
+        }
+        // The default AgentExecutor.cancel, which doesn't support cancellation.
+        val server = createServer(mapOf("run" to script), cancelHandler = null)
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+        val working = assertNotNull(taskStorage.read(TASK_ID))
+
+        assertFailsWith<A2ATaskNotCancelableException> { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+        assertEquals(working, taskStorage.read(TASK_ID))
+        finish.complete(Unit)
+
+        val stored = working.copy(status = completed.status)
+        assertEquals<Event>(stored, response.await())
+        assertEquals(stored, taskStorage.read(TASK_ID))
     }
 
     @Test
