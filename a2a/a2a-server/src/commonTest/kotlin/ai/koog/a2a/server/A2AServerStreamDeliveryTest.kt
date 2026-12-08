@@ -9,8 +9,12 @@ import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.server.exceptions.TurnNotActiveException
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import ai.koog.a2a.server.tasks.TaskStorage
+import ai.koog.a2a.server.tasks.isTerminal
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -42,7 +46,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * How [A2AServer] delivers events to streams whose readers fall behind, see [StreamDeliveryConfig]: eviction, the
- * exempt blocking SendMessage, and how queued events end on shutdown.
+ * exempt blocking SendMessage, and how queued events end on shutdown. Also how streams end after a failed write.
  */
 class A2AServerStreamDeliveryTest {
     private lateinit var taskStorage: InMemoryTaskStorage
@@ -319,5 +323,59 @@ class A2AServerStreamDeliveryTest {
             ),
             failure.described(),
         )
+    }
+
+    /**
+     * Applies every event, but fails after applying a terminal one.
+     */
+    private class FailingAfterTerminalCommit(private val delegate: TaskStorage) : TaskStorage by delegate {
+        override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+            delegate.update(event, callContext)
+            if (event.isTerminal()) throw IllegalStateException("Connection reset")
+        }
+    }
+
+    @Test
+    fun testTerminalEventStoredByFailingWriteEndsStreamsWithInterruptedError() = runTest(timeout = TEST_TIMEOUT) {
+        val stored = storeIdleTask()
+        val working = statusUpdate(TaskState.TASK_STATE_WORKING)
+        var retryFailure: Throwable? = null
+        val finishScript = AgentScript { _, processor ->
+            processor.sendTaskEvent(working)
+            // The agent ignores the storage failure and goes on.
+            runCatching { processor.sendTaskEvent(completed) }
+            retryFailure = runCatching { processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, "retry")) }
+                .exceptionOrNull()
+        }
+        val server = A2AServer(
+            agentExecutor = ScriptedAgentExecutor(mapOf("finish" to finishScript)),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+            taskStorage = FailingAfterTerminalCommit(taskStorage),
+            idGenerator = FixedIdGenerator(),
+            coroutineScope = backgroundScope,
+        )
+        val subscriber = async {
+            server.onSubscribeToTask(SubscribeToTaskRequest(TASK_ID), ctx).collectExpectingFailure()
+        }
+        runCurrent()
+
+        val requesterFailure = runCatching { server.onSendMessage(request("finish", TASK_ID), ctx) }.exceptionOrNull()
+
+        val interrupted = Triple(
+            A2AInternalErrorException::class,
+            "Stream closed because an event of the task could not be stored reliably; resubscribe with " +
+                "SubscribeToTask or call GetTask",
+            listOf<ErrorData>(ErrorInfo(reason = "STREAM_INTERRUPTED", metadata = mapOf("taskId" to TASK_ID))),
+        )
+        assertEquals(interrupted, assertNotNull(requesterFailure).described())
+        val (failure, received) = subscriber.await()
+        assertEquals(listOf<Event>(stored, working), received)
+        assertEquals(interrupted, failure.described())
+        // The task is terminal: the stream rejects the agent's later event.
+        assertEquals(
+            TurnNotActiveException::class to "Task '$TASK_ID' is in a terminal state, can't publish events",
+            retryFailure?.let { it::class to it.message },
+        )
+        assertEquals(completed.status, assertNotNull(taskStorage.read(TASK_ID)).status)
     }
 }
