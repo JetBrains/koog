@@ -21,13 +21,17 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.toList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class TurnEventProcessorTest {
     private lateinit var taskStorage: InMemoryTaskStorage
@@ -66,6 +70,8 @@ class TurnEventProcessorTest {
         stream.endTurn(contextId, outcome = TurnOutcome.Completed(rejection = null), callContext = ctx)
         return await()
     }
+
+    private fun Throwable.described() = this::class to message
 
     @Test
     fun testEventsWithInvalidContextIdAreRejected() = runTest(timeout = TEST_TIMEOUT) {
@@ -205,6 +211,32 @@ class TurnEventProcessorTest {
         assertFailsWith<TurnNotActiveException> {
             processor.sendTaskEvent(anotherEvent)
         }
+    }
+
+    @Test
+    fun testTerminalSendCancelledDuringDeliveryStillClosesProcessorAndKeepsTaskTerminal() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val processor = createProcessor(contextId, taskId, taskExists = true)
+        // Starts reading only after the sender has given up.
+        val slow = stream.subscribe(StreamDeliveryConfig.Suspend()) { taskStorage.read(taskId) }.second.events
+        val slowEvents = async {
+            delay(10.seconds)
+            slow.toList()
+        }
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
+
+        assertNull(withTimeoutOrNull(5.seconds) { processor.sendTaskEvent(completed) })
+
+        val closed = TurnNotActiveException::class to "Turn event processor is closed, can't send events"
+        val resumed = statusUpdate(TaskState.TASK_STATE_WORKING, "resumed")
+        assertEquals(closed, assertFailsWith<TurnNotActiveException> { processor.sendTaskEvent(resumed) }.described())
+        // Publishing past the processor, as withTaskProcessor's publish does, is rejected by the stream itself.
+        val terminal = TurnNotActiveException::class to "Task '$taskId' is in a terminal state, can't publish events"
+        val canceled = statusUpdate(TaskState.TASK_STATE_CANCELED)
+        assertEquals(terminal, assertFailsWith<TurnNotActiveException> { stream.publish(canceled, ctx) }.described())
+
+        assertEquals(task(TaskState.TASK_STATE_WORKING).copy(status = completed.status), taskStorage.read(taskId))
+        assertEquals(listOf<Event>(completed), slowEvents.await())
     }
 
     @Test

@@ -10,6 +10,7 @@ import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.GetTaskRequest
 import ai.koog.a2a.model.SendMessageConfiguration
 import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
@@ -31,6 +32,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -42,9 +44,10 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * CancelTask at the [A2AServer] level: the executor's cancellation, the server-forced CANCELED state, and the effect on
@@ -182,31 +185,35 @@ class A2AServerCancelTest {
     }
 
     @Test
-    fun testCancelRequestCancelledDuringForcedCanceledFanOutStillEndsSubscribers() = runTest(timeout = TEST_TIMEOUT) {
+    fun testCancelRequestCancelledDuringForcedCanceledFanOutStillDeliversItToEverySubscriber() = runTest(timeout = TEST_TIMEOUT) {
         val server = createServer(mapOf("start" to idleScript), doNothingOnCancel, StreamDeliveryConfig.Suspend())
         server.onSendMessage(request("start"), ctx)
         val stored = assertNotNull(taskStorage.read(TASK_ID))
 
-        // The stuck subscriber holds the snapshot and doesn't receive further; it is registered first.
-        val stuckGate = CompletableDeferred<Unit>()
-        val stuck = subscribe(server) { stuckGate.await() }.also { it.firstEvent.await() }
+        // The stalled subscriber holds the snapshot and doesn't receive further; it is registered first.
+        val stalledGate = CompletableDeferred<Unit>()
+        val stalled = subscribe(server) { stalledGate.await() }.also { it.firstEvent.await() }
         val other = subscribe(server).also { it.firstEvent.await() }
 
-        // E.g. the CancelTask client times out while the forced CANCELED waits for the stuck subscriber.
+        // E.g. the CancelTask client times out while the forced CANCELED waits for the stalled subscriber.
         val cancelRequest = launch { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
         advanceUntilIdle()
-        assertTrue(cancelRequest.isActive)
-
-        cancelRequest.cancelAndJoin()
+        cancelRequest.cancel()
         advanceUntilIdle()
 
-        assertEquals(TaskState.TASK_STATE_CANCELED, assertNotNull(taskStorage.read(TASK_ID)).status.state)
-        assertTrue(other.job.isCompleted)
-        assertEquals(listOf<Event>(stored), other.events)
+        // The CANCELED is stored, so the cancelled request still delivers it to every subscriber.
+        assertFalse(cancelRequest.isCompleted)
+        assertFalse(other.job.isCompleted)
 
-        stuckGate.complete(Unit)
-        stuck.job.join()
-        assertEquals(listOf<Event>(stored), stuck.events)
+        stalledGate.complete(Unit)
+        cancelRequest.join()
+        stalled.job.join()
+        other.job.join()
+
+        val forced = forcedCancellation(other.events.last())
+        assertEquals(listOf<Event>(stored, forced), other.events)
+        assertEquals(listOf<Event>(stored, forced), stalled.events)
+        assertEquals(stored.copy(status = forced.status), taskStorage.read(TASK_ID))
     }
 
     @Test
@@ -345,6 +352,61 @@ class A2AServerCancelTest {
         assertEquals(response, taskStorage.read(TASK_ID))
         // The task before the executor runs, and its state after the executor's send failed on the closed processor.
         assertEquals(2, cancelReads.reads)
+    }
+
+    /**
+     * Completes [completedStored] once a COMPLETED status update is stored.
+     */
+    private class CompletionSignallingStorage(private val delegate: TaskStorage) : TaskStorage by delegate {
+        val completedStored = CompletableDeferred<Unit>()
+
+        override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+            delegate.update(event, callContext)
+            if (event is TaskStatusUpdateEvent && event.status.state == TaskState.TASK_STATE_COMPLETED) {
+                completedStored.complete(Unit)
+            }
+        }
+    }
+
+    @Test
+    fun testCancelRacingWithCompletedTurnWaitingForSlowSubscriberFailsWithNotCancelable() = runTest(timeout = TEST_TIMEOUT) {
+        val storage = CompletionSignallingStorage(taskStorage)
+        val started = CompletableDeferred<Unit>()
+        val finishNow = CompletableDeferred<Unit>()
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null)
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            finishNow.await()
+            processor.sendTaskEvent(completed)
+        }
+        // Stops the agent while the delivery of its stored COMPLETED waits for the slow subscriber, then cancels.
+        val lateCancel = CancelHandler { processor, agentJob ->
+            finishNow.complete(Unit)
+            storage.completedStored.await()
+            agentJob?.cancelAndJoin()
+            processor.sendTaskEvent(canceledByExecutor)
+        }
+        val server = newServer(
+            mapOf("run" to script),
+            lateCancel,
+            backgroundScope,
+            storage,
+            StreamDeliveryConfig.Suspend(),
+        )
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        started.await()
+        val running = assertNotNull(taskStorage.read(TASK_ID))
+        val slow = subscribe(server) { if (it is Task) delay(10.seconds) }.also { it.firstEvent.await() }
+
+        val result = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+        slow.job.join()
+
+        assertIs<A2ATaskNotCancelableException>(result.exceptionOrNull())
+        val stored = running.copy(status = completed.status)
+        assertEquals(stored, taskStorage.read(TASK_ID))
+        assertEquals<Event>(stored, response.await())
+        assertEquals(listOf<Event>(running, completed), slow.events)
     }
 
     @Test

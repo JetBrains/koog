@@ -61,6 +61,15 @@ public interface TaskStorage {
      * Task ids are unique across all scopes, so a storage should reject a [Task] event that would create a task whose
      * id it already holds under another scope (owner or tenant).
      *
+     * ### Failures
+     *
+     * Throw [TaskOperationException] only if the event was not applied. Any other exception means the outcome is
+     * unknown: the server ends the task's streams with an error telling clients to resync (with GetTask or
+     * SubscribeToTask), and doesn't send the push notification for the event.
+     *
+     * A storage that can tell whether a failed write committed, e.g. by reading it back, should resolve it and return
+     * normally if it did.
+     *
      * @param callContext The context of the turn or the CancelTask; an owner-aware storage may record the owner from
      * it.
      * @throws TaskOperationException If the event can't be applied: a non-[Task] event for a missing task, an event

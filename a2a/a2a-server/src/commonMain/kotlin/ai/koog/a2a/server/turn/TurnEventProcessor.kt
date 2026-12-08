@@ -140,7 +140,11 @@ public class TurnEventProcessor internal constructor(
      *   is sent.
      *
      * @throws InvalidEventException If the event is invalid.
-     * @throws TurnNotActiveException If the processor is closed.
+     * @throws TurnNotActiveException If the processor is closed, or the task is already in a terminal state.
+     * @throws TaskOperationException If the storage didn't apply the event, see
+     * [ai.koog.a2a.server.tasks.TaskStorage.update].
+     * @throws Exception Any other exception of the storage: the event may have been stored, so every stream of the task
+     * is ended with an error.
      */
     public suspend fun sendTaskEvent(event: TaskEvent): Unit = turnMutex.withLock {
         if (!isOpen.load()) {

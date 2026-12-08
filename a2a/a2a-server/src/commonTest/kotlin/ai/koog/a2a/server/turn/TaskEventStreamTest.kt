@@ -22,11 +22,14 @@ import ai.koog.a2a.server.TEST_TIMEOUT
 import ai.koog.a2a.server.agentMessage
 import ai.koog.a2a.server.ctx
 import ai.koog.a2a.server.exceptions.InvalidEventException
+import ai.koog.a2a.server.exceptions.TaskOperationException
+import ai.koog.a2a.server.exceptions.TurnNotActiveException
 import ai.koog.a2a.server.read
 import ai.koog.a2a.server.statusUpdate
 import ai.koog.a2a.server.task
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.server.tasks.TaskStorage
+import ai.koog.a2a.server.tasks.isTerminal
 import ai.koog.a2a.server.userMessage
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CancellationException
@@ -34,7 +37,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.delay
@@ -429,49 +431,56 @@ class TaskEventStreamTest {
     }
 
     @Test
-    fun testCancelledPublisherReleasesStreamLock() = runTest(timeout = TEST_TIMEOUT) {
+    fun testCancelledPublisherDeliversToEverySubscriberBeforeReleasingStreamLock() = runTest(timeout = TEST_TIMEOUT) {
         val stream = createStream()
         taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
-        val (_, stuck) = stream.subscribeToStored()
 
-        val publisher = launch { stream.publish(statusUpdate(TaskState.TASK_STATE_WORKING), ctx) }
+        // The stalled subscriber is registered first, so the publisher waits for it before reaching the other one.
+        val (_, stalled) = stream.subscribeToStored()
+        val other = collect(stream.subscribeToStored().second)
+
+        val working = statusUpdate(TaskState.TASK_STATE_WORKING)
+        val publisher = launch { stream.publish(working, ctx) }
         advanceUntilIdle()
-        assertTrue(publisher.isActive)
+        publisher.cancel()
+        advanceUntilIdle()
 
-        publisher.cancelAndJoin()
-        stream.unsubscribe(stuck)
+        // The event is stored, so the cancelled publisher still waits for the stalled reader, holding the stream lock.
+        assertFalse(publisher.isCompleted)
+        assertEquals(working, stalled.receive())
+        publisher.join()
 
-        // The lock is free again: later operations don't hang.
-        val (_, another) = stream.subscribeToStored()
         val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
-        val events = collect(another)
+        val stalledRest = collect(stalled)
         stream.publish(completed, ctx)
 
-        assertEquals(listOf(completed), events.await())
+        assertEquals(listOf(working, completed), other.await())
+        assertEquals(listOf(completed), stalledRest.await())
     }
 
     @Test
-    fun testPublisherCancelledDuringTerminalFanOutStillClosesEverySubscriber() = runTest(timeout = TEST_TIMEOUT) {
+    fun testPublisherCancelledDuringTerminalFanOutStillDeliversItToEverySubscriber() = runTest(timeout = TEST_TIMEOUT) {
         val stream = createStream()
         taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
 
-        // The stuck subscriber is registered first, so the publisher never reaches the other one.
-        val (_, stuck) = stream.subscribeToStored()
+        // The stalled subscriber is registered first, so the publisher waits for it before reaching the other one.
+        val (_, stalled) = stream.subscribeToStored()
         val other = collect(stream.subscribeToStored().second)
 
         val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
         val publisher = launch { stream.publish(completed, ctx) }
         advanceUntilIdle()
-        assertTrue(publisher.isActive)
-
-        publisher.cancelAndJoin()
+        publisher.cancel()
         advanceUntilIdle()
 
-        // The task is terminal, so nothing would ever close the subscribers later.
+        assertFalse(publisher.isCompleted)
+        assertFalse(other.isCompleted)
+        val stalledEvents = collect(stalled)
+        publisher.join()
+
         assertEquals(completed.status, assertNotNull(taskStorage.read(taskId)).status)
-        assertTrue(other.isCompleted)
-        assertEquals(emptyList(), other.await())
-        assertTrue(stuck.receiveCatching().isClosed)
+        assertEquals(listOf(completed), other.await())
+        assertEquals(listOf(completed), stalledEvents.await())
     }
 
     @Test
@@ -607,6 +616,34 @@ class TaskEventStreamTest {
     }
 
     @Test
+    fun testCancelledPublisherWaitsForFullQueuesUpToTimeoutAndThenEvicts() = runTest(timeout = TEST_TIMEOUT) {
+        val stream = createStream()
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val updates = List(3) { statusUpdate(TaskState.TASK_STATE_WORKING, "step-$it") }
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
+        val (_, stalled) = stream.subscribeToStored(evict)
+        val (_, slow) = stream.subscribeToStored(evict)
+
+        // Two updates fill both queues, so the third one waits for space.
+        updates.take(2).forEach { stream.publish(it, ctx) }
+        val start = currentTime
+        val publisher = launch { stream.publish(updates[2], ctx) }
+        runCurrent()
+        publisher.cancel()
+
+        // The slow reader catches up only after the cancellation; the stalled one never reads.
+        val slowEvents = collect(slow)
+        publisher.join()
+        stream.publish(completed, ctx)
+
+        assertEquals(5.seconds.inWholeMilliseconds, currentTime - start)
+        assertEquals(updates + completed, slowEvents.await())
+        val (received, failure) = drainChannel(stalled)
+        assertEquals(updates.take(2), received)
+        assertEquals(evicted, assertNotNull(failure).described())
+    }
+
+    @Test
     fun testEvictWithoutQueueWaitsForSlowReaderAndEvictsStalledOne() = runTest(timeout = TEST_TIMEOUT) {
         val stream = createStream()
         taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
@@ -678,5 +715,88 @@ class TaskEventStreamTest {
         val (drainedEvents, drainedFailure) = drainChannel(drained.events)
         assertEquals(listOf<Event>(working) to shutDown, drainedEvents to assertNotNull(drainedFailure).let { it::class to it.message })
         assertEquals(listOf<Event>(completed) to null, drainChannel(closed.events))
+    }
+
+    /**
+     * What every subscriber fails with after a write that may have been applied fails.
+     */
+    private val interrupted = Triple(
+        A2AInternalErrorException::class,
+        "Stream closed because an event of the task could not be stored reliably; resubscribe with SubscribeToTask " +
+            "or call GetTask",
+        listOf<ErrorData>(ErrorInfo(reason = "STREAM_INTERRUPTED", metadata = mapOf("taskId" to TASK_ID))),
+    )
+
+    /**
+     * Fails every write of a terminal event with an [IllegalStateException], after applying it if [commits].
+     */
+    private inner class FailingTerminalWrites(private val commits: Boolean) : TaskStorage by taskStorage {
+        override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+            if (event.isTerminal()) {
+                if (commits) taskStorage.update(event, callContext)
+                throw IllegalStateException("Connection reset")
+            }
+            taskStorage.update(event, callContext)
+        }
+    }
+
+    private suspend fun ReceiveChannel<Event>.drainDescribed() = drainChannel(this).let { (events, failure) ->
+        events to failure?.described()
+    }
+
+    @Test
+    fun testTerminalEventStoredByFailingWriteEndsSubscribersAndIsFinal() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val persisted = mutableListOf<TaskEvent>()
+        val stream = TaskEventStream(taskId, FailingTerminalWrites(commits = true), FixedMessageIdGenerator) {
+            persisted += it
+        }
+        val (_, subscriber) = stream.subscribeToStored()
+        val turnView = stream.openTurnViewChannel()
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
+
+        assertFailsWith<IllegalStateException> { stream.publish(completed, ctx) }
+        assertFailsWith<TurnNotActiveException> { stream.publish(statusUpdate(TaskState.TASK_STATE_WORKING), ctx) }
+
+        assertEquals(task(TaskState.TASK_STATE_WORKING).copy(status = completed.status), taskStorage.read(taskId))
+        // Not reported: the stream can't tell that it was stored.
+        assertEquals(emptyList(), persisted)
+        assertEquals(emptyList<Event>() to interrupted, subscriber.drainDescribed())
+        assertEquals(emptyList<Event>() to interrupted, turnView.drainDescribed())
+    }
+
+    @Test
+    fun testTerminalEventNotStoredByFailingWriteEndsSubscribersButNotTask() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val stream = TaskEventStream(taskId, FailingTerminalWrites(commits = false), FixedMessageIdGenerator)
+        val (_, subscriber) = stream.subscribeToStored()
+        val working = statusUpdate(TaskState.TASK_STATE_WORKING, "retry")
+
+        assertFailsWith<IllegalStateException> { stream.publish(statusUpdate(TaskState.TASK_STATE_COMPLETED), ctx) }
+        // The task isn't terminal, so the stream still accepts events.
+        stream.publish(working, ctx)
+
+        assertEquals(task(TaskState.TASK_STATE_WORKING).copy(status = working.status), taskStorage.read(taskId))
+        assertEquals(emptyList<Event>() to interrupted, subscriber.drainDescribed())
+    }
+
+    @Test
+    fun testEventRejectedByStorageKeepsSubscribers() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
+        val rejected = statusUpdate(TaskState.TASK_STATE_CANCELED)
+        val storage = object : TaskStorage by taskStorage {
+            override suspend fun update(event: TaskEvent, callContext: ServerCallContext) {
+                if (event == rejected) throw TaskOperationException("Rejected")
+                taskStorage.update(event, callContext)
+            }
+        }
+        val stream = TaskEventStream(taskId, storage, FixedMessageIdGenerator)
+        val events = collect(stream.subscribeToStored().second)
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
+
+        assertFailsWith<TaskOperationException> { stream.publish(rejected, ctx) }
+        stream.publish(completed, ctx)
+
+        assertEquals(listOf(completed), events.await())
     }
 }

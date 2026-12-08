@@ -14,6 +14,8 @@ import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.StreamDeliveryConfig
+import ai.koog.a2a.server.exceptions.TaskOperationException
+import ai.koog.a2a.server.exceptions.TurnNotActiveException
 import ai.koog.a2a.server.tasks.STATUS_ONLY
 import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.tasks.isTerminal
@@ -89,9 +91,19 @@ import kotlin.time.Clock
  * ends every subscriber with [Subscriber.endOnShutdown]. Neither needs the stream lock, so they work even while the
  * fan-out waits for that subscriber: the pending delivery fails and the fan-out drops the subscriber and goes on.
  *
- * If the publisher itself is cancelled mid-fan-out, the event is already persisted but the subscribers not reached yet
- * don't receive it. A terminal event still closes every subscriber, so none of them waits for an event that will never
- * come.
+ * The publisher's cancellation doesn't interrupt a [TaskEvent] once its write has started: it is stored, reported and
+ * delivered to every subscriber, so no subscriber misses a stored event. A cancelled publisher therefore still waits
+ * for a full [StreamDeliveryConfig.Suspend] queue, and for a full [StreamDeliveryConfig.Evict] queue up to its timeout.
+ * A [Message] isn't stored, so its delivery stays cancellable.
+ *
+ * ### Terminal state and failed writes
+ *
+ * Once a terminal event is stored, [publish] rejects every [TaskEvent] with [TurnNotActiveException], so a terminal
+ * state is final: e.g. a late CANCELED can't overwrite COMPLETED.
+ *
+ * A write that fails other than with [TaskOperationException] may still have been applied. Every subscriber is then
+ * ended with [streamInterruptedError], since it may have missed the event, and the event isn't reported. After a
+ * terminal event, the task is read again to learn whether it is terminal now.
  *
  * ### Push notifications
  *
@@ -204,6 +216,11 @@ internal class TaskEventStream(
     private val subscribers = mutableListOf<Subscriber>()
 
     /**
+     * Whether the task is known to be terminal, see "Terminal state and failed writes" above. Guarded by [mutex].
+     */
+    private var isTerminated = false
+
+    /**
      * Held by [TurnManager] while a processor from [TurnManager.withTaskProcessor] is in use, a turn is starting, or a
      * turn is finishing. Keeps a turn from finishing while another party (e.g. a cancellation handler) still publishes
      * through its processor, and from starting while such a party decides on the task's state.
@@ -268,6 +285,8 @@ internal class TaskEventStream(
      * @param followUpMessage The message of the request that started the turn, if it continues the task and hasn't
      * been persisted yet.
      * @return Whether the event was published: `false` if it was ignored.
+     * @throws TurnNotActiveException If [event] is a [TaskEvent] and the task is terminal, see "Terminal state and
+     * failed writes" above.
      */
     suspend fun publish(
         event: Event,
@@ -275,6 +294,10 @@ internal class TaskEventStream(
         userMessage: Message? = null,
         followUpMessage: Message? = null,
     ): Boolean = mutex.withLock {
+        if (isTerminated && event is TaskEvent) {
+            throw TurnNotActiveException("Task '$taskId' is in a terminal state, can't publish events")
+        }
+
         when (event) {
             is Task -> {
                 if (read(callContext) != null) {
@@ -313,27 +336,49 @@ internal class TaskEventStream(
      */
     private suspend fun read(callContext: ServerCallContext): Task? = taskStorage.get(taskId, STATUS_ONLY, callContext)
 
-    private suspend fun persistAndDeliver(event: TaskEvent, callContext: ServerCallContext) {
-        persist(event, callContext)
+    /**
+     * Stores [event], reports it to [onPersisted] and delivers it to every subscriber, which are closed after a
+     * terminal event. Must be called under the stream lock.
+     *
+     * Not cancellable, see "Leaving subscribers and cancelled publishers" above: the storage may commit the write and
+     * still throw on return to a cancelled publisher, and a stored event must reach every subscriber and be reported.
+     */
+    private suspend fun persistAndDeliver(event: TaskEvent, callContext: ServerCallContext): Unit =
+        withContext(NonCancellable) {
+            try {
+                taskStorage.update(event, callContext)
+            } catch (e: Exception) {
+                if (e !is TaskOperationException) interruptAll(event, callContext)
+                throw e
+            }
 
-        try {
-            fanOut(event) { true }
-        } finally {
-            // Even if the publisher is cancelled mid-fan-out: the task is terminal, so nothing else would close them.
-            if (event.isTerminal()) {
-                closeAll()
+            if (event.isTerminal()) isTerminated = true
+            onPersisted?.invoke(event)
+
+            try {
+                fanOut(event) { true }
+            } finally {
+                // Also if the fan-out fails: the task is terminal, so nothing else would close them.
+                if (event.isTerminal()) closeAll()
             }
         }
-    }
 
     /**
-     * Stores [event] and reports it to [onPersisted]. Must be called under the stream lock. Not cancellable: the
-     * storage may commit the write and still throw on return to a cancelled publisher, and the stored event must be
-     * reported anyway.
+     * Handles a failed write of [event] that may have been applied anyway: ends every subscriber with
+     * [streamInterruptedError] and, for a terminal [event], reads the task to learn whether it is terminal now.
      */
-    private suspend fun persist(event: TaskEvent, callContext: ServerCallContext): Unit = withContext(NonCancellable) {
-        taskStorage.update(event, callContext)
-        onPersisted?.invoke(event)
+    private suspend fun interruptAll(event: TaskEvent, callContext: ServerCallContext) {
+        subscribers.forEach { it.close(streamInterruptedError(taskId)) }
+        subscribers.clear()
+
+        if (event.isTerminal()) {
+            isTerminated = try {
+                read(callContext)?.status?.state?.terminal == true
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to read taskId='$taskId' after a failed write, assuming it is not terminal" }
+                false
+            }
+        }
     }
 
     /**
@@ -467,7 +512,7 @@ internal class TaskEventStream(
     }
 
     /**
-     * Closes and removes every subscriber. Doesn't suspend, so it is safe in a `finally` of a cancelled publisher.
+     * Closes and removes every subscriber.
      */
     private fun closeAll() {
         subscribers.forEach { it.close() }
@@ -489,6 +534,21 @@ internal fun slowConsumerError(taskId: String): A2AInternalErrorException = A2AI
  * The [ErrorInfo.reason] of [slowConsumerError].
  */
 internal const val SLOW_CONSUMER_REASON = "SLOW_CONSUMER"
+
+/**
+ * The error every subscriber of a task fails with after a write of the task failed in a way that may have applied it,
+ * so the subscriber may have missed the event.
+ */
+internal fun streamInterruptedError(taskId: String): A2AInternalErrorException = A2AInternalErrorException(
+    message = "Stream closed because an event of the task could not be stored reliably; resubscribe with " +
+        "SubscribeToTask or call GetTask",
+    details = listOf(ErrorInfo(reason = STREAM_INTERRUPTED_REASON, metadata = mapOf("taskId" to taskId))),
+)
+
+/**
+ * The [ErrorInfo.reason] of [streamInterruptedError].
+ */
+internal const val STREAM_INTERRUPTED_REASON = "STREAM_INTERRUPTED"
 
 /**
  * The status message of a task marked failed by the server when no custom one is given. Deliberately generic:

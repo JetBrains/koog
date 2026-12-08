@@ -134,8 +134,8 @@ import kotlin.time.Duration
  *   way.
  *
  * The channels are ended first, without the stream lock, so no delivery waits for a stalled collector any more, not
- * even the non-cancellable delivery of a failed turn's FAILED update. Each channel is registered with [shutdownSignal]
- * (a lock-free handler list) when it is opened, and unregistered when it is done.
+ * even the delivery of a task event, which isn't cancellable. Each channel is registered with [shutdownSignal] (a
+ * lock-free handler list) when it is opened, and unregistered when it is done.
  *
  * Shutdown is thus bounded, except for the following, which a turn of the task can't end before:
  * - non-cancellable storage I/O (persisting an event, saving an inline push notification config);
