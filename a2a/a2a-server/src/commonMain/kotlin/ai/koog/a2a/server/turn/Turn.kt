@@ -26,8 +26,9 @@ import kotlinx.coroutines.flow.consumeAsFlow
  * [CancellationException] thrown by the agent itself (e.g. from its own `withTimeout`) is rethrown as a failure, with
  * the original exception as its cause.
  * @param view This turn's view of the task stream, see [events].
- * @param viewShutdownHandle The registration of [view] with the server shutdown.
- * @param monitor The job that waits for the agent job and then ends the turn.
+ * @param viewShutdownHandle The registration of [view] with the server shutdown, disposed when [view] is no longer
+ * used.
+ * @param monitor The job that waits for the agent job, or for a server shutdown, and then ends the turn.
  * @param taskSnapshot For a turn of an existing task: the stored task as of right before the turn's first event, with
  * the request's history limit applied. `null` for a turn of a new task.
  * @param outcome How the turn ended. Completed before the turn's end completes [events], so it tells a consumer of
@@ -69,6 +70,8 @@ internal class Turn(
     /**
      * Suspends until the turn has fully ended: the agent job completed, its events were published, the turn was
      * removed, and its resources were released.
+     *
+     * On server shutdown, waits for the monitor only: the cancelled agent may still run after this returns.
      */
     suspend fun join() {
         monitor.join()
@@ -76,11 +79,11 @@ internal class Turn(
 }
 
 /**
- * How a [Turn] ended, decided by [TurnManager] once the agent job has completed.
+ * How a [Turn] ended, decided by [TurnManager] once the agent job has completed, or at once on server shutdown.
  */
 internal sealed interface TurnOutcome {
     /**
-     * The agent returned, or its job was cancelled (e.g. by CancelTask or server shutdown).
+     * The agent returned, its job was cancelled (e.g. by CancelTask), or the server was shut down while it ran.
      *
      * @property rejection The rejection of the first event of the turn rejected as invalid, if the agent went on
      * despite it.

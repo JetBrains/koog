@@ -30,6 +30,20 @@ public interface AgentExecutor {
      * [TaskState.TASK_STATE_INPUT_REQUIRED]. Returning is the only end-of-turn signal for non-terminal states, because
      * status update events have no `final` flag.
      *
+     * ### Task state on return
+     *
+     * Before returning, send the status the task should be in: a terminal state, or an interrupted one
+     * ([TaskState.TASK_STATE_INPUT_REQUIRED], [TaskState.TASK_STATE_AUTH_REQUIRED]), unless the agent deliberately
+     * leaves the task running for later. A blocking SendMessage returns when the turn ends, even with the task in
+     * [TaskState.TASK_STATE_SUBMITTED] or [TaskState.TASK_STATE_WORKING], which violates the A2A specification
+     * (§3.2.2: a blocking request waits for a terminal or interrupted state).
+     *
+     * ### Follow-ups
+     *
+     * The next SendMessage (or SendStreamingMessage) for the task starts its turn only once this call has returned, so
+     * the agent must not send one for its own task from here, e.g. through a client of this server: it would wait for
+     * its own turn forever.
+     *
      * ### Events
      *
      * - All events must have the context id [RequestContext.contextId], and task events the task id
@@ -61,6 +75,12 @@ public interface AgentExecutor {
      *   cancelled (e.g. by CancelTask): if the task exists and is not in a terminal state, the server marks it
      *   [TaskState.TASK_STATE_FAILED] and notifies all streams of the task. If the exception is the rejection of one
      *   of the agent's events, the requester gets an error instead of that update.
+     *
+     * ### Cancellation
+     *
+     * The agent is cancelled by CancelTask (see [cancel]) and by a server shutdown. A shutdown ends the turn without
+     * waiting for the agent, so events sent while it is being cancelled (e.g. from a `finally` block) may be rejected
+     * with [ai.koog.a2a.server.exceptions.TurnNotActiveException].
      *
      * ### Example
      *

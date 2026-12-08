@@ -137,9 +137,15 @@ import kotlin.time.Duration
  * even the delivery of a task event, which isn't cancellable. Each channel is registered with [shutdownSignal] (a
  * lock-free handler list) when it is opened, and unregistered when it is done.
  *
+ * A running turn ends as soon as its monitor is cancelled, without waiting for its cancelled agent, which may still run
+ * (e.g. a non-cancellable `finally` that sends an event). Such a send is stored if it passes the processor's check
+ * before the turn closes the processor, and is rejected with [TurnNotActiveException] after that.
+ *
  * Shutdown is thus bounded, except for the following, which a turn of the task can't end before:
  * - non-cancellable storage I/O (persisting an event, saving an inline push notification config);
- * - the [ai.koog.a2a.server.agent.AgentExecutor.cancel] of a running CancelTask, which holds the task's gate.
+ * - a running CancelTask, which holds the task's gate during [ai.koog.a2a.server.agent.AgentExecutor.cancel] and
+ *   while it joins the cancelled agent. With an agent that ignores cancellation, that join never ends, and neither do
+ *   the turn and a follow-up waiting for its slot.
  *
  * ### Delivery
  *
@@ -379,6 +385,9 @@ internal class TurnManager(
      *
      * Then the processor is closed, [Turn.events] completes, and the turn is removed.
      *
+     * On [shutdown], the turn ends at once instead, without waiting for [block] and leaving the task unchanged, see
+     * "Shutdown" above.
+     *
      * @param ctx The context of the call, used to read a continued task and to save [inlinePushConfig].
      * @param taskId The id of the turn's task: [request]'s [Message.taskId] if set, else the id of the task the turn
      * may create.
@@ -575,11 +584,12 @@ internal class TurnManager(
     }
 
     /**
-     * Waits for the turn's agent job to complete, ends the turn, and cleans up.
+     * Waits for the turn's agent job to complete, ends the turn, and cleans up. If this monitor is cancelled (server
+     * shutdown), it ends the turn at once, while the cancelled agent may still run.
      *
      * @param ctx The context of the turn's request, used for the storage calls that end the turn.
      * @param viewShutdownHandle The registration of the turn's view with [shutdownSignal], disposed once the view is
-     * closed.
+     * closed so the long-lived signal doesn't keep the view.
      * @param deletesPushConfigsIfTaskAbsent Whether the turn saved an inline push config for a task it was to create.
      */
     private suspend fun monitorTurn(
@@ -616,8 +626,9 @@ internal class TurnManager(
             withContext(NonCancellable) {
                 try {
                     /*
-                     * Waits for any withTaskProcessor block still publishing through this turn's processor; the agent
-                     * job has completed, so no supported send is in flight. Then:
+                     * Waits for any withTaskProcessor block still publishing through this turn's processor. The agent
+                     * job has completed, except on shutdown: then the agent may still be sending, and its sends are
+                     * rejected once the processor is closed. Then:
                      * - closes the processor;
                      * - decides the outcome before the view can complete;
                      * - closes the view (endTurn closes it even if it fails);
@@ -631,14 +642,17 @@ internal class TurnManager(
                             // A FAILED update may wait here for a slow collector, see "Delivery" and "Shutdown" above.
                             stream.endTurn(contextId, outcomeRecorder.complete(failure), ctx, failureMessage)
                         } finally {
-                            // The view is closed: a shutdown can't change how it ends any more.
+                            // The view is closed: unregister it, so the long-lived shutdownSignal doesn't keep it.
                             viewShutdownHandle.dispose()
                             registryMutex.withLock { turns -= taskId }
                         }
                     }
                 } finally {
                     try {
-                        // After the turn has ended nothing can create the task anymore; Turn.join() still waits for this.
+                        /*
+                         * After the turn has ended nothing can create the task any more, except, on shutdown, a send
+                         * of the agent already past the processor's check. Turn.join() still waits for this.
+                         */
                         if (deletesPushConfigsIfTaskAbsent) deletePushConfigsIfTaskAbsent(taskId, ctx)
                         release(stream)
                     } finally {
@@ -963,9 +977,9 @@ internal class TurnManager(
      *    already closed, e.g. at a terminal state, still delivers its queued events and ends as before;
      * 3. cancels every agent job, turn monitor, and push notification job, dropping the pending notifications.
      *
-     * `coroutineScope` itself isn't cancelled. Running turns end once their cancelled agents stop; their tasks keep
-     * their last persisted state. A running [shutdownGracefully] returns. Cancelling `coroutineScope` from outside
-     * does all three steps as well.
+     * `coroutineScope` itself isn't cancelled. Running turns end at once, without waiting for their cancelled agents,
+     * which may still run and whose later sends are rejected; their tasks keep their last persisted state. A running
+     * [shutdownGracefully] returns. Cancelling `coroutineScope` from outside does all three steps as well.
      *
      * Takes no lock and doesn't wait, so it never waits for a stalled task; see "Shutdown" above for what the jobs may
      * still wait for. Idempotent.
