@@ -652,6 +652,10 @@ internal class TurnManager(
                         /*
                          * After the turn has ended nothing can create the task any more, except, on shutdown, a send
                          * of the agent already past the processor's check. Turn.join() still waits for this.
+                         *
+                         * Such a send may create the task after this check, so the inline push config is deleted
+                         * although the task exists, and it writes through the released stream. Both are accepted: the
+                         * server rejects requests once shut down, so a second stream of the task is unlikely.
                          */
                         if (deletesPushConfigsIfTaskAbsent) deletePushConfigsIfTaskAbsent(taskId, ctx)
                         release(stream)
