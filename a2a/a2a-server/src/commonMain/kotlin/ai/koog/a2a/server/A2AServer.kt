@@ -579,8 +579,9 @@ public open class A2AServer(
      *
      * ### Turn
      *
-     * The turn starts once the previous turn of the same task has ended. The task the message continues
-     * ([Message.taskId]) is validated then, the rest of the request before waiting.
+     * The turn starts once the previous turn of the same task has ended. That wait has no time limit, also with
+     * `returnImmediately`. The task the message continues ([Message.taskId]) is validated then, the rest of the request
+     * before waiting.
      *
      * The turn's context id is the continued task's, else [Message.contextId], else a generated one. For a continued
      * task, the agent can only send task events, see [TurnEventProcessor]. Every storage call of the turn is made with
@@ -1070,7 +1071,8 @@ public open class A2AServer(
      * ### What may still run
      *
      * The streams are ended before the agents are cancelled, so a stalled client can't delay the shutdown. What the
-     * server's jobs may still wait for is non-cancellable storage I/O and a running [AgentExecutor.cancel].
+     * server's jobs may still wait for is non-cancellable storage I/O and a running CancelTask: its
+     * [AgentExecutor.cancel], and its wait for the cancelled agent to stop.
      *
      * ### Overriding
      *
