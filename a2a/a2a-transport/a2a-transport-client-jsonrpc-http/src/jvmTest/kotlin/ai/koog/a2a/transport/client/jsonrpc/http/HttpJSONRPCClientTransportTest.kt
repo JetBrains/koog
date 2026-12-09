@@ -31,10 +31,14 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.apache5.Apache5
+import io.ktor.client.engine.apache5.Apache5EngineConfig
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.cio.CIOEngineConfig
 import io.ktor.client.engine.java.Java
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.engine.okhttp.OkHttpConfig
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.SSEClientException
@@ -70,6 +74,9 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -459,6 +466,81 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
             )
             assertEquals(1, streamingRequests)
+        }
+    }
+
+    private val idleGap = 1500.milliseconds
+
+    private val engineIdleTimeout = 300.milliseconds
+
+    private val laterMessage = streamedMessage.copy(messageId = "msg-stream-2", parts = listOf(TextPart("Done.")))
+
+    /**
+     * Simulates the engine's default idle timeout (10 s on OkHttp and Apache5), shortened to [engineIdleTimeout].
+     * CIO and Java have no such default.
+     */
+    private fun HttpClientConfig<*>.shortenEngineIdleTimeout() {
+        engine {
+            when (this) {
+                is OkHttpConfig -> config { readTimeout(engineIdleTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+                is Apache5EngineConfig -> socketTimeout = engineIdleTimeout.inWholeMilliseconds.toInt()
+            }
+        }
+    }
+
+    /**
+     * Sends [streamedMessage] and then [laterMessage], staying silent for [idleGap], which is longer than
+     * [engineIdleTimeout], before the second event and, if [silentBeforeFirstEvent], before the first one too.
+     */
+    private fun idleStream(silentBeforeFirstEvent: Boolean): suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+        respondTextWriter(ContentType.Text.EventStream) {
+            if (silentBeforeFirstEvent) {
+                delay(idleGap)
+            }
+            write("data: ${successEventData(request, streamedMessage)}\n\n")
+            flush()
+            delay(idleGap)
+            write("data: ${successEventData(request, laterMessage)}\n\n")
+            flush()
+        }
+    }
+
+    @Test
+    fun testStreamingSurvivesIdleGapsWithInfiniteSocketTimeout() = runTest {
+        withTransport(idleStream(silentBeforeFirstEvent = true), configureClient = {
+            shortenEngineIdleTimeout()
+            install(HttpTimeout) {
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                // Shorter than the idle gap: Ktor applies it to unary calls only, never to SSE requests
+                requestTimeoutMillis = engineIdleTimeout.inWholeMilliseconds
+            }
+        }) { transport ->
+            assertEquals(
+                listOf<Event>(streamedMessage, laterMessage),
+                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).toList()
+            )
+        }
+    }
+
+    @Test
+    fun testStreamingFailsOnEngineIdleTimeoutWithoutHttpTimeout() = runTest {
+        assumeTrue(
+            engine === OkHttp || engine === Apache5,
+            "Only OkHttp and Apache5 have a short default idle timeout to simulate",
+        )
+
+        withTransport(idleStream(silentBeforeFirstEvent = false), configureClient = { shortenEngineIdleTimeout() }) { transport ->
+            val received = mutableListOf<Event>()
+            val failure = runCatching {
+                transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).collect { received += it }
+            }.exceptionOrNull()
+
+            // OkHttp may also end the cut-off stream like a normal end of stream
+            if (failure != null) {
+                assertIs<A2AClientException>(failure)
+                assertIs<SocketTimeoutException>(failure.cause)
+            }
+            assertEquals(listOf<Event>(streamedMessage), received)
         }
     }
 

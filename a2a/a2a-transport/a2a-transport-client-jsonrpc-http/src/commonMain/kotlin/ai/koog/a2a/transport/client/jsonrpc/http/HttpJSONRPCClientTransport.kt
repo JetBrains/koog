@@ -64,6 +64,26 @@ import org.jetbrains.annotations.VisibleForTesting
  * With the Ktor Java engine before 3.6.1, a cancelled stream may keep its connection open until the server ends it
  * (Ktor issues KTOR-9102, KTOR-9970).
  *
+ * ### Timeouts
+ *
+ * The transport sets no timeouts: those of the engine and of [baseHttpClient] apply.
+ *
+ * A stream may stay idle for a long time, e.g. while a task waits for input or before an agent produces its first
+ * event. Some engine defaults cut such a stream off: the 10 s read timeout of OkHttp and the 10 s socket timeout of
+ * Apache5.
+ *
+ * Install `HttpTimeout` on [baseHttpClient] with an infinite socket timeout, and a request timeout for unary calls:
+ * ```
+ * HttpClient(engine) {
+ *     install(HttpTimeout) {
+ *         socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+ *         requestTimeoutMillis = 60_000
+ *     }
+ * }
+ * ```
+ * - Ktor does not apply the request timeout to SSE requests, so it bounds only unary calls.
+ * - The caller owns the timeouts of unary calls, including a long-blocking `SendMessage`.
+ *
  * @param url The URL of the JSON-RPC server endpoint.
  * @param baseHttpClient The client to derive the transport's client from, or `null` to create and own one.
  */
