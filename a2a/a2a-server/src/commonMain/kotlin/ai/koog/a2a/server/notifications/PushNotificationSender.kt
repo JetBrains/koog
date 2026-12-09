@@ -17,6 +17,15 @@ public interface PushNotificationSender {
      *
      * The payload is the [event] wrapped as a `StreamResponse`, i.e. serialized as the events of the streaming
      * operations are (for example, `{"task": {...}}`).
+     *
+     * ### Failure and cancellation
+     *
+     * - Throw when the notification isn't delivered. The server logs the failure and doesn't retry: it moves on to the
+     *   next event of [config]. To retry or record failures, wrap the sender in another [PushNotificationSender].
+     * - Bound the time [send] takes: the later notifications of [config] wait for it, and so does a graceful shutdown.
+     * - Let cancellation propagate: the server cancels a running [send] when it stops.
+     *
+     * @throws Exception If the notification isn't delivered.
      */
     public suspend fun send(config: TaskPushNotificationConfig, event: Event)
 }

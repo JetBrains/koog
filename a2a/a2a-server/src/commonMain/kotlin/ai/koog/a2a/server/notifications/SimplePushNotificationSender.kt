@@ -7,13 +7,15 @@ import ai.koog.a2a.serialization.EventSerializer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.ResponseException
+import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.job
 import kotlinx.serialization.json.Json
@@ -32,7 +34,11 @@ import kotlin.time.Duration.Companion.seconds
  * - If [TaskPushNotificationConfig.token] is set, it is sent in the [A2AHeaders.X_A2A_NOTIFICATION_TOKEN] header.
  *   This is a convention of the Python A2A SDK, not a part of the specification.
  * - The request is bound by [timeout]. The specification recommends 10-30 seconds.
- * - Any failure (including a non-success HTTP status and a timeout) is logged and swallowed.
+ * - A failure is thrown:
+ *   - an HTTP status of 300 or above as a [ResponseException] (for example, a [ServerResponseException] for a 5xx
+ *     status);
+ *   - the expiry of [timeout] as an [HttpRequestTimeoutException];
+ *   - a connection or other I/O error as the exception of the client engine.
  *
  * Doesn't perform any configuration validation (for example, the safety of the URL).
  *
@@ -97,34 +103,28 @@ public class SimplePushNotificationSender(
     }
 
     override suspend fun send(config: TaskPushNotificationConfig, event: Event) {
-        try {
-            logger.debug { "Sending push notification configId='${config.id}' for taskId='${config.taskId}'" }
+        logger.debug { "Sending push notification configId='${config.id}' for taskId='${config.taskId}'" }
 
-            val payload = json.encodeToString(EventSerializer, event)
+        val payload = json.encodeToString(EventSerializer, event)
 
-            httpClient.post(config.url) {
-                config.authentication?.let { auth ->
-                    val credentials = auth.credentials
+        httpClient.post(config.url) {
+            config.authentication?.let { auth ->
+                val credentials = auth.credentials
 
-                    if (credentials != null) {
-                        headers[HttpHeaders.Authorization] = "${auth.scheme} $credentials"
-                    }
+                if (credentials != null) {
+                    headers[HttpHeaders.Authorization] = "${auth.scheme} $credentials"
                 }
-
-                config.token?.let { token ->
-                    headers[A2AHeaders.X_A2A_NOTIFICATION_TOKEN] = token
-                }
-
-                contentType(ContentType.Application.Json)
-                setBody(payload)
             }
 
-            logger.debug { "Sent push notification successfully configId='${config.id}' for taskId='${config.taskId}'" }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(e) { "Failed to send push notification configId='${config.id}' for taskId='${config.taskId}'" }
+            config.token?.let { token ->
+                headers[A2AHeaders.X_A2A_NOTIFICATION_TOKEN] = token
+            }
+
+            contentType(ContentType.Application.Json)
+            setBody(payload)
         }
+
+        logger.debug { "Sent push notification successfully configId='${config.id}' for taskId='${config.taskId}'" }
     }
 
     override fun close() {

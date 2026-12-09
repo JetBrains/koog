@@ -14,6 +14,8 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
 import io.ktor.http.ContentType
@@ -30,6 +32,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -124,18 +127,16 @@ class SimplePushNotificationSenderTest {
     }
 
     @Test
-    fun testDeliveryFailuresAreSwallowed() = runTest {
-        val recorder = Recorder()
+    fun testNonSuccessStatusThrowsServerResponseException() = runTest {
+        val sender = senderWith(Recorder(), status = HttpStatusCode.InternalServerError)
 
-        senderWith(recorder, status = HttpStatusCode.InternalServerError).send(config, task)
-        SimplePushNotificationSender(HttpClient(MockEngine { throw IllegalStateException("connection refused") }))
-            .send(config, task)
+        val e = assertFailsWith<ServerResponseException> { sender.send(config, task) }
 
-        assertEquals(1, recorder.requests.size)
+        assertEquals(HttpStatusCode.InternalServerError, e.response.status)
     }
 
     @Test
-    fun testSlowWebhookTimesOutAndIsSwallowed() = runTest {
+    fun testSlowWebhookThrowsHttpRequestTimeoutException() = runTest {
         val neverCompletes = CompletableDeferred<Unit>()
         val sender = SimplePushNotificationSender(
             baseHttpClient = HttpClient(
@@ -150,7 +151,7 @@ class SimplePushNotificationSenderTest {
         // The request timeout of the Ktor client runs in real time.
         withContext(Dispatchers.Default) {
             withTimeout(5.seconds) {
-                sender.send(config, task)
+                assertFailsWith<HttpRequestTimeoutException> { sender.send(config, task) }
             }
         }
     }
