@@ -499,7 +499,7 @@ class TaskEventStreamTest {
                 }
         }
         val persisted = mutableListOf<TaskEvent>()
-        val stream = TaskEventStream(taskId, storage, FixedMessageIdGenerator) { persisted += it }
+        val stream = TaskEventStream(taskId, storage, FixedMessageIdGenerator) { event, _ -> persisted += event }
         val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED)
 
         publisher = launch { stream.publish(completed, ctx) }
@@ -748,8 +748,8 @@ class TaskEventStreamTest {
     fun testTerminalEventStoredByFailingWriteEndsSubscribersAndIsFinal() = runTest(timeout = TEST_TIMEOUT) {
         taskStorage.update(task(TaskState.TASK_STATE_WORKING), ctx)
         val persisted = mutableListOf<TaskEvent>()
-        val stream = TaskEventStream(taskId, FailingTerminalWrites(commits = true), FixedMessageIdGenerator) {
-            persisted += it
+        val stream = TaskEventStream(taskId, FailingTerminalWrites(commits = true), FixedMessageIdGenerator) { event, _ ->
+            persisted += event
         }
         val (_, subscriber) = stream.subscribeToStored()
         val turnView = stream.openTurnViewChannel()

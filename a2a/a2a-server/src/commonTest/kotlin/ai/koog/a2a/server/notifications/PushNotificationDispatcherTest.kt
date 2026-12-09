@@ -2,30 +2,56 @@ package ai.koog.a2a.server.notifications
 
 import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
 import ai.koog.a2a.model.Event
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.ctx
+import ai.koog.a2a.server.task
+import ai.koog.a2a.server.tasks.InMemoryTaskStorage
+import ai.koog.a2a.server.tasks.TaskStorage
+import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class PushNotificationDispatcherTest {
     private lateinit var configStorage: InMemoryPushNotificationConfigStorage
+    private lateinit var taskStorage: RecordingTaskStorage
     private lateinit var sender: GatedPushNotificationSender
 
     @BeforeTest
     fun setUp() {
         configStorage = InMemoryPushNotificationConfigStorage()
+        taskStorage = RecordingTaskStorage()
         sender = GatedPushNotificationSender()
+    }
+
+    /**
+     * Records the reads by request.
+     */
+    private class RecordingTaskStorage(
+        private val delegate: TaskStorage = InMemoryTaskStorage(),
+    ) : TaskStorage by delegate {
+        val reads = mutableListOf<Pair<GetTaskRequest, ServerCallContext>>()
+
+        override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? {
+            reads += request to callContext
+            return delegate.get(request, callContext)
+        }
     }
 
     private fun event(taskId: String, n: Int) = TaskStatusUpdateEvent(
@@ -34,12 +60,22 @@ class PushNotificationDispatcherTest {
         status = TaskStatus(state = TaskState.TASK_STATE_WORKING, timestamp = Instant.fromEpochSeconds(n.toLong())),
     )
 
-    private fun TestScope.createDispatcher(scope: CoroutineScope = backgroundScope) =
-        PushNotificationDispatcher(scope, configStorage, sender)
+    private fun TestScope.createDispatcher(
+        scope: CoroutineScope = backgroundScope,
+        delivery: PushDeliveryConfig = PushDeliveryConfig.Resync(),
+    ) = PushNotificationDispatcher(scope, configStorage, taskStorage, sender, delivery)
 
     private suspend fun saveConfigs(taskId: String, vararg ids: String) {
         ids.forEach { configStorage.save(pushConfig(taskId, it), ctx) }
     }
+
+    private suspend fun PushNotificationDispatcher.enqueue(event: TaskStatusUpdateEvent) =
+        enqueue(event.taskId, event, ctx)
+
+    /**
+     * The notifications sent to the config [configId], in order.
+     */
+    private fun sentTo(configId: String) = sender.sent.filter { it.first == configId }
 
     @Test
     fun testEventsOfTaskAreSentInOrder() = runTest {
@@ -48,7 +84,7 @@ class PushNotificationDispatcherTest {
         sender.block("c1")
         val events = (1..3).map { event("task-1", it) }
 
-        events.forEach { dispatcher.enqueue("task-1", it) }
+        events.forEach { dispatcher.enqueue(it) }
         runCurrent()
 
         assertEquals(listOf<Pair<String, Event>>("c1" to events[0]), sender.started)
@@ -66,35 +102,28 @@ class PushNotificationDispatcherTest {
 
         // A drained task gets a new worker for its next event.
         val next = event("task-1", 4)
-        dispatcher.enqueue("task-1", next)
+        dispatcher.enqueue(next)
         runCurrent()
 
         assertEquals(pushes("c1", events + next), sender.sent)
     }
 
     @Test
-    fun testEventIsSentToAllConfigsConcurrentlyBeforeNextEvent() = runTest {
+    fun testBlockedConfigDoesNotDelayOtherConfigsOfTask() = runTest {
         val dispatcher = createDispatcher()
         saveConfigs("task-1", "c1", "c2")
         sender.block("c1")
-        val first = event("task-1", 1)
-        val second = event("task-1", 2)
+        val events = (1..3).map { event("task-1", it) }
 
-        dispatcher.enqueue("task-1", first)
-        dispatcher.enqueue("task-1", second)
+        events.forEach { dispatcher.enqueue(it) }
         runCurrent()
 
-        // The stuck c1 doesn't delay c2, but the next event waits for both.
-        assertEquals(listOf<Pair<String, Event>>("c1" to first, "c2" to first), sender.started)
-        assertEquals(listOf<Pair<String, Event>>("c2" to first), sender.sent)
+        assertEquals(pushes("c2", events), sender.sent)
 
         sender.unblock("c1")
         runCurrent()
 
-        assertEquals(
-            listOf<Pair<String, Event>>("c2" to first, "c1" to first, "c1" to second, "c2" to second),
-            sender.sent
-        )
+        assertEquals(pushes("c2", events) + pushes("c1", events), sender.sent)
     }
 
     @Test
@@ -106,8 +135,8 @@ class PushNotificationDispatcherTest {
         val eventsA = (1..2).map { event("task-a", it) }
         val eventsB = (1..2).map { event("task-b", it) }
 
-        eventsA.forEach { dispatcher.enqueue("task-a", it) }
-        eventsB.forEach { dispatcher.enqueue("task-b", it) }
+        eventsA.forEach { dispatcher.enqueue(it) }
+        eventsB.forEach { dispatcher.enqueue(it) }
         runCurrent()
 
         assertEquals(pushes("b1", eventsB), sender.sent)
@@ -132,32 +161,105 @@ class PushNotificationDispatcherTest {
             }
         }
 
-        events.forEach { dispatcher.enqueue("task-1", it) }
+        events.forEach { dispatcher.enqueue(it) }
         runCurrent()
 
-        assertEquals(
-            listOf<Pair<String, Event>>("c2" to events[0], "c1" to events[1], "c1" to events[2], "c2" to events[2]),
-            sender.sent
-        )
+        assertEquals(pushes("c1", events.drop(1)), sentTo("c1"))
+        assertEquals(pushes("c2", listOf(events[0], events[2])), sentTo("c2"))
     }
 
     @Test
-    fun testDeletedConfigGetsNoLaterEvents() = runTest {
+    fun testDeletedConfigLosesPendingEventsAtNextEvent() = runTest {
         val dispatcher = createDispatcher()
         saveConfigs("task-1", "c1", "c2")
         sender.block("c1")
-        val first = event("task-1", 1)
-        val second = event("task-1", 2)
+        sender.block("c2")
+        val events = (1..3).map { event("task-1", it) }
 
-        dispatcher.enqueue("task-1", first)
-        dispatcher.enqueue("task-1", second)
+        dispatcher.enqueue(events[0])
+        dispatcher.enqueue(events[1])
         runCurrent()
 
         configStorage.delete(DeleteTaskPushNotificationConfigRequest(taskId = "task-1", id = "c2"), ctx)
+        dispatcher.enqueue(events[2])
+        runCurrent()
+
+        sender.unblock("c1")
+        sender.unblock("c2")
+        runCurrent()
+
+        // The send running at the delete finishes, but the event queued for c2 is dropped.
+        assertEquals(pushes("c1", events), sentTo("c1"))
+        assertEquals(pushes("c2", listOf(events[0])), sentTo("c2"))
+    }
+
+    @Test
+    fun testResyncReplacesOverflowedQueueWithCurrentTask() = runTest {
+        val dispatcher = createDispatcher(delivery = PushDeliveryConfig.Resync(capacity = 2))
+        saveConfigs("task-1", "c1", "c2")
+        val stored = task(TaskState.TASK_STATE_WORKING, taskId = "task-1")
+        taskStorage.update(stored, ctx)
+        sender.block("c1")
+        val events = (1..5).map { event("task-1", it) }
+        val contexts = events.indices.map { ServerCallContext(tenant = "tenant-$it") }
+
+        /*
+         * events[0] is being sent to c1, events[1..2] fill its queue, events[3] overflows it, and events[4] follows.
+         * c2 takes each event before the next one comes.
+         */
+        events.indices.forEach {
+            dispatcher.enqueue("task-1", events[it], contexts[it])
+            runCurrent()
+        }
+
+        assertEquals(emptyList(), taskStorage.reads)
+
         sender.unblock("c1")
         runCurrent()
 
-        assertEquals(listOf<Pair<String, Event>>("c2" to first, "c1" to first, "c1" to second), sender.sent)
+        assertEquals(pushes("c1", listOf(events[0], stored, events[4])), sentTo("c1"))
+        assertEquals(pushes("c2", events), sentTo("c2"))
+        assertEquals(listOf(GetTaskRequest(id = "task-1", tenant = "tenant-3") to contexts[3]), taskStorage.reads)
+    }
+
+    @Test
+    fun testUnboundedKeepsEveryEventOfBlockedConfig() = runTest {
+        val dispatcher = createDispatcher(delivery = PushDeliveryConfig.Unbounded)
+        saveConfigs("task-1", "c1")
+        sender.block("c1")
+        // More than the default capacity of Resync.
+        val events = (1..100).map { event("task-1", it) }
+
+        events.forEach { dispatcher.enqueue(it) }
+        runCurrent()
+        sender.unblock("c1")
+        runCurrent()
+
+        assertEquals(pushes("c1", events), sender.sent)
+    }
+
+    @Test
+    fun testResyncRejectsNonPositiveCapacity() {
+        assertFailsWith<IllegalArgumentException> { PushDeliveryConfig.Resync(capacity = 0) }
+    }
+
+    @Test
+    fun testAwaitIdleWaitsForDeliveryWorkers() = runTest {
+        val dispatcher = createDispatcher()
+        saveConfigs("task-1", "c1")
+        sender.block("c1")
+
+        dispatcher.enqueue(event("task-1", 1))
+        val idle = launch { dispatcher.awaitIdle() }
+        runCurrent()
+
+        // The router is done, the send to c1 isn't.
+        assertFalse(idle.isCompleted)
+
+        sender.unblock("c1")
+        runCurrent()
+
+        assertTrue(idle.isCompleted)
     }
 
     @Test
@@ -168,11 +270,11 @@ class PushNotificationDispatcherTest {
         sender.block("a1")
         sender.failure = { configId, _ -> if (configId == "b1") IllegalStateException("webhook down") else null }
 
-        dispatcher.enqueue("task-a", event("task-a", 1))
-        dispatcher.enqueue("task-b", event("task-b", 1))
+        dispatcher.enqueue(event("task-a", 1))
+        dispatcher.enqueue(event("task-b", 1))
         runCurrent()
 
-        // Only the stuck task still has a worker; the one whose send failed has been drained.
+        // Only the stuck config still has a worker; the routers and the config whose send failed are done.
         assertEquals(1, dispatcher.activeWorkers())
 
         sender.unblock("a1")
@@ -185,12 +287,13 @@ class PushNotificationDispatcherTest {
     fun testCancelledScopeDropsQueuedEventsAndLeavesNoWorker() = runTest {
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
         val dispatcher = createDispatcher(scope)
-        saveConfigs("task-1", "c1")
+        saveConfigs("task-1", "c1", "c2")
         sender.block("c1")
+        sender.block("c2")
         val events = (1..3).map { event("task-1", it) }
 
-        dispatcher.enqueue("task-1", events[0])
-        dispatcher.enqueue("task-1", events[1])
+        dispatcher.enqueue(events[0])
+        dispatcher.enqueue(events[1])
         runCurrent()
 
         scope.cancel()
@@ -199,10 +302,10 @@ class PushNotificationDispatcherTest {
         assertEquals(0, dispatcher.activeWorkers())
 
         // An event queued after the shutdown doesn't leave a worker behind either.
-        dispatcher.enqueue("task-1", events[2])
+        dispatcher.enqueue(events[2])
         runCurrent()
 
-        assertEquals(listOf<Pair<String, Event>>("c1" to events[0]), sender.started)
+        assertEquals(listOf<Pair<String, Event>>("c1" to events[0], "c2" to events[0]), sender.started)
         assertEquals(emptyList(), sender.sent)
         assertEquals(0, dispatcher.activeWorkers())
     }
