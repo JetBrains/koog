@@ -32,6 +32,7 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.agent.AgentExecutor
 import ai.koog.a2a.server.exceptions.InvalidEventException
+import ai.koog.a2a.server.notifications.PushDeliveryConfig
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationSender
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
@@ -321,6 +322,9 @@ import kotlin.time.Duration
  * @param pushConfigStorage The storage for push notification configurations. Push notifications are enabled only if
  * both it and [pushSender] are set.
  * @param pushSender The push notification sender, see [pushConfigStorage].
+ * @param pushDelivery How push notifications are queued for webhooks that fall behind. Defaults to
+ * [PushDeliveryConfig.Resync]: up to 64 queued events per push notification config, then the queue is replaced by the
+ * current task.
  * @param idGenerator The generator of the IDs of new tasks, contexts, push notification configs, and messages created
  * by the server, e.g. the status message of a failed task.
  * @param coroutineScope The scope of all turns, agent jobs, event processing, etc. They run under a child supervisor
@@ -342,6 +346,7 @@ public open class A2AServer(
     protected val taskStorage: TaskStorage = InMemoryTaskStorage(),
     protected val pushConfigStorage: PushNotificationConfigStorage? = null,
     protected val pushSender: PushNotificationSender? = null,
+    protected val pushDelivery: PushDeliveryConfig = PushDeliveryConfig.Resync(),
     protected val idGenerator: IdGenerator = UuidIdGenerator,
     protected val coroutineScope: CoroutineScope = CoroutineScope(SupervisorJob()),
     protected val streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
@@ -371,6 +376,7 @@ public open class A2AServer(
         taskStorage = taskStorage,
         pushConfigStorage = pushConfigStorage,
         pushSender = pushSender,
+        pushDelivery = pushDelivery,
         idGenerator = idGenerator,
         failureMessage = { taskId, contextId, error -> failureMessage(taskId, contextId, error) },
         streamDelivery = streamDelivery,

@@ -16,7 +16,8 @@ import kotlin.time.Duration.Companion.seconds
  * - [Suspend] waits until the stream's reader takes an event, however long that takes;
  * - [Evict] waits at most [Evict.timeout], then ends that stream with an error.
  *
- * Push notifications are queued separately and never wait for streams.
+ * Push notifications are queued separately, see [ai.koog.a2a.server.notifications.PushDeliveryConfig], and never wait
+ * for streams.
  */
 public sealed interface StreamDeliveryConfig {
     /**

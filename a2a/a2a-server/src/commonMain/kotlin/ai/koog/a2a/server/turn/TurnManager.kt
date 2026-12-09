@@ -19,6 +19,7 @@ import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.server.StreamDeliveryConfig
 import ai.koog.a2a.server.exceptions.TurnNotActiveException
+import ai.koog.a2a.server.notifications.PushDeliveryConfig
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationDispatcher
 import ai.koog.a2a.server.notifications.PushNotificationSender
@@ -181,8 +182,9 @@ import kotlin.time.Duration
  * the task. [Message] replies, ignored [Task] events, and user messages added to the history are not pushed.
  *
  * Push notifications are queued when the event is persisted and sent in the background, holding no lock, so a slow
- * webhook never delays the agent, the streams, or other tasks. The configs are read when an event is sent. Every
- * config receives the events of its task in storage order. Failed sends are logged and not retried.
+ * webhook never delays the agent, the streams, other configs of the task, or other tasks. The configs are read for
+ * each event in the background, in storage order, and every config receives the events of its task in that order. A
+ * config that falls behind is handled as [pushDelivery] says. Failed sends are logged and not retried.
  * [shutdownGracefully] waits for the pending notifications; they are dropped on [shutdown] or when [coroutineScope] is
  * cancelled.
  *
@@ -198,6 +200,7 @@ import kotlin.time.Duration
  * generic message is used.
  * @param streamDelivery How events are queued for [subscribe] flows, and for turn views unless [startTurn] says
  * otherwise.
+ * @param pushDelivery How push notifications are queued for a webhook that falls behind.
  */
 internal class TurnManager(
     coroutineScope: CoroutineScope,
@@ -208,6 +211,7 @@ internal class TurnManager(
     private val failureMessage: suspend (taskId: String, contextId: String, error: Throwable) -> Message =
         { taskId, contextId, _ -> idGenerator.genericFailureMessage(taskId, contextId) },
     private val streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
+    pushDelivery: PushDeliveryConfig = PushDeliveryConfig.Resync(),
 ) {
     /*
      * Design rule: methods take data, not caller callbacks that run under this class's locks (the slot, the gate, the
@@ -267,7 +271,7 @@ internal class TurnManager(
 
     private val pushDispatcher: PushNotificationDispatcher? =
         if (pushConfigStorage != null && pushSender != null) {
-            PushNotificationDispatcher(scope, pushConfigStorage, pushSender)
+            PushNotificationDispatcher(scope, pushConfigStorage, taskStorage, pushSender, pushDelivery)
         } else {
             null
         }
@@ -1059,8 +1063,8 @@ internal class TurnManager(
 
     private suspend fun acquire(taskId: String): TaskEventStream = registryMutex.withLock {
         val entry = streams.getOrPut(taskId) {
-            val onPersisted: (suspend (TaskEvent) -> Unit)? = pushDispatcher?.let { dispatcher ->
-                { event -> dispatcher.enqueue(taskId, event) }
+            val onPersisted: (suspend (TaskEvent, ServerCallContext) -> Unit)? = pushDispatcher?.let { dispatcher ->
+                { event, callContext -> dispatcher.enqueue(taskId, event, callContext) }
             }
             StreamEntry(TaskEventStream(taskId, taskStorage, idGenerator, onPersisted))
         }

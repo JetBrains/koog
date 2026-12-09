@@ -107,8 +107,8 @@ import kotlin.time.Clock
  *
  * ### Push notifications
  *
- * Every persisted [TaskEvent] is passed to [onPersisted] right after it is stored, before the fan-out and still under
- * the stream lock, so its calls follow the storage order. Storing and reporting an event isn't interrupted by the
+ * Every persisted [TaskEvent] is passed to [onPersisted], with the publisher's call context, right after it is stored,
+ * before the fan-out and still under the stream lock, so its calls follow the storage order. Storing and reporting an event isn't interrupted by the
  * publisher's cancellation, so every stored event is reported. User messages added to the history are not events and
  * aren't passed.
  *
@@ -124,14 +124,14 @@ import kotlin.time.Clock
  * A [Task] event for an existing task is ignored by [publish]: neither stored nor delivered.
  *
  * @param idGenerator Generates the id of the generic failure status message.
- * @param onPersisted Called with every persisted [TaskEvent] (e.g. to queue push notifications), non-cancellable and
- * under the stream lock, so it must return quickly.
+ * @param onPersisted Called with every persisted [TaskEvent] and its publisher's call context (e.g. to queue push
+ * notifications), non-cancellable and under the stream lock, so it must return quickly.
  */
 internal class TaskEventStream(
     val taskId: String,
     private val taskStorage: TaskStorage,
     private val idGenerator: IdGenerator,
-    private val onPersisted: (suspend (TaskEvent) -> Unit)? = null,
+    private val onPersisted: (suspend (TaskEvent, ServerCallContext) -> Unit)? = null,
 ) {
     private companion object {
         private val logger = KotlinLogging.logger {}
@@ -353,7 +353,7 @@ internal class TaskEventStream(
             }
 
             if (event.isTerminal()) isTerminated = true
-            onPersisted?.invoke(event)
+            onPersisted?.invoke(event, callContext)
 
             try {
                 fanOut(event) { true }
