@@ -330,6 +330,136 @@ class JSONRPCServerTransportTest {
         assertEquals(A2AErrorCodes.PARSE_ERROR, error.error.code)
     }
 
+    /**
+     * An error response that carries no `ErrorInfo`, as for a malformed request or an unknown method.
+     */
+    private fun plainError(id: RequestId?, code: Int, message: String) = JSONRPCErrorResponse(
+        id = id,
+        error = JSONRPCError(
+            code = code,
+            message = message,
+            data = json.encodeToJsonElement<List<ErrorData>>(emptyList()),
+        ),
+        jsonrpc = JSONRPC_VERSION,
+    )
+
+    private suspend fun assertErrorResponse(requestRaw: String, expected: JSONRPCErrorResponse) {
+        val outcome = JSONRPCServerTransport(MockRequestHandler).handle(requestRaw)
+
+        assertEquals(expected, outcome.singleError(), "Request: $requestRaw")
+    }
+
+    private val getTask = A2AMethod.GetTask.value
+
+    @Test
+    fun testNonObjectBodyIsInvalidRequest() = runTest {
+        val notAnObject = "The request must be a JSON object"
+
+        mapOf(
+            """5""" to notAnObject,
+            """"x"""" to notAnObject,
+            """true""" to notAnObject,
+            """null""" to notAnObject,
+            """[]""" to "Batch requests are not supported",
+            //language=JSON
+            """[{"jsonrpc":"2.0","id":"1","method":"$getTask"}]""" to "Batch requests are not supported",
+        ).forEach { (body, message) ->
+            assertErrorResponse(body, plainError(null, A2AErrorCodes.INVALID_REQUEST, message))
+        }
+    }
+
+    @Test
+    fun testNullIdIsInvalidRequest() = runTest {
+        assertErrorResponse(
+            //language=JSON
+            """{"jsonrpc":"2.0","id":null,"method":"$getTask"}""",
+            plainError(
+                null,
+                A2AErrorCodes.INVALID_REQUEST,
+                "Cannot parse request id to JSON-RPC id:\nInvalid RequestId type",
+            ),
+        )
+    }
+
+    @Test
+    fun testMissingIdIsInvalidRequestEvenForUnknownMethod() = runTest {
+        listOf(getTask, "unknown.method").forEach { method ->
+            assertErrorResponse(
+                //language=JSON
+                """{"jsonrpc":"2.0","method":"$method"}""",
+                plainError(null, A2AErrorCodes.INVALID_REQUEST, "No id parameter"),
+            )
+        }
+    }
+
+    @Test
+    fun testInvalidJsonrpcVersionIsInvalidRequestEvenForUnknownMethod() = runTest {
+        listOf(
+            """"jsonrpc":2.0,""",
+            """"jsonrpc":{},""",
+            """"jsonrpc":[],""",
+            """"jsonrpc":null,""",
+            """"jsonrpc":"1.0",""",
+            "",
+        ).forEach { version ->
+            listOf(getTask, "unknown.method").forEach { method ->
+                assertErrorResponse(
+                    //language=JSON
+                    """{$version"id":"test-1","method":"$method"}""",
+                    plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "Unsupported JSON-RPC version"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun testNonStringMethodIsInvalidRequest() = runTest {
+        listOf("5", "null", "true", "{}", "[]").forEach { method ->
+            assertErrorResponse(
+                //language=JSON
+                """{"jsonrpc":"2.0","id":"test-1","method":$method}""",
+                plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "The method must be a string"),
+            )
+        }
+
+        assertErrorResponse(
+            //language=JSON
+            """{"jsonrpc":"2.0","id":"test-1"}""",
+            plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "The method must be a string"),
+        )
+    }
+
+    @Test
+    fun testScalarParamsAreInvalidRequest() = runTest {
+        listOf(""""x"""", "5", "true").forEach { params ->
+            assertErrorResponse(
+                //language=JSON
+                """{"jsonrpc":"2.0","id":"test-1","method":"$getTask","params":$params}""",
+                plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "The request params must be a structured value"),
+            )
+        }
+    }
+
+    @Test
+    fun testArrayAndNullParamsAreInvalidParams() = runTest {
+        listOf("[]", """["task-1"]""", "null").forEach { params ->
+            assertErrorResponse(
+                //language=JSON
+                """{"jsonrpc":"2.0","id":"test-1","method":"$getTask","params":$params}""",
+                plainError(requestId, A2AErrorCodes.INVALID_PARAMS, "The request params must be a JSON object"),
+            )
+        }
+    }
+
+    @Test
+    fun testEmptyParamNameIsInvalidParams() = runTest {
+        assertErrorResponse(
+            //language=JSON
+            """{"jsonrpc":"2.0","id":"test-1","method":"$getTask","params":{"":"x"}}""",
+            plainError(requestId, A2AErrorCodes.INVALID_PARAMS, "Empty parameter names are not allowed"),
+        )
+    }
+
     @Test
     fun testRequestWithoutParams() = runTest {
         val outcome = JSONRPCServerTransport(MockRequestHandler).handle(
