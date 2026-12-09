@@ -18,4 +18,25 @@ class ResponsesSerializationTest {
             json.decodeFromString<ListTaskPushNotificationConfigsResponse>("{}")
         )
     }
+
+    @Test
+    fun testListTasksResponseWithOmittedFieldsDecodes() {
+        // ProtoJSON omits fields that hold their default value, so an empty last page arrives as `{}`.
+        assertEquals(
+            ListTasksResponse(),
+            json.decodeFromString<ListTasksResponse>("{}")
+        )
+        assertEquals(
+            ListTasksResponse(pageSize = 50),
+            json.decodeFromString<ListTasksResponse>("""{"pageSize": 50}""")
+        )
+    }
+
+    @Test
+    fun testListTasksResponseAlwaysEncodesEveryField() {
+        assertEquals(
+            """{"tasks":[],"nextPageToken":"","pageSize":0,"totalSize":0}""",
+            json.encodeToString(ListTasksResponse())
+        )
+    }
 }

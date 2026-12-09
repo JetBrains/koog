@@ -1,5 +1,6 @@
 package ai.koog.a2a.model
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 
 /**
@@ -10,19 +11,26 @@ public sealed interface Response
 /**
  * Result object for `ListTasks` method.
  *
+ * A ProtoJSON encoder omits fields that hold their default value, so any of the properties may be missing on the wire
+ * and decodes to its default. All of them are always emitted.
+ *
  * @property tasks Array of tasks matching the specified criteria, sorted by status timestamp in descending order (most
  * recently updated first).
  * @property nextPageToken A token to retrieve the next page of results, or empty if there are no more results in the
- * list. Always present on the wire.
+ * list.
  * @property pageSize The page size used for this response.
  * @property totalSize Total number of tasks available (before pagination).
  */
 @Serializable
 public data class ListTasksResponse(
-    public val tasks: List<Task>,
-    public val nextPageToken: String,
-    public val pageSize: Int,
-    public val totalSize: Int,
+    @EncodeDefault
+    public val tasks: List<Task> = emptyList(),
+    @EncodeDefault
+    public val nextPageToken: String = "",
+    @EncodeDefault
+    public val pageSize: Int = 0,
+    @EncodeDefault
+    public val totalSize: Int = 0,
 ) : Response
 
 /**

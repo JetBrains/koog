@@ -2,6 +2,7 @@ package ai.koog.a2a.model
 
 import ai.koog.a2a.serialization.OAuthFlowSerializer
 import ai.koog.a2a.serialization.SecuritySchemeSerializer
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -280,13 +281,16 @@ public sealed interface OAuthFlow {
  *
  * @property authorizationUrl The authorization URL to be used for this flow. This MUST be a URL and use TLS.
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL and use TLS.
+ * @property scopes The available scopes for this flow. May be missing on the wire when empty (a ProtoJSON encoder omits
+ * an empty map), but is always emitted.
  * @property pkceRequired Indicates if PKCE (RFC 7636) is required for this flow.
  */
 @Serializable
 public data class AuthorizationCodeOAuthFlow(
     public val authorizationUrl: String,
     public val tokenUrl: String,
-    override val scopes: Map<String, String>,
+    @EncodeDefault
+    override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null,
     public val pkceRequired: Boolean? = null,
 ) : OAuthFlow {
@@ -299,11 +303,14 @@ public data class AuthorizationCodeOAuthFlow(
  * Defines configuration details for the OAuth 2.0 Client Credentials flow.
  *
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL.
+ * @property scopes The available scopes for this flow. May be missing on the wire when empty (a ProtoJSON encoder omits
+ * an empty map), but is always emitted.
  */
 @Serializable
 public data class ClientCredentialsOAuthFlow(
     public val tokenUrl: String,
-    override val scopes: Map<String, String>,
+    @EncodeDefault
+    override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
 ) : OAuthFlow {
     public companion object {
@@ -352,12 +359,15 @@ public data class PasswordOAuthFlow(
  *
  * @property deviceAuthorizationUrl The device authorization endpoint URL.
  * @property tokenUrl The token URL to be used for this flow.
+ * @property scopes The available scopes for this flow. May be missing on the wire when empty (a ProtoJSON encoder omits
+ * an empty map), but is always emitted.
  */
 @Serializable
 public data class DeviceCodeOAuthFlow(
     public val deviceAuthorizationUrl: String,
     public val tokenUrl: String,
-    override val scopes: Map<String, String>,
+    @EncodeDefault
+    override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null,
 ) : OAuthFlow {
     public companion object {
