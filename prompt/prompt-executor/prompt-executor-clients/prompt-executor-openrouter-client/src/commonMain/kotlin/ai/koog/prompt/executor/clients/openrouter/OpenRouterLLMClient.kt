@@ -186,8 +186,10 @@ public class OpenRouterLLMClient @JvmOverloads constructor(
 
         response.collect { chunk ->
             chunk.choices.firstOrNull()?.let { choice ->
-                choice.delta.content?.let { emitTextDelta(it) }
+                // A chunk can carry the last reasoning token together with the first content or tool call token,
+                // so reasoning goes first to keep the order the model produced them in.
                 choice.delta.reasoning?.let { emitReasoningDelta(text = it) }
+                choice.delta.content?.let { emitTextDelta(it) }
 
                 choice.delta.toolCalls?.forEach { streamToolCall ->
                     val index = streamToolCall.index
