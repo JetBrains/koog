@@ -449,6 +449,30 @@ class AgentCardSerializationTest {
     }
 
     @Test
+    fun testOAuthFlowsWithoutScopes() {
+        // ProtoJSON omits an empty map, so a flow without scopes arrives without the key.
+        val flows: Map<OAuthFlow, String> = mapOf(
+            AuthorizationCodeOAuthFlow(
+                authorizationUrl = "https://auth.example.com/authorize",
+                tokenUrl = "https://auth.example.com/token"
+            ) to """{"authorizationCode":{"authorizationUrl":"https://auth.example.com/authorize","tokenUrl":"https://auth.example.com/token","scopes":{}}}""",
+            ClientCredentialsOAuthFlow(
+                tokenUrl = "https://auth.example.com/token"
+            ) to """{"clientCredentials":{"tokenUrl":"https://auth.example.com/token","scopes":{}}}""",
+            DeviceCodeOAuthFlow(
+                deviceAuthorizationUrl = "https://auth.example.com/device",
+                tokenUrl = "https://auth.example.com/token"
+            ) to """{"deviceCode":{"deviceAuthorizationUrl":"https://auth.example.com/device","tokenUrl":"https://auth.example.com/token","scopes":{}}}"""
+        )
+
+        flows.forEach { (flow, expectedJson) ->
+            val withoutScopes = expectedJson.replace(""","scopes":{}""", "")
+            assertEquals(flow, Json.decodeFromString<OAuthFlow>(withoutScopes))
+            assertEquals(expectedJson, Json.encodeToString<OAuthFlow>(flow))
+        }
+    }
+
+    @Test
     fun testAgentCapabilitiesSerialization() {
         // Test default capabilities
         val defaultCapabilities = AgentCapabilities()
