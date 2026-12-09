@@ -6,6 +6,7 @@ import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.serialization.EventSerializer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -13,12 +14,16 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.job
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * Simple implementation of a notification sender: performs an HTTP `POST` of the event to the config URL.
+ *
+ * ### Requests
  *
  * - The body is the [Event] serialized as a `StreamResponse` (for example, `{"task": {...}}`) with
  *   the `application/json` content type.
@@ -31,12 +36,28 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Doesn't perform any configuration validation (for example, the safety of the URL).
  *
- * @param baseHttpClient The HTTP client to derive the sender's client from.
+ * ### Client ownership
+ *
+ * - When [baseHttpClient] is `null`, the sender creates its own [HttpClient] with the default engine (on the JVM, a
+ *   Ktor client engine must be on the classpath) and closes it, engine included, in [close].
+ * - A supplied client stays owned by the caller: the sender derives its own client from it with [HttpClient.config],
+ *   and [close] releases only that derived client, never the supplied client or its engine.
+ *
+ * ### Supplied client security
+ *
+ * The derived client keeps every plugin and default of [baseHttpClient] (default request headers and base URL,
+ * authentication, cookies, logging, retries, etc.), and they all apply to webhook requests, whose URLs are chosen by
+ * remote clients. Credentials configured on the client can leak to any registered URL.
+ *
+ * Don't reuse a client that makes trusted requests (for example, one carrying API keys or other credentials); pass a
+ * dedicated client instead.
+ *
+ * @param baseHttpClient The client to derive the sender's client from, or `null` to create and own one.
  * @param json The JSON configuration used to serialize the payload. By default, null and default values are omitted.
  * @param timeout The timeout of the whole request. Defaults to 15 seconds.
  */
 public class SimplePushNotificationSender(
-    baseHttpClient: HttpClient,
+    baseHttpClient: HttpClient? = null,
     private val json: Json = DEFAULT_JSON,
     timeout: Duration = DEFAULT_TIMEOUT,
 ) : PushNotificationSender, AutoCloseable {
@@ -61,12 +82,18 @@ public class SimplePushNotificationSender(
         public val DEFAULT_TIMEOUT: Duration = 15.seconds
     }
 
-    private val httpClient = baseHttpClient.config {
-        install(HttpTimeout) {
-            requestTimeoutMillis = timeout.inWholeMilliseconds
+    private val ownsHttpClient: Boolean = baseHttpClient == null
+
+    internal val httpClient: HttpClient = run {
+        val configure: HttpClientConfig<*>.() -> Unit = {
+            install(HttpTimeout) {
+                requestTimeoutMillis = timeout.inWholeMilliseconds
+            }
+
+            expectSuccess = true
         }
 
-        expectSuccess = true
+        baseHttpClient?.config(configure) ?: HttpClient(configure)
     }
 
     override suspend fun send(config: TaskPushNotificationConfig, event: Event) {
@@ -101,6 +128,16 @@ public class SimplePushNotificationSender(
     }
 
     override fun close() {
-        httpClient.close()
+        if (ownsHttpClient) {
+            httpClient.close()
+        } else {
+            /*
+             * HttpClient.close() would also close the base client's engine when the base client owns it.
+             * Completing the job relies on a Ktor internal (the client's job being a CompletableJob): Ktor has no
+             * public way to release only a derived client. It may break with newer Ktor versions; check it when
+             * upgrading.
+             */
+            (httpClient.coroutineContext.job as CompletableJob).complete()
+        }
     }
 }
