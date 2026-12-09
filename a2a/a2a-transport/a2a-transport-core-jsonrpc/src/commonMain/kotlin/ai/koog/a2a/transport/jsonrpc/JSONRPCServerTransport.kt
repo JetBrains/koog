@@ -41,11 +41,12 @@ import kotlinx.coroutines.flow.produceIn
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 
 /**
@@ -54,6 +55,15 @@ import kotlinx.serialization.serializer
  *
  * [handleRequest] is the entry point for a raw request. Every request is checked against [supportedVersions] before
  * it is dispatched, see [checkVersion].
+ *
+ * ### Request envelope
+ *
+ * A request must be a JSON object with `"jsonrpc": "2.0"`, a string `method`, and a string or integer `id`. A body
+ * that is not valid JSON is answered with a parse error (-32700); any other malformed envelope is answered with
+ * Invalid Request (-32600).
+ *
+ * Notifications (requests without an `id`) and requests with `"id": null` are rejected with Invalid Request, although
+ * JSON-RPC 2.0 allows them, because every A2A method returns a result. Batches are not supported.
  *
  * @param supportedVersions The A2A protocol versions accepted in the `A2A-Version` header, compared by `Major.Minor`.
  * A missing or empty header is treated as version `0.3`, so it is rejected unless `0.3` is added here, which does not
@@ -417,17 +427,24 @@ public open class JSONRPCServerTransport(
      * The first parsing step: parses the JSON body and the request ID.
      *
      * @throws A2AParseException If the body is not valid JSON.
-     * @throws A2AInvalidRequestException If the `id` is not a valid JSON-RPC id.
+     * @throws A2AInvalidRequestException If the body is not a JSON object (a batch is reported as unsupported), or the
+     * `id` is not a string or an integer, `null` included.
      */
     protected fun parseJsonRequest(raw: String): ParsedJsonRequest {
-        val jsonBody = try {
-            JSONRPCJson.decodeFromString<JsonObject>(raw)
+        val jsonBody: JsonElement = try {
+            JSONRPCJson.decodeFromString<JsonElement>(raw)
         } catch (e: SerializationException) {
             throw A2AParseException("Cannot parse request body to JSON:\n${e.message}")
         }
 
+        val jsonObject = when (jsonBody) {
+            is JsonObject -> jsonBody
+            is JsonArray -> throw A2AInvalidRequestException("Batch requests are not supported")
+            else -> throw A2AInvalidRequestException("The request must be a JSON object")
+        }
+
         // According to A2A TCK, need to parse id early to reply with provided id in error messages
-        val id = jsonBody["id"]?.let {
+        val id = jsonObject["id"]?.let {
             try {
                 JSONRPCJson.decodeFromJsonElement<RequestId>(it)
             } catch (e: SerializationException) {
@@ -435,50 +452,58 @@ public open class JSONRPCServerTransport(
             }
         }
 
-        return ParsedJsonRequest(jsonBody, id)
+        return ParsedJsonRequest(jsonObject, id)
     }
 
     /**
-     * The second parsing step: parses the JSON-RPC request and resolves the A2A method.
+     * The second parsing step: validates the request envelope, then resolves the A2A method and reads the params.
      *
+     * The envelope is validated in this order: `jsonrpc`, `id`, `method`. A malformed envelope is reported before the
+     * method is looked up.
+     *
+     * @throws A2AInvalidRequestException If `jsonrpc` is not the string `2.0`, the `id` is missing, the `method` is not
+     * a string, or the `params` are a scalar.
      * @throws A2AMethodNotFoundException If the method is unknown.
-     * @throws A2AInvalidRequestException If the method, the `id`, or a supported `jsonrpc` version is missing.
-     * @throws A2AInvalidParamsException If the params are not a JSON object or have an empty parameter name.
+     * @throws A2AInvalidParamsException If the params are `null` or an array, or an object with an empty parameter name.
      */
     protected fun parseJSONRPCRequest(jsonRequest: ParsedJsonRequest): ParsedJSONRPCRequest {
-        val a2aMethod = (jsonRequest.body["method"] as? JsonPrimitive)
-            ?.content
-            ?.let {
-                A2AMethod.entries.find { m -> m.value == it }
-                    ?: throw A2AMethodNotFoundException("Method not found: $it")
-            }
-            ?: throw A2AInvalidRequestException("No method parameter")
+        val body = jsonRequest.body
 
-        val params = jsonRequest.body["params"]
-            ?.let {
-                try {
-                    JSONRPCJson
-                        .decodeFromJsonElement<JsonObject>(it)
-                        .also {
-                            // According to A2A TCK, empty parameter names are not allowed
-                            if (it.keys.any { it.isEmpty() }) {
-                                throw A2AInvalidParamsException("Empty parameter names are not allowed")
-                            }
-                        }
-                } catch (e: SerializationException) {
-                    throw A2AInvalidParamsException("Cannot parse request params to JSON:\n${e.message}")
+        val jsonrpc = (body["jsonrpc"] as? JsonPrimitive)
+            ?.takeIf { it.isString && it.content == JSONRPC_VERSION }
+            ?.content
+            ?: throw A2AInvalidRequestException("Unsupported JSON-RPC version")
+
+        val id = jsonRequest.requestId ?: throw A2AInvalidRequestException("No id parameter")
+
+        val methodName = (body["method"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.content
+            ?: throw A2AInvalidRequestException("The method must be a string")
+
+        val a2aMethod = A2AMethod.entries.find { it.value == methodName }
+            ?: throw A2AMethodNotFoundException("Method not found: $methodName")
+
+        val params = when (val element = body["params"]) {
+            null -> JsonNull
+
+            is JsonObject -> element.also {
+                // According to A2A TCK, empty parameter names are not allowed
+                if (it.keys.any { name -> name.isEmpty() }) {
+                    throw A2AInvalidParamsException("Empty parameter names are not allowed")
                 }
             }
 
-        val jsonrpc = jsonRequest.body["jsonrpc"]
-            ?.jsonPrimitive?.content
-            ?.takeIf { it == JSONRPC_VERSION }
-            ?: throw A2AInvalidRequestException("Unsupported JSON-RPC version")
+            // JSON-RPC requires structured params; A2A uses named ones, so an array or null is invalid params
+            is JsonArray, is JsonNull -> throw A2AInvalidParamsException("The request params must be a JSON object")
+
+            else -> throw A2AInvalidRequestException("The request params must be a structured value")
+        }
 
         val jsonrpcBody = JSONRPCRequest(
-            id = jsonRequest.requestId ?: throw A2AInvalidRequestException("No id parameter"),
+            id = id,
             method = a2aMethod.value,
-            params = params ?: JsonNull,
+            params = params,
             jsonrpc = jsonrpc,
         )
 
