@@ -11,8 +11,6 @@ import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.SimplePushNotificationSender
 import ai.koog.a2a.transport.server.jsonrpc.http.HttpJSONRPCServerTransport
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
 import io.ktor.server.netty.Netty
 
 private val logger = KotlinLogging.logger {}
@@ -57,7 +55,7 @@ suspend fun main() {
     )
 
     // The server answers the push RPCs with -32003 unless it has both a config storage and a sender.
-    val pushSender = SimplePushNotificationSender(HttpClient(CIO))
+    val pushSender = SimplePushNotificationSender()
 
     val a2aServer = A2AServer(
         agentExecutor = TckAgentExecutor(),

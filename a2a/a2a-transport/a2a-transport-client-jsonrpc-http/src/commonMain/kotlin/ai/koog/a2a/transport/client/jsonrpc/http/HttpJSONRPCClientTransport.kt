@@ -201,7 +201,12 @@ public open class HttpJSONRPCClientTransport(
         if (ownsHttpClient) {
             httpClient.close()
         } else {
-            // HttpClient.close() would also close the base client's engine when the base client owns it
+            /*
+             * HttpClient.close() would also close the base client's engine when the base client owns it.
+             * Completing the job relies on a Ktor internal (the client's job being a CompletableJob): Ktor has no
+             * public way to release only a derived client. It may break with newer Ktor versions; check it when
+             * upgrading.
+             */
             (httpClient.coroutineContext.job as CompletableJob).complete()
         }
     }

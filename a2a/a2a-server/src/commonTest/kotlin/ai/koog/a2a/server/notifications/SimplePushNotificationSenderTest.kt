@@ -8,15 +8,20 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.HttpClientEngineConfig
+import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
 import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.get
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
+import io.ktor.utils.io.InternalAPI
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
@@ -25,6 +30,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -147,5 +153,43 @@ class SimplePushNotificationSenderTest {
                 sender.send(config, task)
             }
         }
+    }
+
+    @OptIn(InternalAPI::class)
+    private class CloseTrackingEngine(private val delegate: HttpClientEngine) : HttpClientEngine by delegate {
+        var closed = false
+
+        override fun close() {
+            closed = true
+            delegate.close()
+        }
+    }
+
+    @Test
+    fun testSuppliedHttpClientAndItsEngineStayOpenAfterClose() = runTest {
+        val recorder = Recorder()
+        val trackingEngine = CloseTrackingEngine(
+            MockEngine { request ->
+                recorder.requests += request
+                respond("", HttpStatusCode.OK)
+            }
+        )
+        // Created through a factory, so the base client owns its engine
+        val baseHttpClient = HttpClient(
+            object : HttpClientEngineFactory<HttpClientEngineConfig> {
+                override fun create(block: HttpClientEngineConfig.() -> Unit): HttpClientEngine = trackingEngine
+            }
+        )
+
+        val sender = SimplePushNotificationSender(baseHttpClient)
+        sender.send(config, task)
+        sender.close()
+
+        assertFalse(trackingEngine.closed)
+        assertEquals(HttpStatusCode.OK, baseHttpClient.get("https://example.com/other").status)
+        assertEquals(
+            listOf("https://example.com/webhook", "https://example.com/other"),
+            recorder.requests.map { it.url.toString() }
+        )
     }
 }
