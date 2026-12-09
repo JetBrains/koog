@@ -99,6 +99,7 @@ nav:
       - Chess: examples/Chess.md
       - Guesser: examples/Guesser.md
       - Langfuse: examples/Langfuse.md
+      - MCP - Floo: examples/FlooMcp.md
       - MCP - Google Maps: examples/GoogleMapsMcp.md
       - MCP - Playwright: examples/PlaywrightMcp.md
       - MCP - Unity: examples/UnityMcp.md
