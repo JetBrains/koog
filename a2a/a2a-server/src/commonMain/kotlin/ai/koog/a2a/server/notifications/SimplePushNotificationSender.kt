@@ -29,6 +29,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * - The body is the [Event] serialized as a `StreamResponse` (for example, `{"task": {...}}`) with
  *   the `application/json` content type.
+ * - The content type deliberately deviates from the specification: webhook calls use the payloads of the HTTP+JSON
+ *   binding, whose `Content-Type` SHOULD be `application/a2a+json`. The sender uses `application/json`, like the
+ *   Python A2A SDK, because receivers commonly accept only that.
+ * - For another content type or any other request customization, implement [PushNotificationSender].
  * - If [TaskPushNotificationConfig.authentication] has credentials, the `Authorization: <scheme> <credentials>`
  *   header is set.
  * - If [TaskPushNotificationConfig.token] is set, it is sent in the [A2AHeaders.X_A2A_NOTIFICATION_TOKEN] header.
@@ -59,12 +63,10 @@ import kotlin.time.Duration.Companion.seconds
  * dedicated client instead.
  *
  * @param baseHttpClient The client to derive the sender's client from, or `null` to create and own one.
- * @param json The JSON configuration used to serialize the payload. By default, null and default values are omitted.
  * @param timeout The timeout of the whole request. Defaults to 15 seconds.
  */
 public class SimplePushNotificationSender(
     baseHttpClient: HttpClient? = null,
-    private val json: Json = DEFAULT_JSON,
     timeout: Duration = DEFAULT_TIMEOUT,
 ) : PushNotificationSender, AutoCloseable {
     /**
@@ -73,13 +75,12 @@ public class SimplePushNotificationSender(
     public companion object {
         private val logger = KotlinLogging.logger {}
 
-        /**
-         * The default JSON configuration: omits null and default values, as the other A2A transports do.
+        /*
+         * Omits null and default values, as the other A2A transports do.
          */
-        public val DEFAULT_JSON: Json = Json {
+        private val json: Json = Json {
             explicitNulls = false
             encodeDefaults = false
-            ignoreUnknownKeys = true
         }
 
         /**
