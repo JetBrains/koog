@@ -13,10 +13,13 @@ import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -166,6 +169,24 @@ class PushNotificationDispatcherTest {
 
         assertEquals(pushes("c1", events.drop(1)), sentTo("c1"))
         assertEquals(pushes("c2", listOf(events[0], events[2])), sentTo("c2"))
+    }
+
+    @Test
+    fun testErrorFromSenderIsNotSwallowed() = runTest {
+        val uncaught = mutableListOf<Throwable>()
+        val scope = CoroutineScope(
+            SupervisorJob() + StandardTestDispatcher(testScheduler) + CoroutineExceptionHandler { _, e -> uncaught += e }
+        )
+        val dispatcher = createDispatcher(scope)
+        saveConfigs("task-1", "c1")
+        val error = NotImplementedError("sender stub")
+        sender.failure = { _, _ -> error }
+
+        dispatcher.enqueue(event("task-1", 1))
+        runCurrent()
+
+        assertEquals(listOf<Throwable>(error), uncaught)
+        scope.cancel()
     }
 
     @Test
