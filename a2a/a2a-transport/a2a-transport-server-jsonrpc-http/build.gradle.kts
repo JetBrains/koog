@@ -16,7 +16,6 @@ kotlin {
                 api(libs.kotlinx.serialization.json)
                 api(libs.ktor.server.core)
                 implementation(libs.ktor.server.sse)
-                implementation(libs.ktor.server.cors)
             }
         }
 
@@ -30,7 +29,6 @@ kotlin {
             dependencies {
                 implementation(kotlin("test-junit5"))
                 implementation(libs.ktor.server.test.host)
-                implementation(libs.ktor.server.cio)
                 implementation(libs.ktor.server.content.negotiation)
                 implementation(libs.ktor.serialization.kotlinx.json)
             }

@@ -16,13 +16,20 @@ import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationSender
 import ai.koog.a2a.test.BaseA2AProtocolTest
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
-import ai.koog.a2a.transport.server.jsonrpc.http.HttpJSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
+import io.ktor.server.application.install
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
 import kotlinx.coroutines.runBlocking
 
 abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
@@ -30,13 +37,13 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
     protected val testPath = "/a2a"
     protected lateinit var serverUrl: String
 
-    protected lateinit var serverTransport: HttpJSONRPCServerTransport
+    protected lateinit var ktorServer: EmbeddedServer<*, *>
     protected lateinit var clientTransport: HttpJSONRPCClientTransport
     protected lateinit var httpClient: HttpClient
 
     override lateinit var client: A2AClient
 
-    open fun setup(): Unit = runBlocking {
+    open fun setup() {
         val agentCard = createAgentCard()
         val agentCardExtended = createExtendedAgentCard()
 
@@ -53,18 +60,16 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             },
         )
 
-        serverTransport = HttpJSONRPCServerTransport(a2aServer)
+        ktorServer = embeddedServer(Netty, port = 0) {
+            install(SSE)
 
-        serverTransport.start(
-            engineFactory = Netty,
-            port = 0,
-            path = testPath,
-            wait = false,
-            agentCard = agentCard,
-            agentCardPath = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
-        )
+            routing {
+                a2aJsonRpcTransportRoute(testPath, JSONRPCServerTransport(a2aServer))
+                a2aAgentCardRoute(A2APaths.AGENT_CARD_WELL_KNOWN_PATH, agentCard)
+            }
+        }.start(wait = false)
 
-        testPort = serverTransport.boundPort()
+        testPort = runBlocking { ktorServer.engine.resolvedConnectors().first().port }
         serverUrl = "http://localhost:$testPort$testPath"
 
         httpClient = HttpClient(CIO) {
@@ -79,11 +84,13 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
 
         clientTransport = HttpJSONRPCClientTransport(serverUrl, httpClient)
 
-        val resolvedAgentCard = UrlAgentCardResolver(
-            baseUrl = serverUrl,
-            path = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
-            baseHttpClient = httpClient,
-        ).use { it.resolve() }
+        val resolvedAgentCard = runBlocking {
+            UrlAgentCardResolver(
+                baseUrl = serverUrl,
+                path = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
+                baseHttpClient = httpClient,
+            ).use { it.resolve() }
+        }
 
         client = A2AClient(
             card = resolvedAgentCard,
@@ -91,10 +98,10 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
         )
     }
 
-    open fun tearDown() = runBlocking {
+    open fun tearDown() {
         clientTransport.close()
         httpClient.close()
-        serverTransport.stop()
+        ktorServer.stop(gracePeriodMillis = 1000, timeoutMillis = 2000)
     }
 
     private fun createAgentCard(): AgentCard = AgentCard(

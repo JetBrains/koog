@@ -268,52 +268,21 @@ import kotlin.time.Duration
  * // 3. Create the A2AServer instance (or your extended version)
  * val a2aServer = A2AServer(...)
  *
- * // 4. Create HTTP JSON-RPC transport
- * val transport = HttpJSONRPCServerTransport(
- *     requestHandler = a2aServer
- * )
+ * // 4. Create the JSON-RPC transport over the server
+ * val transport = JSONRPCServerTransport(a2aServer)
  *
- * // 5. Start the server
- * transport.start(
- *     engineFactory = Netty,
- *     port = 8080,
- *     path = "/a2a",
- *     wait = true,
- *     agentCard = agentCard,
- *     agentCardPath = A2APaths.AGENT_CARD_WELL_KNOWN_PATH
- * )
- * ```
- *
- * ### Integration with existing Ktor application
- *
- * In an existing Ktor application, mount the A2A server as a route:
- *
- * ```kotlin
- * val agentCard = AgentCard(...)
- * val a2aServer = A2AServer(...)
- * val transport = HttpJSONRPCServerTransport(a2aServer)
- *
+ * // 5. Serve the transport and the agent card on a Ktor server
  * embeddedServer(Netty, port = 8080) {
- *     install(SSE)  // Required for streaming support
- *
- *     // To serve AgentCard instance
- *     install(ContentNegotiation) {
- *        json(Json)
- *     }
+ *     install(SSE) // Required for streaming support
  *
  *     routing {
- *         // Your existing routes...
- *
- *         // Mount A2A JSON-RPC server transport
  *         a2aJsonRpcTransportRoute("/a2a", transport)
- *
- *         // Serve agent card
- *         get("/a2a/agent-card.json") {
- *             call.respond(agentCard)
- *         }
+ *         a2aAgentCardRoute(A2APaths.AGENT_CARD_WELL_KNOWN_PATH, agentCard)
  *     }
  * }.start(wait = true)
  * ```
+ *
+ * To serve the agent in an existing Ktor application, mount the same routes into its `routing` block.
  *
  * @param agentExecutor The executor containing the core agent logic.
  * @param agentCard The agent card describing this agent's capabilities and metadata.

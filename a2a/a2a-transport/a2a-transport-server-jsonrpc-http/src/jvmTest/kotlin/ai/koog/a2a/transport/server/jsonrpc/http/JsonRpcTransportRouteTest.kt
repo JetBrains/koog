@@ -43,7 +43,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
-import io.ktor.client.HttpClient
 import io.ktor.client.plugins.sse.sse
 import io.ktor.client.request.accept
 import io.ktor.client.request.get
@@ -57,7 +56,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.cio.CIO
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.sse.SSE
 import io.ktor.server.testing.testApplication
@@ -71,16 +69,14 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
-import io.ktor.client.engine.cio.CIO as ClientCIO
 import io.ktor.client.plugins.sse.SSE as SSEClient
 
 /**
- * Tests what the HTTP layer adds to [JSONRPCServerTransport]: headers to [ServerCallContext], the plain JSON and SSE
- * responses and the standalone server. Protocol behavior is covered by `JSONRPCServerTransportTest`.
+ * Tests what [a2aJsonRpcTransportRoute] adds to [JSONRPCServerTransport]: headers to [ServerCallContext], the plain
+ * JSON and SSE responses and the call context customizer. Protocol behavior is covered by
+ * `JSONRPCServerTransportTest`.
  */
-class HttpJSONRPCServerTransportTest {
+class JsonRpcTransportRouteTest {
     /**
      * Answers the fixtures the tests below need; any other method is not expected to be called.
      */
@@ -161,7 +157,7 @@ class HttpJSONRPCServerTransportTest {
             install(SSE)
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", HttpJSONRPCServerTransport(StubRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(StubRequestHandler))
             }
 
             val response = client.post("/a2a") {
@@ -202,7 +198,7 @@ class HttpJSONRPCServerTransportTest {
             }
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", HttpJSONRPCServerTransport(StubRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(StubRequestHandler))
                 a2aAgentCardRoute("/card", agentCard)
             }
 
@@ -231,7 +227,7 @@ class HttpJSONRPCServerTransportTest {
             }
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", HttpJSONRPCServerTransport(StubRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(StubRequestHandler))
             }
 
             val jsonRpcResponses = buildList {
@@ -282,7 +278,7 @@ class HttpJSONRPCServerTransportTest {
             install(SSE)
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", HttpJSONRPCServerTransport(failingRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(failingRequestHandler))
             }
 
             val response = client.post("/a2a") {
@@ -330,7 +326,7 @@ class HttpJSONRPCServerTransportTest {
             routing {
                 a2aJsonRpcTransportRoute(
                     "/a2a",
-                    HttpJSONRPCServerTransport(handler),
+                    JSONRPCServerTransport(handler),
                     customizeCallContext = customizeCallContext
                 )
             }
@@ -449,64 +445,5 @@ class HttpJSONRPCServerTransportTest {
         // The default context the customizer starts from is the one built from the headers
         assertEquals("1.0", seen?.requestedVersion)
         assertEquals(listOf("alice"), seen?.headers?.get("x-user"))
-    }
-
-    @Test
-    fun testStandaloneTransportPassesCallContextCustomizerToRoute() = runTest {
-        var seen: ServerCallContext? = null
-        val transport = HttpJSONRPCServerTransport(recordingHandler { seen = it })
-
-        transport.start(CIO, 0, "/a2a", customizeCallContext = putUserIntoState)
-        val port = transport.boundPort()
-
-        try {
-            HttpClient(ClientCIO).use { httpClient ->
-                val response = httpClient.post("http://localhost:$port/a2a") {
-                    contentType(ContentType.Application.Json)
-                    header(A2AHeaders.A2A_VERSION, A2AVersions.VERSION_1_0)
-                    header("X-User", "bob")
-                    setBody(rawRequest(A2AMethod.GetTask, getTaskParams, "standalone"))
-                }
-
-                assertEquals(HttpStatusCode.OK, response.status)
-            }
-        } finally {
-            transport.stop()
-        }
-
-        assertEquals(mapOf<StateKey<*>, Any>(userKey to "bob"), seen?.state)
-    }
-
-    @Test
-    fun testBoundPortIsTheResolvedPortOfServerStartedOnPortZero() = runTest {
-        val transport = HttpJSONRPCServerTransport(StubRequestHandler)
-
-        transport.start(CIO, 0, "/a2a")
-        val port = try {
-            transport.boundPort().also { port ->
-                assertNotEquals(0, port)
-
-                HttpClient(ClientCIO).use { httpClient ->
-                    val response = httpClient.post("http://localhost:$port/a2a") {
-                        contentType(ContentType.Application.Json)
-                        header(A2AHeaders.A2A_VERSION, A2AVersions.VERSION_1_0)
-                        setBody(rawRequest(A2AMethod.GetTask, getTaskParams, "bound-port"))
-                    }
-
-                    assertEquals(HttpStatusCode.OK, response.status)
-                    val result = json.decodeFromString<JSONRPCSuccessResponse>(response.bodyAsText()).result
-                    assertEquals(StubRequestHandler.task, json.decodeFromJsonElement<Task>(result))
-                }
-            }
-        } finally {
-            transport.stop()
-        }
-
-        assertFailsWith<IllegalStateException> { transport.boundPort() }
-    }
-
-    @Test
-    fun testBoundPortFailsWhenServerIsNotStarted() = runTest {
-        assertFailsWith<IllegalStateException> { HttpJSONRPCServerTransport(StubRequestHandler).boundPort() }
     }
 }
