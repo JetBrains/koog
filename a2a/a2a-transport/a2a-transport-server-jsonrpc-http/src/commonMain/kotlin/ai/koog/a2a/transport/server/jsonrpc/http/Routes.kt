@@ -39,7 +39,7 @@ import kotlin.time.Instant
  * server to serve multiple A2A agents.
  *
  * The route does not serve an [ai.koog.a2a.model.AgentCard]; serve it manually, or with [a2aAgentCardRoute], to make
- * the agent discoverable. For a standalone Ktor server for a single agent, see [HttpJSONRPCServerTransport].
+ * the agent discoverable.
  *
  * The route requires the `SSE` plugin to be installed. It does not install `ContentNegotiation`, so it can be mounted
  * into an application that installs it.

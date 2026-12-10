@@ -9,15 +9,21 @@ import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.server.A2AServer
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.SimplePushNotificationSender
-import ai.koog.a2a.transport.server.jsonrpc.http.HttpJSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
 
 private val logger = KotlinLogging.logger {}
 
 private const val PORT = 9999
 
-suspend fun main() {
+fun main() {
     logger.info { "Starting TCK A2A Agent on http://localhost:$PORT" }
 
     val agentCard = AgentCard(
@@ -66,14 +72,14 @@ suspend fun main() {
     )
 
     try {
-        HttpJSONRPCServerTransport(a2aServer).start(
-            engineFactory = Netty,
-            port = PORT,
-            path = "/",
-            wait = true,
-            agentCard = agentCard,
-            agentCardPath = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
-        )
+        embeddedServer(Netty, port = PORT) {
+            install(SSE)
+
+            routing {
+                a2aJsonRpcTransportRoute("/", JSONRPCServerTransport(a2aServer))
+                a2aAgentCardRoute(A2APaths.AGENT_CARD_WELL_KNOWN_PATH, agentCard)
+            }
+        }.start(wait = true)
     } finally {
         pushSender.close()
     }

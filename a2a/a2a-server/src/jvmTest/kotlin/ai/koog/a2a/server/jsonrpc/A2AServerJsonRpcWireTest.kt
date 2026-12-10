@@ -33,13 +33,14 @@ import ai.koog.a2a.server.userMessage
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
-import ai.koog.a2a.transport.server.jsonrpc.http.HttpJSONRPCServerTransport
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.accept
@@ -49,9 +50,14 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import io.ktor.server.application.install
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.ApplicationEngineFactory
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -86,15 +92,15 @@ import kotlin.time.TimeSource
 import io.ktor.server.cio.CIO as ServerCIO
 
 /**
- * Checks the HTTP and SSE behaviour of an [A2AServer] served by [HttpJSONRPCServerTransport] that the client API can't
- * observe:
+ * Checks the HTTP and SSE behaviour of an [A2AServer] served by [a2aJsonRpcTransportRoute] on an embedded Ktor server
+ * that the client API can't observe:
  * - heartbeats: sent only when enabled, ignored by the Koog client, and releasing the subscribers of closed clients
  * on both Netty and CIO;
  * - slow-consumer eviction, ending with the final error frame;
  * - A2A errors raised before the first event, answered as plain JSON rather than SSE.
  *
  * The tests read raw sockets and raw HTTP responses and inspect server internals. Each test starts a fresh server with
- * scripted agents and its own transport and stream settings.
+ * scripted agents and its own stream settings.
  *
  * Protocol semantics seen through the client API belong in [A2AServerJsonRpcIntegrationTest].
  */
@@ -103,7 +109,7 @@ class A2AServerJsonRpcWireTest {
     private val heartbeatPeriod = 50.milliseconds
 
     private val httpClient = HttpClient(CIO)
-    private lateinit var serverTransport: HttpJSONRPCServerTransport
+    private lateinit var ktorServer: EmbeddedServer<*, *>
     private lateinit var server: ObservedServer
     private lateinit var client: A2AClient
     private lateinit var serverUrl: String
@@ -134,21 +140,21 @@ class A2AServerJsonRpcWireTest {
         heartbeatPeriod: Duration? = this.heartbeatPeriod,
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
         defaultHeartbeat: Boolean = false,
-    ): Unit = runBlocking {
+    ) {
         val card = testAgentCard(AgentCapabilities(streaming = true))
         server = ObservedServer(ScriptedAgentExecutor(scripts), streamDelivery)
-        serverTransport = HttpJSONRPCServerTransport(server)
-        if (defaultHeartbeat) {
-            serverTransport.start(engineFactory = engineFactory, port = 0, path = testPath)
-        } else {
-            serverTransport.start(
-                engineFactory = engineFactory,
-                port = 0,
-                path = testPath,
-                heartbeatPeriod = heartbeatPeriod,
-            )
-        }
-        serverUrl = "http://localhost:${serverTransport.boundPort()}$testPath"
+        ktorServer = embeddedServer(engineFactory, port = 0) {
+            install(SSE)
+
+            routing {
+                a2aJsonRpcTransportRoute(
+                    testPath,
+                    JSONRPCServerTransport(server),
+                    heartbeatPeriod = if (defaultHeartbeat) null else heartbeatPeriod,
+                )
+            }
+        }.start(wait = false)
+        serverUrl = "http://localhost:${runBlocking { ktorServer.engine.resolvedConnectors().first().port }}$testPath"
         client = A2AClient(card, HttpJSONRPCClientTransport(serverUrl, httpClient))
     }
 
@@ -286,8 +292,8 @@ class A2AServerJsonRpcWireTest {
     }
 
     @AfterTest
-    fun tearDown(): Unit = runBlocking {
-        if (::serverTransport.isInitialized) serverTransport.stop()
+    fun tearDown() {
+        if (::ktorServer.isInitialized) ktorServer.stop(gracePeriodMillis = 1000, timeoutMillis = 2000)
         httpClient.close()
     }
 
@@ -343,7 +349,7 @@ class A2AServerJsonRpcWireTest {
             openSubscription().use { stream ->
                 while (!stream.readLine().contains("heartbeat")) Unit
             }
-            serverTransport.stop()
+            ktorServer.stopSuspend(gracePeriodMillis = 1000, timeoutMillis = 2000)
 
             startServer(Netty, inputRequiredScripts(), defaultHeartbeat = true)
             client.sendMessage(SendMessageRequest(userMessage("ask")))

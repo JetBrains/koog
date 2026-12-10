@@ -44,6 +44,7 @@ kotlin {
                 implementation(libs.ktor.client.logging)
                 implementation(libs.ktor.server.netty)
                 implementation(libs.ktor.server.cio)
+                implementation(libs.ktor.server.sse)
                 runtimeOnly(libs.logback.classic)
             }
         }
