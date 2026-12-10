@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
  * Events queued for a config deleted after the task's last event are still sent, and a new config may get events
  * persisted before it was created. A config that falls behind is handled as [delivery] says.
  *
- * Failures of [sender] and of storage reads are logged and skipped, without retries. Queued events are dropped when
+ * Exceptions from [sender] and from storage reads are logged and skipped, without retries. Queued events are dropped when
  * [scope] is cancelled.
  *
  * @param scope The scope the routers and the workers run in.

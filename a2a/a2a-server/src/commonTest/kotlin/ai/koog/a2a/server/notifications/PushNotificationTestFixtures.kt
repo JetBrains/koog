@@ -22,7 +22,7 @@ internal class GatedPushNotificationSender : PushNotificationSender {
     /**
      * Returns the failure to throw for a notification, or `null` to send it.
      */
-    var failure: (configId: String, event: Event) -> Exception? = { _, _ -> null }
+    var failure: (configId: String, event: Event) -> Throwable? = { _, _ -> null }
 
     private val gates = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
 
