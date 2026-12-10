@@ -488,6 +488,21 @@ class JSONRPCServerTransportTest {
     }
 
     @Test
+    fun testNonA2AExceptionMessageIsNotSentToClient() = runTest {
+        val handler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task =
+                throw IllegalStateException("connect to db failed")
+        }
+
+        val outcome = handle(A2AMethod.GetTask, getTaskParams, handler = handler)
+
+        assertEquals(
+            plainError(requestId, A2AErrorCodes.INTERNAL_ERROR, "Internal error"),
+            outcome.singleError()
+        )
+    }
+
+    @Test
     fun testStreamingErrorBeforeFirstEventIsPlainResponse() = runTest {
         val handler = object : RequestHandler by MockRequestHandler {
             override fun onSubscribeToTask(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> =
