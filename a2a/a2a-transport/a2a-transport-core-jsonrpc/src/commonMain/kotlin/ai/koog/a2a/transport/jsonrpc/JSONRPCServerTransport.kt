@@ -355,6 +355,9 @@ public open class JSONRPCServerTransport(
     /**
      * Converts [e] to a [JSONRPCErrorResponse], mapping all non-[A2AException]s to [A2AInternalErrorException].
      *
+     * An [A2AException] keeps its own message. For any other exception the client gets only the fixed message
+     * `Internal error`; the exception itself is logged, never sent.
+     *
      * @param e The exception to convert.
      * @param requestId The ID of the request being answered, `null` if it is unknown.
      * @throws CancellationException If [e] is one.
@@ -370,7 +373,7 @@ public open class JSONRPCServerTransport(
 
             else -> {
                 logger.warn(e) { "Non-A2A exception was detected when responding to request [requestId=$requestId]" }
-                A2AInternalErrorException("Internal error: ${e.message}")
+                A2AInternalErrorException("Internal error")
             }
         }
 
