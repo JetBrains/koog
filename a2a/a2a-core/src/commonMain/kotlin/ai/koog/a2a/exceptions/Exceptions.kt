@@ -26,7 +26,7 @@ public object A2AErrorCodes {
 
 /**
  * `google.rpc.ErrorInfo.reason` values for A2A errors: the UPPER_SNAKE_CASE error name without the `Error` suffix.
- * They are used together with the [ErrorInfo.domain] `a2a-protocol.org`.
+ * They are used together with the [ErrorInfo.A2A_DOMAIN] domain.
  */
 public object A2AErrorReasons {
     public const val TASK_NOT_FOUND: String = "TASK_NOT_FOUND"

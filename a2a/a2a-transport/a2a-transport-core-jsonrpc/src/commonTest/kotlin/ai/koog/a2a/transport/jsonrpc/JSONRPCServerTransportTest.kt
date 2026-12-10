@@ -488,6 +488,32 @@ class JSONRPCServerTransportTest {
     }
 
     @Test
+    fun testA2AErrorKeepsA2AErrorInfoFirstAndAllDetails() = runTest {
+        val userInfo = ErrorInfo(reason = "QUOTA_EXCEEDED", domain = "example.com", metadata = mapOf("limit" to "5"))
+        val handler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task =
+                throw A2ATaskNotFoundException("Task not found: ${request.id}", details = listOf(userInfo))
+        }
+
+        val outcome = handle(A2AMethod.GetTask, getTaskParams, handler = handler)
+
+        assertEquals(
+            JSONRPCErrorResponse(
+                id = requestId,
+                error = JSONRPCError(
+                    code = A2AErrorCodes.TASK_NOT_FOUND,
+                    message = "Task not found: task-1",
+                    data = json.encodeToJsonElement<List<ErrorData>>(
+                        listOf(ErrorInfo(reason = A2AErrorReasons.TASK_NOT_FOUND), userInfo)
+                    ),
+                ),
+                jsonrpc = JSONRPC_VERSION,
+            ),
+            outcome.singleError()
+        )
+    }
+
+    @Test
     fun testNonA2AExceptionMessageIsNotSentToClient() = runTest {
         val handler = object : RequestHandler by MockRequestHandler {
             override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task =

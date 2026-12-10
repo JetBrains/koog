@@ -394,20 +394,17 @@ public open class JSONRPCServerTransport(
     /**
      * Builds the `data` array entries of the error response from [A2AException.details].
      *
-     * For A2A-specific errors, i.e. those with an [A2AException.reason], a leading [ErrorInfo] with that reason and
-     * the `a2a-protocol.org` domain is added, unless the details already contain an [ErrorInfo],
-     * [as per A2A spec](https://a2a-protocol.org/v1.0.1/specification/#95-error-handling).
+     * For A2A-specific errors, i.e. those with an [A2AException.reason], an [ErrorInfo] with that reason and the
+     * [ErrorInfo.A2A_DOMAIN] domain comes first, followed by all the details,
+     * [as per A2A spec](https://a2a-protocol.org/v1.0.1/specification/#95-error-handling). Other errors carry just
+     * the details.
      *
      * @param e The exception to build the error data for.
      */
     protected open fun toErrorData(e: A2AException): List<ErrorData> {
-        val reason = e.reason
+        val reason = e.reason ?: return e.details
 
-        return if (reason != null && e.details.none { it is ErrorInfo }) {
-            listOf(ErrorInfo(reason = reason)) + e.details
-        } else {
-            e.details
-        }
+        return listOf(ErrorInfo(reason = reason)) + e.details
     }
 
     /**
