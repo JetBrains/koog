@@ -360,8 +360,16 @@ each has one job scoped to one lock.
    fixes the timestamps. Decision D-A3.
 5. **`MessageStorage` out of `A2AServer`/`RequestContext`,** into the Koog feature or an executor-bound helper. Low now,
    since Phase 5 rewrites the consumers anyway. Decision D-A2.
-6. **KDoc consolidation:** one normative place per rule, and compile-checked examples. About 1,000 fewer comment lines;
-   medium effort.
+6. **KDoc consolidation:** one normative place per rule, and compile-checked examples. Medium effort.
+   - Update (2026-12-07): a comment-style pass runs first, under the new `a2a/AGENTS.md` "Comments and KDoc" rules
+     (single-line KDocs expanded, block comments, internal KDoc cut to a few sentences, long KDocs split into `###`
+     sections). The ~1,000-line estimate predates it; re-measure when this slice starts.
+   - Still left for this slice: removing rules restated in several KDocs (keep one normative place, drop "see [X]"
+     chains), and compile-checked examples. The style pass only shortens and restructures, not relocates.
+   - Also in this slice (user, 2026-12-07): cut the KDoc of the internal turn layer to the "internal → a few short
+     sentences" rule. `TurnManager` (class KDoc and `startTurn`/`withTaskProcessor`, ~518 comment lines) and
+     `TaskEventStream` (~203) grew in the style pass because their lock-order/delivery text was kept; keep only what the
+     code can't say (lock order, why a call is non-cancellable), inline at the line it concerns.
 7. **Move the gate into `StreamEntry`;** defer splitting out a `ServerLifecycle`.
 8. **Dependency and visibility hygiene.** Examples: unused `api` Ktor dependencies in a2a-server, five `@OptIn`
    annotations that opt into nothing.
