@@ -136,6 +136,9 @@ Read the [Contributing Guidelines](CONTRIBUTING.md).
 ## Code of Conduct
 This project and the corresponding community are governed by the [JetBrains Open Source and Community Code of Conduct](https://github.com/jetbrains#code-of-conduct). Please make sure you read it.
 
+## Security
+Security vulnerabilities should be reported privately as described in [SECURITY.md](SECURITY.md).
+
 ## License
 Koog is licensed under the [Apache 2.0 License](LICENSE.txt).
 

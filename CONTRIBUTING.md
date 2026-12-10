@@ -7,6 +7,8 @@ One can contribute to the project by reporting issues or submitting changes via 
 Please use [Koog official YouTrack project](https://youtrack.jetbrains.com/issues/KG) for filing feature
 requests and bug reports.
 
+Security vulnerabilities should be reported privately as described in [SECURITY.md](SECURITY.md).
+
 Questions about usage and general inquiries are better suited for the [#koog-agentic-framework](https://kotlinlang.slack.com/messages/koog-agentic-framework/) channel in KotlinLang Slack.
 
 ## Submitting changes
