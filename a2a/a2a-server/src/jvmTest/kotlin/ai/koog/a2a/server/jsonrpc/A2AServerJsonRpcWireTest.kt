@@ -70,7 +70,6 @@ import kotlinx.serialization.json.encodeToJsonElement
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.InputStream
-import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -136,21 +135,20 @@ class A2AServerJsonRpcWireTest {
         streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
         defaultHeartbeat: Boolean = false,
     ): Unit = runBlocking {
-        val port = ServerSocket(0).use { it.localPort }
         val card = testAgentCard(AgentCapabilities(streaming = true))
-        serverUrl = "http://localhost:$port$testPath"
         server = ObservedServer(ScriptedAgentExecutor(scripts), streamDelivery)
         serverTransport = HttpJSONRPCServerTransport(server)
         if (defaultHeartbeat) {
-            serverTransport.start(engineFactory = engineFactory, port = port, path = testPath)
+            serverTransport.start(engineFactory = engineFactory, port = 0, path = testPath)
         } else {
             serverTransport.start(
                 engineFactory = engineFactory,
-                port = port,
+                port = 0,
                 path = testPath,
                 heartbeatPeriod = heartbeatPeriod,
             )
         }
+        serverUrl = "http://localhost:${serverTransport.boundPort()}$testPath"
         client = A2AClient(card, HttpJSONRPCClientTransport(serverUrl, httpClient))
     }
 

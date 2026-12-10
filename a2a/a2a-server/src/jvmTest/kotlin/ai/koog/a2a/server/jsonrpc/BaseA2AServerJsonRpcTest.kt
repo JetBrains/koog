@@ -24,10 +24,9 @@ import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.server.netty.Netty
 import kotlinx.coroutines.runBlocking
-import java.net.ServerSocket
 
 abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
-    protected var testPort: Int? = null
+    protected var testPort: Int = 0
     protected val testPath = "/a2a"
     protected lateinit var serverUrl: String
 
@@ -38,10 +37,6 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
     override lateinit var client: A2AClient
 
     open fun setup(): Unit = runBlocking {
-        // Discover and take any free port
-        testPort = ServerSocket(0).use { it.localPort }
-        serverUrl = "http://localhost:$testPort$testPath"
-
         val agentCard = createAgentCard()
         val agentCardExtended = createExtendedAgentCard()
 
@@ -62,12 +57,15 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
 
         serverTransport.start(
             engineFactory = Netty,
-            port = testPort!!,
+            port = 0,
             path = testPath,
             wait = false,
             agentCard = agentCard,
             agentCardPath = A2APaths.AGENT_CARD_WELL_KNOWN_PATH,
         )
+
+        testPort = serverTransport.boundPort()
+        serverUrl = "http://localhost:$testPort$testPath"
 
         httpClient = HttpClient(CIO) {
             install(Logging) {
