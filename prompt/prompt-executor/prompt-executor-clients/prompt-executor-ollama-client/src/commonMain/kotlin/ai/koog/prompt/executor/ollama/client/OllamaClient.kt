@@ -318,11 +318,13 @@ public class OllamaClient @JvmOverloads constructor(
             try {
                 val chunk = ollamaJson.decodeFromString<OllamaChatResponseDTO>(line)
                 chunk.message?.let { message ->
-                    if (message.content.isNotEmpty()) {
-                        emitTextDelta(text = message.content)
-                    }
+                    // A chunk can carry the last reasoning token together with the first content or tool call token,
+                    // so reasoning goes first to keep the order the model produced them in.
                     if (message.thinking.isNullOrEmpty().not()) {
                         emitReasoningDelta(text = message.thinking)
+                    }
+                    if (message.content.isNotEmpty()) {
+                        emitTextDelta(text = message.content)
                     }
                     message.toolCalls?.forEachIndexed { index, toolCall ->
                         val name = toolCall.function.name

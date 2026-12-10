@@ -206,16 +206,17 @@ public class SpringAiLLMClient(
                 lastChatResponse = chatResponse
                 for ((generationIndex, generation) in chatResponse.results.withIndex()) {
                     val assistantMessage = generation.output
-                    val text = assistantMessage.text
-                    if (!text.isNullOrEmpty()) {
-                        emitTextDelta(text, generationIndex)
-                    }
-                    // Emit reasoning content if present
+                    // A chunk can carry the last reasoning token together with the first content or tool call token,
+                    // so reasoning goes first to keep the order the model produced them in.
                     val reasoningContent = assistantMessage.metadata["reasoningContent"]
                         ?.toString()
                         ?.takeIf { it.isNotEmpty() }
                     if (reasoningContent != null) {
                         emitReasoningDelta(text = reasoningContent, index = generationIndex)
+                    }
+                    val text = assistantMessage.text
+                    if (!text.isNullOrEmpty()) {
+                        emitTextDelta(text, generationIndex)
                     }
                     if (assistantMessage.hasToolCalls()) {
                         toolCallAssembler.accept(assistantMessage.toolCalls, generationIndex, this)

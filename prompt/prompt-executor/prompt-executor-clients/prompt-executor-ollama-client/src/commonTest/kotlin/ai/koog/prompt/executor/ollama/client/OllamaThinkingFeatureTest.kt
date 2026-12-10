@@ -220,6 +220,56 @@ class OllamaThinkingFeatureTest {
     }
 
     @Test
+    fun `test streaming emits thinking before content from the same chunk`() = runTest {
+        // A model can send the switch from thinking to answering as one chunk carrying both.
+        val streamingResponses = listOf(
+            OllamaChatResponseDTO(
+                model = "test-model",
+                message = OllamaChatMessageDTO(role = "assistant", content = "", thinking = "Let me think"),
+                done = false
+            ),
+            OllamaChatResponseDTO(
+                model = "test-model",
+                message = OllamaChatMessageDTO(role = "assistant", content = "I", thinking = "."),
+                done = false
+            ),
+            OllamaChatResponseDTO(
+                model = "test-model",
+                message = OllamaChatMessageDTO(role = "assistant", content = " know.", thinking = null),
+                done = true
+            )
+        )
+
+        var responseIndex = 0
+        val mockServer = MockStreamingOllamaChatServer {
+            val response = streamingResponses.getOrNull(responseIndex)
+                ?: OllamaChatResponseDTO(model = "test-model", message = null, done = true)
+            responseIndex++
+            response
+        }
+
+        val ollamaClient = OllamaClient(
+            httpClientFactory = KtorKoogHttpClient.Factory(HttpClient(mockServer.mockEngine))
+        )
+
+        val streamFrames = ollamaClient.executeStreaming(
+            prompt = prompt("test") { },
+            model = OllamaModels.Meta.LLAMA_3_2
+        ).toList()
+
+        assertEquals(
+            listOf(
+                "ReasoningDelta",
+                "ReasoningDelta",
+                "ReasoningComplete",
+                "TextDelta",
+                "TextDelta",
+            ),
+            streamFrames.map { it::class.simpleName },
+        )
+    }
+
+    @Test
     fun `test streaming response with content only`() = runTest {
         val responseContent = "Streaming response content"
 

@@ -31,7 +31,15 @@ class OpenRouterStreamingOrderTest {
         ).toList()
 
         assertEquals(
-            listOf("ReasoningDelta", "ReasoningDelta", "ReasoningComplete", "TextDelta", "TextDelta", "TextComplete", "End"),
+            listOf(
+                "ReasoningDelta",
+                "ReasoningDelta",
+                "ReasoningComplete",
+                "TextDelta",
+                "TextDelta",
+                "TextComplete",
+                "End",
+            ),
             frames.map { it::class.simpleName },
         )
         assertEquals(listOf("Let me think."), frames.filterIsInstance<StreamFrame.ReasoningComplete>().single().content)

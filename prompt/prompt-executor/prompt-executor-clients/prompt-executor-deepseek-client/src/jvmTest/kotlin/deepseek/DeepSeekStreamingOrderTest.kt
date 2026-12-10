@@ -2,11 +2,11 @@ package deepseek
 
 import ai.koog.http.client.KoogHttpClient
 import ai.koog.prompt.Prompt
+import ai.koog.prompt.executor.clients.deepseek.DeepSeekLLMClient
+import ai.koog.prompt.executor.clients.deepseek.DeepSeekModels
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.RequestMetaInfo
 import ai.koog.prompt.streaming.StreamFrame
-import ai.koog.prompt.executor.clients.deepseek.DeepSeekLLMClient
-import ai.koog.prompt.executor.clients.deepseek.DeepSeekModels
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -33,7 +33,15 @@ class DeepSeekStreamingOrderTest {
         ).toList()
 
         assertEquals(
-            listOf("ReasoningDelta", "ReasoningDelta", "ReasoningComplete", "TextDelta", "TextDelta", "TextComplete", "End"),
+            listOf(
+                "ReasoningDelta",
+                "ReasoningDelta",
+                "ReasoningComplete",
+                "TextDelta",
+                "TextDelta",
+                "TextComplete",
+                "End",
+            ),
             frames.map { it::class.simpleName },
         )
         assertEquals(listOf("Let me think."), frames.filterIsInstance<StreamFrame.ReasoningComplete>().single().content)
