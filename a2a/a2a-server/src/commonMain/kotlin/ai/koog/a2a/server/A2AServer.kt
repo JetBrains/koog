@@ -320,7 +320,8 @@ import kotlin.time.Duration
  * @param agentCardExtended The extended agent card for authenticated requests, if any.
  * @param taskStorage The storage for tasks.
  * @param pushConfigStorage The storage for push notification configurations. Push notifications are enabled only if
- * both it and [pushSender] are set.
+ * both it and [pushSender] are set, and are used only when the [agentCard] declares
+ * [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications].
  * @param pushSender The push notification sender, see [pushConfigStorage].
  * @param pushDelivery How push notifications are queued for webhooks that fall behind. Defaults to
  * [PushDeliveryConfig.Resync]: up to 64 queued events per push notification config, then the queue is replaced by the
@@ -374,8 +375,8 @@ public open class A2AServer(
     internal val turnManager: TurnManager = TurnManager(
         coroutineScope = coroutineScope,
         taskStorage = taskStorage,
-        pushConfigStorage = pushConfigStorage,
-        pushSender = pushSender,
+        pushConfigStorage = pushConfigStorage.takeIf { agentCard.capabilities.pushNotifications == true },
+        pushSender = pushSender.takeIf { agentCard.capabilities.pushNotifications == true },
         pushDelivery = pushDelivery,
         idGenerator = idGenerator,
         failureMessage = { taskId, contextId, error -> failureMessage(taskId, contextId, error) },
@@ -533,7 +534,9 @@ public open class A2AServer(
      * Resolves and validates the inline push notification config of [request] for [taskId], see [onSendMessage].
      * [TurnManager.startTurn] saves it once the turn starts.
      *
-     * @return The config to save, or `null` if there is none or it is ignored.
+     * @return The config to save, or `null` if there is none.
+     * @throws A2APushNotificationNotSupportedException If there is an inline config and push notifications are not
+     * supported, see [storageIfPushNotificationSupported].
      */
     private suspend fun resolveInlinePushConfig(
         request: SendMessageRequest,
@@ -542,9 +545,7 @@ public open class A2AServer(
     ): TaskPushNotificationConfig? {
         val inline = request.configuration?.taskPushNotificationConfig ?: return null
 
-        if (agentCard.capabilities.pushNotifications != true || pushConfigStorage == null || pushSender == null) {
-            return null
-        }
+        storageIfPushNotificationSupported()
 
         checkPushUrl(inline)
 
@@ -596,9 +597,9 @@ public open class A2AServer(
      * ### Inline push notification config
      *
      * The inline [taskPushNotificationConfig][ai.koog.a2a.model.SendMessageConfiguration.taskPushNotificationConfig]
-     * is ignored unless the [agentCard] declares
+     * is rejected, before the turn starts, unless the [agentCard] declares
      * [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications] and [pushConfigStorage] and
-     * [pushSender] are set. Otherwise:
+     * [pushSender] are set, like the push notification config operations. Otherwise:
      * - its `url` must not be blank;
      * - it is checked with [validatePushNotificationConfig], before the continued task is;
      * - it is saved for the turn's task, with the caller's tenant, before the agent starts. Without an id, the task id
@@ -616,6 +617,9 @@ public open class A2AServer(
      *
      * @throws A2AInvalidParamsException If the message has no parts, `historyLength` is negative, [Message.contextId]
      * differs from the continued task's, or the inline push notification config's `url` is blank.
+     * @throws A2APushNotificationNotSupportedException If the request has an inline push notification config, but the
+     * [agentCard] doesn't declare [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications], or
+     * [pushConfigStorage] or [pushSender] is `null`.
      * @throws A2ATaskNotFoundException If [Message.taskId] is set but the task isn't visible to the caller.
      * @throws A2AUnsupportedOperationException If the continued task is in a terminal state.
      * @throws A2AInvalidAgentResponseException If the agent sent an event rejected as invalid (for an existing task,
@@ -685,6 +689,8 @@ public open class A2AServer(
      *   [A2AInternalErrorException] too, while the turn goes on.
      *
      * @throws A2AUnsupportedOperationException If streaming is not supported, before the first event.
+     * @throws A2APushNotificationNotSupportedException If the request has an inline push notification config that is
+     * not supported, see [onSendMessage], before the first event.
      */
     override fun onSendMessageStreaming(
         request: SendMessageRequest,
