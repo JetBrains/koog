@@ -34,6 +34,23 @@ class ErrorDataSerializationTest {
     }
 
     @Test
+    fun testErrorInfoWithCustomDomain() {
+        val data: ErrorData = ErrorInfo(reason = "QUOTA_EXCEEDED", domain = "example.com")
+
+        //language=JSON
+        val expectedJson = """
+            {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "QUOTA_EXCEEDED",
+                "domain": "example.com"
+            }
+        """.trimIndent()
+
+        json.encodeToString<ErrorData>(data) shouldEqualJson expectedJson
+        assertEquals(data, json.decodeFromString<ErrorData>(expectedJson))
+    }
+
+    @Test
     fun testBadRequest() {
         val data: ErrorData = BadRequest(
             fieldViolations = listOf(

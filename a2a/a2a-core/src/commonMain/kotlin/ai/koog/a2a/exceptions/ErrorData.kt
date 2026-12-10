@@ -29,21 +29,30 @@ public sealed interface ErrorData {
 /**
  * Representation of Google's [ErrorInfo](https://github.com/googleapis/googleapis/blob/591ae025072c1608bd7b38039feeb296f640605a/google/rpc/error_details.proto#L51)
  * gRPC object, according to the A2A protocol.
+ *
+ * @property reason The reason of the error, unique within the [domain].
+ * @property domain The domain of the [reason]. [A2A_DOMAIN] identifies the reasons defined by the protocol; use your
+ * own domain for custom ones. Always encoded.
+ * @property metadata Additional structured details about the error.
  */
 @Serializable
 public data class ErrorInfo(
     public val reason: String,
+    @EncodeDefault
+    public val domain: String = A2A_DOMAIN,
     public val metadata: Map<String, String>? = null,
 ) : ErrorData {
     @EncodeDefault
     @SerialName(ErrorData.TYPE_KEY)
     override val type: String = TYPE
 
-    @EncodeDefault
-    public val domain: String = "a2a-protocol.org"
-
     public companion object {
         public const val TYPE: String = "type.googleapis.com/google.rpc.ErrorInfo"
+
+        /**
+         * The [domain] of the reasons defined by the A2A protocol, see [A2AErrorReasons].
+         */
+        public const val A2A_DOMAIN: String = "a2a-protocol.org"
     }
 }
 
