@@ -30,6 +30,7 @@ import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.turn.IdGenerator
 import ai.koog.a2a.server.turn.UuidIdGenerator
 import ai.koog.a2a.transport.ServerCallContext
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -346,7 +347,7 @@ class A2AServerPushNotificationsTest {
 
         return object : A2AServer(
             agentExecutor = executor,
-            agentCard = testAgentCard(AgentCapabilities(pushNotifications = pushNotifications)),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true, pushNotifications = pushNotifications)),
             taskStorage = taskStorage,
             pushConfigStorage = pushConfigStorage,
             pushSender = sender,
@@ -432,41 +433,38 @@ class A2AServerPushNotificationsTest {
     }
 
     @Test
-    fun testInlineConfigIsIgnoredWhenPushNotificationsAreNotSupported() = runTest(timeout = TEST_TIMEOUT) {
+    fun testInlineConfigFailsWhenPushNotificationsAreNotSupported() = runTest(timeout = TEST_TIMEOUT) {
+        val servers = listOf(
+            createTurnServer(pushNotifications = false),
+            createTurnServer(pushConfigStorage = null),
+            createTurnServer(sender = null),
+        )
+
+        servers.forEach { server ->
+            assertFailsWith<A2APushNotificationNotSupportedException> {
+                server.onSendMessage(sendRequest("ask", pushConfig = webhook), ctx)
+            }
+            assertFailsWith<A2APushNotificationNotSupportedException> {
+                server.onSendMessageStreaming(sendRequest("ask", pushConfig = webhook), ctx).toList()
+            }
+        }
+        runCurrent()
+
+        assertEquals(emptyList(), validated)
+        assertEquals(emptyList(), pushStorage.getAll(NEW_TASK_ID))
+        assertEquals(emptyList(), executor.executed)
+        assertEquals(null, taskStorage.read(NEW_TASK_ID))
+    }
+
+    @Test
+    fun testConfigInStorageIsNotSentWhenPushNotificationsAreNotDeclared() = runTest(timeout = TEST_TIMEOUT) {
         val server = createTurnServer(pushNotifications = false)
+        pushStorage.save(webhook.copy(taskId = NEW_TASK_ID, id = "stored"), ctx)
 
-        val response = server.onSendMessage(sendRequest("ask", pushConfig = webhook), ctx)
+        assertEquals(inputRequiredTask, server.onSendMessage(sendRequest("ask"), ctx))
         runCurrent()
 
-        assertEquals(inputRequiredTask, response)
-        assertEquals(emptyList(), validated)
-        assertEquals(emptyList(), pushStorage.getAll(NEW_TASK_ID))
         assertEquals(emptyList(), pushSender.started)
-    }
-
-    @Test
-    fun testInlineConfigIsIgnoredWithoutPushConfigStorage() = runTest(timeout = TEST_TIMEOUT) {
-        val server = createTurnServer(pushConfigStorage = null)
-
-        val response = server.onSendMessage(sendRequest("ask", pushConfig = webhook), ctx)
-        runCurrent()
-
-        assertEquals(inputRequiredTask, response)
-        assertEquals(emptyList(), validated)
-        assertEquals(emptyList(), pushSender.started)
-    }
-
-    @Test
-    fun testInlineConfigIsIgnoredWithoutPushSender() = runTest(timeout = TEST_TIMEOUT) {
-        val server = createTurnServer(sender = null)
-
-        val response = server.onSendMessage(sendRequest("ask", pushConfig = webhook), ctx)
-        runCurrent()
-
-        assertEquals(inputRequiredTask, response)
-        assertEquals(emptyList(), validated)
-        assertEquals(listOf(emptyList()), configsAtAgentStart)
-        assertEquals(emptyList(), pushStorage.getAll(NEW_TASK_ID))
     }
 
     @Test
