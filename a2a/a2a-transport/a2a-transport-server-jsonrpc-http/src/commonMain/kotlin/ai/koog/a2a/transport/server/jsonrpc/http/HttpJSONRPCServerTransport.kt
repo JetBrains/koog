@@ -35,6 +35,7 @@ import kotlin.time.Instant
  * val transport = HttpJSONRPCServerTransport(A2AServer(...))
  *
  * transport.start(Netty, 8080, "/my-agent", agentCard = AgentCard(...), agentCardPath = "/my-agent-card.json")
+ * val port = transport.boundPort()
  * transport.stop()
  * ```
  *
@@ -60,7 +61,8 @@ public class HttpJSONRPCServerTransport(
      * optionally serves the [agentCard].
      *
      * @param engineFactory The application engine factory.
-     * @param port The port the server listens on.
+     * @param port The port the server listens on; `0` picks a free port, which [boundPort] then returns (with
+     * `wait = false`).
      * @param path The JSON-RPC endpoint path that handles incoming requests.
      * @param wait Whether to block until the server is stopped.
      * @param agentCard The [AgentCard] to serve at [agentCardPath], if any.
@@ -119,5 +121,16 @@ public class HttpJSONRPCServerTransport(
 
         server?.stopSuspend(gracePeriodMillis, timeoutMillis)
         server = null
+    }
+
+    /**
+     * Returns the port the running server is bound to; useful when it was started on port `0`.
+     *
+     * Call it after `start(..., wait = false)`: `start(..., wait = true)` blocks until the server stops.
+     *
+     * @throws IllegalStateException If the server is not running.
+     */
+    public suspend fun boundPort(): Int = serverMutex.withLock {
+        checkNotNull(server) { "Server is not configured or running." }.engine.resolvedConnectors().first().port
     }
 }

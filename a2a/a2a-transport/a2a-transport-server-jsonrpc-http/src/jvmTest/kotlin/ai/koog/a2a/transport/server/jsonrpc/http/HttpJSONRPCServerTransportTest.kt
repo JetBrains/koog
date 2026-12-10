@@ -69,9 +69,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
-import java.net.ServerSocket
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import io.ktor.client.engine.cio.CIO as ClientCIO
 import io.ktor.client.plugins.sse.SSE as SSEClient
 
@@ -453,10 +454,10 @@ class HttpJSONRPCServerTransportTest {
     @Test
     fun testStandaloneTransportPassesCallContextCustomizerToRoute() = runTest {
         var seen: ServerCallContext? = null
-        val port = ServerSocket(0).use { it.localPort }
         val transport = HttpJSONRPCServerTransport(recordingHandler { seen = it })
 
-        transport.start(CIO, port, "/a2a", customizeCallContext = putUserIntoState)
+        transport.start(CIO, 0, "/a2a", customizeCallContext = putUserIntoState)
+        val port = transport.boundPort()
 
         try {
             HttpClient(ClientCIO).use { httpClient ->
@@ -474,5 +475,38 @@ class HttpJSONRPCServerTransportTest {
         }
 
         assertEquals(mapOf<StateKey<*>, Any>(userKey to "bob"), seen?.state)
+    }
+
+    @Test
+    fun testBoundPortIsTheResolvedPortOfServerStartedOnPortZero() = runTest {
+        val transport = HttpJSONRPCServerTransport(StubRequestHandler)
+
+        transport.start(CIO, 0, "/a2a")
+        val port = try {
+            transport.boundPort().also { port ->
+                assertNotEquals(0, port)
+
+                HttpClient(ClientCIO).use { httpClient ->
+                    val response = httpClient.post("http://localhost:$port/a2a") {
+                        contentType(ContentType.Application.Json)
+                        header(A2AHeaders.A2A_VERSION, A2AVersions.VERSION_1_0)
+                        setBody(rawRequest(A2AMethod.GetTask, getTaskParams, "bound-port"))
+                    }
+
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    val result = json.decodeFromString<JSONRPCSuccessResponse>(response.bodyAsText()).result
+                    assertEquals(StubRequestHandler.task, json.decodeFromJsonElement<Task>(result))
+                }
+            }
+        } finally {
+            transport.stop()
+        }
+
+        assertFailsWith<IllegalStateException> { transport.boundPort() }
+    }
+
+    @Test
+    fun testBoundPortFailsWhenServerIsNotStarted() = runTest {
+        assertFailsWith<IllegalStateException> { HttpJSONRPCServerTransport(StubRequestHandler).boundPort() }
     }
 }
