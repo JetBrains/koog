@@ -87,10 +87,19 @@ import kotlin.time.TimeSource
 import io.ktor.server.cio.CIO as ServerCIO
 
 /**
- * Tests of an [A2AServer] served by [HttpJSONRPCServerTransport] on a real HTTP server, checking the JSON-RPC
- * responses and the SSE streams on the wire.
+ * Checks the HTTP and SSE behaviour of an [A2AServer] served by [HttpJSONRPCServerTransport] that the client API can't
+ * observe:
+ * - heartbeats: sent only when enabled, ignored by the Koog client, and releasing the subscribers of closed clients
+ * on both Netty and CIO;
+ * - slow-consumer eviction, ending with the final error frame;
+ * - A2A errors raised before the first event, answered as plain JSON rather than SSE.
+ *
+ * The tests read raw sockets and raw HTTP responses and inspect server internals. Each test starts a fresh server with
+ * scripted agents and its own transport and stream settings.
+ *
+ * Protocol semantics seen through the client API belong in [A2AServerJsonRpcIntegrationTest].
  */
-class A2AServerJsonRpcTransportIntegrationTest {
+class A2AServerJsonRpcWireTest {
     private val testPath = "/a2a"
     private val heartbeatPeriod = 50.milliseconds
 
