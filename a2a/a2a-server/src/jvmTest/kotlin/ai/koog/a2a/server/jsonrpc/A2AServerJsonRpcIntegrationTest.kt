@@ -40,7 +40,13 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * Runs the shared A2A tests against the server over JSON-RPC on HTTP.
+ * Checks the protocol behaviour of an [A2AServer] through the A2A client over JSON-RPC on HTTP.
+ *
+ * - The inherited tests are the shared protocol suite from `BaseA2AProtocolTest` (a2a-test), which
+ * `A2AClientJsonRpcIntegrationTest` also runs against the Python SDK server.
+ * - The other tests cover Koog-only server behaviour observed through the client.
+ *
+ * One server is shared by the whole class. Wire-level details belong in [A2AServerJsonRpcWireTest].
  */
 @OptIn(ExperimentalUuidApi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
