@@ -64,6 +64,8 @@ public infix fun <IncomingOutput, IntermediateOutput, OutgoingInput> AIAgentEdge
  * Creates an edge that filters assistant messages containing tool calls, based on a custom condition.
  * The default condition onToolCalls { true } will create a conditional edge checking that there at list one tool call
  * The custom condition onToolCalls { it.tool == "__exit__" } will create a conditional edge checking that there is tool call with the name "__exit__"
+ * The condition only decides whether the edge is taken. All tool calls of the message are forwarded, matching or not,
+ * so that every call gets a result.
  *
  * @param block A function that evaluates whether to accept the tool call
  */
@@ -75,7 +77,7 @@ public infix fun <IncomingOutput, IntermediateOutput, OutgoingInput> AIAgentEdge
         .onCondition { toolCalls ->
             toolCalls.any { block(it) }
         }.transformed { toolCalls ->
-            ToolCalls(toolCalls.filter { block(it) })
+            ToolCalls(toolCalls)
         }
 }
 
