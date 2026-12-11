@@ -45,6 +45,9 @@ public interface TaskStorage {
     /**
      * Serves `ListTasks`.
      *
+     * The tasks must be ordered by status timestamp, newest first, with the tasks that have none last, and
+     * `statusTimestampAfter` must filter by that timestamp, see [ai.koog.a2a.model.TaskStatus.timestamp].
+     *
      * @return The requested page of the tasks visible to [callContext].
      * @throws A2AInvalidParamsException If the page token is invalid.
      */

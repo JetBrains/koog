@@ -19,6 +19,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * Instances are created by the server.
  *
+ * The extension functions [sendTask], [sendStatusUpdate], [sendArtifact], and [agentMessage] build and send the common
+ * events: they fill in the turn's ids and the status timestamp, so the agent needn't.
+ *
  * ### Rules
  *
  * - **Turn type exclusivity**: a turn handles either a [Message] or [TaskEvent]s, never both.

@@ -1,94 +1,63 @@
-@file:OptIn(ExperimentalUuidApi::class)
-
 package ai.koog.a2a.server
 
 import ai.koog.a2a.model.CancelTaskRequest
-import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.SendMessageRequest
-import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskState
-import ai.koog.a2a.model.TaskStatus
-import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.agent.AgentExecutor
 import ai.koog.a2a.server.turn.RequestContext
 import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.agentMessage
+import ai.koog.a2a.server.turn.sendStatusUpdate
+import ai.koog.a2a.server.turn.sendTask
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlin.time.Clock
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 
-private fun agentMessage(contextId: String, taskId: String?, text: String) = Message(
-    messageId = Uuid.random().toString(),
-    role = Role.ROLE_AGENT,
-    parts = listOf(TextPart(text)),
-    contextId = contextId,
-    taskId = taskId
-)
+private fun TurnEventProcessor.textMessage(text: String, taskId: String? = this.taskId) =
+    agentMessage(listOf(TextPart(text)), taskId = taskId)
 
-private fun agentStatus(taskId: String, contextId: String, state: TaskState, text: String) = TaskStatusUpdateEvent(
-    taskId = taskId,
-    contextId = contextId,
-    status = TaskStatus(
-        state = state,
-        message = agentMessage(contextId, taskId, text),
-        timestamp = Clock.System.now()
-    )
-)
-
-private fun agentStatus(context: RequestContext<*>, state: TaskState, text: String) =
-    agentStatus(context.taskId, context.contextId, state, text)
-
-private fun submittedTask(context: RequestContext<SendMessageRequest>) = Task(
-    id = context.taskId,
-    contextId = context.contextId,
-    status = TaskStatus(
-        state = TaskState.TASK_STATE_SUBMITTED,
-        timestamp = Clock.System.now()
-    )
-)
+private suspend fun TurnEventProcessor.sendStatusText(state: TaskState, text: String) =
+    sendStatusUpdate(state, textMessage(text))
 
 private suspend fun sayHello(
     context: RequestContext<SendMessageRequest>,
     eventProcessor: TurnEventProcessor,
 ) {
-    eventProcessor.sendMessage(agentMessage(context.contextId, context.taskId, "Hello World"))
+    eventProcessor.sendMessage(eventProcessor.textMessage("Hello World", taskId = null))
 }
 
 private suspend fun doTask(
     context: RequestContext<SendMessageRequest>,
     eventProcessor: TurnEventProcessor,
 ) {
-    eventProcessor.sendTaskEvent(submittedTask(context))
-    eventProcessor.sendTaskEvent(agentStatus(context, TaskState.TASK_STATE_WORKING, "Working on task"))
-    eventProcessor.sendTaskEvent(agentStatus(context, TaskState.TASK_STATE_COMPLETED, "Task completed"))
+    eventProcessor.sendTask()
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_WORKING, "Working on task")
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_COMPLETED, "Task completed")
 }
 
 private suspend fun doCancelableTask(
     context: RequestContext<SendMessageRequest>,
     eventProcessor: TurnEventProcessor,
 ) {
-    eventProcessor.sendTaskEvent(submittedTask(context))
+    eventProcessor.sendTask()
 }
 
 private suspend fun doLongRunningTask(
     context: RequestContext<SendMessageRequest>,
     eventProcessor: TurnEventProcessor,
 ) {
-    eventProcessor.sendTaskEvent(submittedTask(context))
+    eventProcessor.sendTask()
 
     // Simulate long-running task
     repeat(4) {
         delay(200)
 
-        eventProcessor.sendTaskEvent(agentStatus(context, TaskState.TASK_STATE_WORKING, "Still working $it"))
+        eventProcessor.sendStatusText(TaskState.TASK_STATE_WORKING, "Still working $it")
     }
 
     // Complete the task, same as the Python test server does
-    eventProcessor.sendTaskEvent(agentStatus(context, TaskState.TASK_STATE_COMPLETED, "Task completed"))
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_COMPLETED, "Task completed")
 }
 
 /**
@@ -98,8 +67,8 @@ private suspend fun doInputRequiredTask(
     context: RequestContext<SendMessageRequest>,
     eventProcessor: TurnEventProcessor,
 ) {
-    eventProcessor.sendTaskEvent(submittedTask(context))
-    eventProcessor.sendTaskEvent(agentStatus(context, TaskState.TASK_STATE_INPUT_REQUIRED, "Please provide input"))
+    eventProcessor.sendTask()
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_INPUT_REQUIRED, "Please provide input")
 }
 
 class TestAgentExecutor : AgentExecutor {
@@ -121,17 +90,13 @@ class TestAgentExecutor : AgentExecutor {
             "do input-required task" -> doInputRequiredTask(context, eventProcessor)
 
             // A status update without a Task first is rejected by the server.
-            "do invalid task" -> eventProcessor.sendTaskEvent(
-                agentStatus(context, TaskState.TASK_STATE_WORKING, "Working")
-            )
+            "do invalid task" -> eventProcessor.sendStatusText(TaskState.TASK_STATE_WORKING, "Working")
 
             // Follow-up to a task waiting for input: completes it.
-            "provide input" -> eventProcessor.sendTaskEvent(
-                agentStatus(context, TaskState.TASK_STATE_COMPLETED, "Input received")
-            )
+            "provide input" -> eventProcessor.sendStatusText(TaskState.TASK_STATE_COMPLETED, "Input received")
 
             else -> eventProcessor.sendMessage(
-                agentMessage(context.contextId, taskId = null, text = "Sorry, I don't understand you")
+                eventProcessor.textMessage("Sorry, I don't understand you", taskId = null)
             )
         }
     }
@@ -143,6 +108,6 @@ class TestAgentExecutor : AgentExecutor {
     ) {
         agentJob?.cancelAndJoin()
 
-        eventProcessor.sendTaskEvent(agentStatus(context, TaskState.TASK_STATE_CANCELED, "Task canceled"))
+        eventProcessor.sendStatusText(TaskState.TASK_STATE_CANCELED, "Task canceled")
     }
 }
