@@ -84,7 +84,9 @@ public data class TaskArtifactUpdateEvent(
  * @property state The current state of the task's lifecycle.
  * @property message An optional, human-readable message providing more details about the current status.
  * @property timestamp Timestamp indicating when this status was recorded. Not set when the sender omitted it;
- * use [Clock.System] to provide the current time when creating a new status.
+ * use [Clock.System] to provide the current time when creating a new status. `ListTasks` orders tasks by it and
+ * filters them with `statusTimestampAfter`, so a task without one sorts last and never matches the filter. The event
+ * helpers of the server's `TurnEventProcessor` set it.
  */
 @Serializable
 public data class TaskStatus(

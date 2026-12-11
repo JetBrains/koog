@@ -11,11 +11,18 @@ import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.server.turn.RequestContext
 import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.agentMessage
+import ai.koog.a2a.server.turn.sendArtifact
+import ai.koog.a2a.server.turn.sendStatusUpdate
+import ai.koog.a2a.server.turn.sendTask
 import kotlinx.coroutines.Deferred
 
 /**
  * The core logic of an agent: handles the requests of the server and publishes their events to a
  * [TurnEventProcessor].
+ *
+ * Build and send events with the helpers of [TurnEventProcessor]: [sendTask], [sendStatusUpdate], [sendArtifact], and
+ * [agentMessage].
  *
  * An executor can use [ai.koog.a2a.server.messages.MessageStorage] and
  * [ai.koog.a2a.server.messages.ContextMessageStorage] as a simple pre-made message-storage abstraction, binding it
@@ -85,44 +92,16 @@ public interface AgentExecutor {
      * ### Example
      *
      * ```kotlin
-     * val userMessage = context.params.message
-     *
-     * // Process the message and create a task
-     * // Send task creation event
-     * eventProcessor.sendTaskEvent(
-     *     Task(
-     *         id = context.taskId,
-     *         contextId = context.contextId,
-     *         status = TaskStatus(
-     *             state = TaskState.TASK_STATE_WORKING,
-     *             timestamp = Clock.System.now()
-     *         ),
-     *         // Optional: the server adds the user message to the task history if it is not there already
-     *         history = listOf(userMessage),
-     *     )
-     * )
+     * // Create the task; the server adds the user message to its history
+     * eventProcessor.sendTask(TaskState.TASK_STATE_WORKING)
      *
      * // Simulate some work
      * delay(1000)
      *
-     * // Mark task as completed
-     * eventProcessor.sendTaskEvent(
-     *     TaskStatusUpdateEvent(
-     *         taskId = context.taskId,
-     *         contextId = context.contextId,
-     *         status = TaskStatus(
-     *             state = TaskState.TASK_STATE_COMPLETED,
-     *             message = Message(
-     *                 role = Role.ROLE_AGENT,
-     *                 contextId = context.contextId,
-     *                 taskId = context.taskId,
-     *                 parts = listOf(
-     *                     TextPart("Task completed successfully!")
-     *                 )
-     *             ),
-     *             timestamp = Clock.System.now()
-     *         ),
-     *     )
+     * // Mark the task as completed
+     * eventProcessor.sendStatusUpdate(
+     *     TaskState.TASK_STATE_COMPLETED,
+     *     eventProcessor.agentMessage(listOf(TextPart("Task completed successfully!"))),
      * )
      * ```
      *
