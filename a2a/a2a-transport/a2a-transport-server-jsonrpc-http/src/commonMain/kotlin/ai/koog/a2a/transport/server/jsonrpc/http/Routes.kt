@@ -2,7 +2,7 @@ package ai.koog.a2a.transport.server.jsonrpc.http
 
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.transport.ServerCallContext
-import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.withCaseInsensitiveNames
 import io.ktor.http.ContentType
@@ -48,10 +48,10 @@ import kotlin.time.Instant
  *
  * ```kotlin
  * val firstAgentCard = AgentCard(...)
- * val firstTransport = JSONRPCServerTransport(A2AServer(...)) // first agent
+ * val firstTransport = JsonRpcServerTransport(A2AServer(...)) // first agent
  *
  * val secondAgentCard = AgentCard(...)
- * val secondTransport = JSONRPCServerTransport(A2AServer(...)) // second agent
+ * val secondTransport = JsonRpcServerTransport(A2AServer(...)) // second agent
  *
  * embeddedServer(Netty, port = 8080) {
  *     install(SSE)
@@ -108,7 +108,7 @@ import kotlin.time.Instant
  */
 public fun Route.a2aJsonRpcTransportRoute(
     path: String,
-    transport: JSONRPCServerTransport,
+    transport: JsonRpcServerTransport,
     heartbeatPeriod: Duration? = null,
     customizeCallContext: suspend ApplicationCall.(ServerCallContext) -> ServerCallContext = { it },
 ): Route = route(path) {

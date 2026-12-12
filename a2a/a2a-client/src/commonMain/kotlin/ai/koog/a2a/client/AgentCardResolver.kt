@@ -74,7 +74,7 @@ public class UrlAgentCardResolver(
                 accept(ContentType.Application.Json)
             }
 
-            // Decoded manually rather than via ContentNegotiation; see HttpJSONRPCClientTransport.request
+            // Decoded manually rather than via ContentNegotiation; see HttpJsonRpcClientTransport.request
             return agentCardJson.decodeFromString<AgentCard>(response.bodyAsText())
         } catch (e: CancellationException) {
             throw e

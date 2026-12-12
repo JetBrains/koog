@@ -35,12 +35,12 @@ import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.RequestHandler
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.a2a.transport.StateKey
-import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import io.ktor.client.plugins.sse.sse
@@ -72,9 +72,9 @@ import kotlin.test.assertEquals
 import io.ktor.client.plugins.sse.SSE as SSEClient
 
 /**
- * Tests what [a2aJsonRpcTransportRoute] adds to [JSONRPCServerTransport]: headers to [ServerCallContext], the plain
+ * Tests what [a2aJsonRpcTransportRoute] adds to [JsonRpcServerTransport]: headers to [ServerCallContext], the plain
  * JSON and SSE responses and the call context customizer. Protocol behavior is covered by
- * `JSONRPCServerTransportTest`.
+ * `JsonRpcServerTransportTest`.
  */
 class JsonRpcTransportRouteTest {
     /**
@@ -148,7 +148,7 @@ class JsonRpcTransportRouteTest {
 
     private fun rawRequest(method: A2AMethod, params: JsonElement, id: String): String =
         json.encodeToString(
-            JSONRPCRequest(id = RequestId.StringId(id), method = method.value, params = params, jsonrpc = JSONRPC_VERSION)
+            JsonRpcRequest(id = RequestId.StringId(id), method = method.value, params = params, jsonrpc = JSONRPC_VERSION)
         )
 
     @Test
@@ -157,7 +157,7 @@ class JsonRpcTransportRouteTest {
             install(SSE)
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(StubRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JsonRpcServerTransport(StubRequestHandler))
             }
 
             val response = client.post("/a2a") {
@@ -169,7 +169,7 @@ class JsonRpcTransportRouteTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters())
 
-            val jsonRpcResponse = json.decodeFromString<JSONRPCSuccessResponse>(response.bodyAsText())
+            val jsonRpcResponse = json.decodeFromString<JsonRpcSuccessResponse>(response.bodyAsText())
 
             assertEquals(RequestId.StringId("unary-1"), jsonRpcResponse.id)
             assertEquals(StubRequestHandler.task, json.decodeFromJsonElement<Task>(jsonRpcResponse.result))
@@ -198,7 +198,7 @@ class JsonRpcTransportRouteTest {
             }
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(StubRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JsonRpcServerTransport(StubRequestHandler))
                 a2aAgentCardRoute("/card", agentCard)
             }
 
@@ -212,7 +212,7 @@ class JsonRpcTransportRouteTest {
                 setBody(rawRequest(A2AMethod.GetTask, json.encodeToJsonElement(GetTaskRequest(id = "task-1")), "unary-1"))
             }
             assertEquals(HttpStatusCode.OK, rpcResponse.status)
-            val jsonRpcResponse = json.decodeFromString<JSONRPCSuccessResponse>(rpcResponse.bodyAsText())
+            val jsonRpcResponse = json.decodeFromString<JsonRpcSuccessResponse>(rpcResponse.bodyAsText())
             assertEquals(StubRequestHandler.task, json.decodeFromJsonElement<Task>(jsonRpcResponse.result))
         }
     }
@@ -227,7 +227,7 @@ class JsonRpcTransportRouteTest {
             }
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(StubRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JsonRpcServerTransport(StubRequestHandler))
             }
 
             val jsonRpcResponses = buildList {
@@ -254,7 +254,7 @@ class JsonRpcTransportRouteTest {
                     assertEquals(HttpStatusCode.OK, call.response.status)
 
                     incoming
-                        .map { event -> json.decodeFromString<JSONRPCSuccessResponse>(event.data!!) }
+                        .map { event -> json.decodeFromString<JsonRpcSuccessResponse>(event.data!!) }
                         .collect { add(it) }
                 }
             }
@@ -278,7 +278,7 @@ class JsonRpcTransportRouteTest {
             install(SSE)
 
             routing {
-                a2aJsonRpcTransportRoute("/a2a", JSONRPCServerTransport(failingRequestHandler))
+                a2aJsonRpcTransportRoute("/a2a", JsonRpcServerTransport(failingRequestHandler))
             }
 
             val response = client.post("/a2a") {
@@ -297,7 +297,7 @@ class JsonRpcTransportRouteTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters())
 
-            val jsonRpcResponse = json.decodeFromString<JSONRPCErrorResponse>(response.bodyAsText())
+            val jsonRpcResponse = json.decodeFromString<JsonRpcErrorResponse>(response.bodyAsText())
 
             assertEquals(RequestId.StringId("test-pre-stream-error"), jsonRpcResponse.id)
             assertEquals(A2AErrorCodes.UNSUPPORTED_OPERATION, jsonRpcResponse.error.code)
@@ -326,7 +326,7 @@ class JsonRpcTransportRouteTest {
             routing {
                 a2aJsonRpcTransportRoute(
                     "/a2a",
-                    JSONRPCServerTransport(handler),
+                    JsonRpcServerTransport(handler),
                     customizeCallContext = customizeCallContext
                 )
             }
@@ -344,9 +344,9 @@ class JsonRpcTransportRouteTest {
         return result!!
     }
 
-    private val versionNotSupportedError = JSONRPCErrorResponse(
+    private val versionNotSupportedError = JsonRpcErrorResponse(
         id = RequestId.StringId("version-test"),
-        error = JSONRPCError(
+        error = JsonRpcError(
             code = A2AErrorCodes.VERSION_NOT_SUPPORTED,
             message = "A2A version '0.3' is not supported; supported: 1.0",
             data = json.encodeToJsonElement<List<ErrorData>>(
@@ -357,7 +357,7 @@ class JsonRpcTransportRouteTest {
     )
 
     private fun decodeTask(response: RawResponse): Task =
-        json.decodeFromJsonElement<Task>(json.decodeFromString<JSONRPCSuccessResponse>(response.body).result)
+        json.decodeFromJsonElement<Task>(json.decodeFromString<JsonRpcSuccessResponse>(response.body).result)
 
     private val getTaskParams = json.encodeToJsonElement(GetTaskRequest(id = "task-1"))
     private val subscribeParams = json.encodeToJsonElement(SubscribeToTaskRequest(id = "task-1"))
@@ -376,7 +376,7 @@ class JsonRpcTransportRouteTest {
             assertEquals(ContentType.Application.Json, response.contentType, method.value)
             assertEquals(
                 versionNotSupportedError,
-                json.decodeFromString<JSONRPCErrorResponse>(response.body),
+                json.decodeFromString<JsonRpcErrorResponse>(response.body),
                 method.value
             )
         }

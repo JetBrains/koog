@@ -29,12 +29,12 @@ import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.RequestHandler
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.a2a.transport.StateKey
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import kotlinx.coroutines.flow.Flow
@@ -53,7 +53,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-class JSONRPCServerTransportTest {
+class JsonRpcServerTransportTest {
     private val json = JSONRPCJson
 
     private val requestId = RequestId.StringId("test-1")
@@ -66,18 +66,18 @@ class JSONRPCServerTransportTest {
     /**
      * What the transport passed to `respond` and, if the response was streamed, the collected stream.
      */
-    private class Outcome(val responses: List<JSONRPCResponse>, val streamed: List<JSONRPCResponse>?)
+    private class Outcome(val responses: List<JsonRpcResponse>, val streamed: List<JsonRpcResponse>?)
 
     private fun rawRequest(method: String, params: JsonElement = JsonNull, id: RequestId = requestId): String =
-        json.encodeToString(JSONRPCRequest(id = id, method = method, params = params, jsonrpc = JSONRPC_VERSION))
+        json.encodeToString(JsonRpcRequest(id = id, method = method, params = params, jsonrpc = JSONRPC_VERSION))
 
-    private suspend fun JSONRPCServerTransport.handle(
+    private suspend fun JsonRpcServerTransport.handle(
         requestRaw: String,
         ctx: ServerCallContext = v1Ctx,
         customizeCallContext: suspend (ServerCallContext) -> ServerCallContext = { it },
     ): Outcome {
-        val responses = mutableListOf<JSONRPCResponse>()
-        var streamed: List<JSONRPCResponse>? = null
+        val responses = mutableListOf<JsonRpcResponse>()
+        var streamed: List<JsonRpcResponse>? = null
 
         handleRequest(
             requestRaw = requestRaw,
@@ -97,18 +97,18 @@ class JSONRPCServerTransportTest {
         handler: RequestHandler = MockRequestHandler,
         customizeCallContext: suspend (ServerCallContext) -> ServerCallContext = { it },
     ): Outcome {
-        val transport = JSONRPCServerTransport(handler)
+        val transport = JsonRpcServerTransport(handler)
         return transport.handle(rawRequest(method.value, params), ctx, customizeCallContext)
     }
 
-    private fun Outcome.singleError(): JSONRPCErrorResponse {
+    private fun Outcome.singleError(): JsonRpcErrorResponse {
         assertNull(streamed)
-        return assertIs<JSONRPCErrorResponse>(responses.single())
+        return assertIs<JsonRpcErrorResponse>(responses.single())
     }
 
     private fun Outcome.singleTask(): Task {
         assertNull(streamed)
-        val response = assertIs<JSONRPCSuccessResponse>(responses.single())
+        val response = assertIs<JsonRpcSuccessResponse>(responses.single())
         return json.decodeFromJsonElement<Task>(response.result)
     }
 
@@ -117,9 +117,9 @@ class JSONRPCServerTransportTest {
         code: Int,
         message: String,
         reason: String,
-    ) = JSONRPCErrorResponse(
+    ) = JsonRpcErrorResponse(
         id = id,
-        error = JSONRPCError(
+        error = JsonRpcError(
             code = code,
             message = message,
             data = json.encodeToJsonElement<List<ErrorData>>(listOf(ErrorInfo(reason = reason))),
@@ -148,12 +148,12 @@ class JSONRPCServerTransportTest {
         expectedResponse: TResponse,
     ) {
         val requestId = RequestId.StringId(id)
-        val outcome = JSONRPCServerTransport(MockRequestHandler)
+        val outcome = JsonRpcServerTransport(MockRequestHandler)
             .handle(rawRequest(method.value, json.encodeToJsonElement(request), requestId))
 
         assertNull(outcome.streamed)
 
-        val response = assertIs<JSONRPCSuccessResponse>(outcome.responses.single())
+        val response = assertIs<JsonRpcSuccessResponse>(outcome.responses.single())
         assertEquals(requestId, response.id)
         assertEquals(expectedResponse, json.decodeFromJsonElement<TResponse>(response.result))
     }
@@ -165,12 +165,12 @@ class JSONRPCServerTransportTest {
         expectedResponses: List<TResponse>,
     ) {
         val requestId = RequestId.StringId(id)
-        val outcome = JSONRPCServerTransport(MockRequestHandler)
+        val outcome = JsonRpcServerTransport(MockRequestHandler)
             .handle(rawRequest(method.value, json.encodeToJsonElement(request), requestId))
 
         assertEquals(emptyList(), outcome.responses)
 
-        val streamed = assertNotNull(outcome.streamed).map { assertIs<JSONRPCSuccessResponse>(it) }
+        val streamed = assertNotNull(outcome.streamed).map { assertIs<JsonRpcSuccessResponse>(it) }
         assertEquals(List(expectedResponses.size) { requestId }, streamed.map { it.id })
         assertEquals(expectedResponses, streamed.map { json.decodeFromJsonElement<TResponse>(it.result) })
     }
@@ -312,7 +312,7 @@ class JSONRPCServerTransportTest {
 
     @Test
     fun testMethodNotFound() = runTest {
-        val outcome = JSONRPCServerTransport(MockRequestHandler).handle(rawRequest("unknown.method"))
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle(rawRequest("unknown.method"))
 
         val error = outcome.singleError()
         assertEquals(requestId, error.id)
@@ -321,7 +321,7 @@ class JSONRPCServerTransportTest {
 
     @Test
     fun testInvalidJsonRequest() = runTest {
-        val outcome = JSONRPCServerTransport(MockRequestHandler).handle("invalid json")
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle("invalid json")
 
         val error = outcome.singleError()
         // JSON-RPC 2.0 requires an explicit null id when the request id cannot be determined
@@ -333,9 +333,9 @@ class JSONRPCServerTransportTest {
     /**
      * An error response that carries no `ErrorInfo`, as for a malformed request or an unknown method.
      */
-    private fun plainError(id: RequestId?, code: Int, message: String) = JSONRPCErrorResponse(
+    private fun plainError(id: RequestId?, code: Int, message: String) = JsonRpcErrorResponse(
         id = id,
-        error = JSONRPCError(
+        error = JsonRpcError(
             code = code,
             message = message,
             data = json.encodeToJsonElement<List<ErrorData>>(emptyList()),
@@ -343,8 +343,8 @@ class JSONRPCServerTransportTest {
         jsonrpc = JSONRPC_VERSION,
     )
 
-    private suspend fun assertErrorResponse(requestRaw: String, expected: JSONRPCErrorResponse) {
-        val outcome = JSONRPCServerTransport(MockRequestHandler).handle(requestRaw)
+    private suspend fun assertErrorResponse(requestRaw: String, expected: JsonRpcErrorResponse) {
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle(requestRaw)
 
         assertEquals(expected, outcome.singleError(), "Request: $requestRaw")
     }
@@ -462,12 +462,12 @@ class JSONRPCServerTransportTest {
 
     @Test
     fun testRequestWithoutParams() = runTest {
-        val outcome = JSONRPCServerTransport(MockRequestHandler).handle(
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle(
             //language=JSON
             """{"jsonrpc":"2.0","id":"test-no-params","method":"${A2AMethod.GetExtendedAgentCard.value}"}"""
         )
 
-        val response = assertIs<JSONRPCSuccessResponse>(outcome.responses.single())
+        val response = assertIs<JsonRpcSuccessResponse>(outcome.responses.single())
         assertEquals(RequestId.StringId("test-no-params"), response.id)
         assertEquals(MockRequestHandler.agentCard, json.decodeFromJsonElement<AgentCard>(response.result))
     }
@@ -498,9 +498,9 @@ class JSONRPCServerTransportTest {
         val outcome = handle(A2AMethod.GetTask, getTaskParams, handler = handler)
 
         assertEquals(
-            JSONRPCErrorResponse(
+            JsonRpcErrorResponse(
                 id = requestId,
-                error = JSONRPCError(
+                error = JsonRpcError(
                     code = A2AErrorCodes.TASK_NOT_FOUND,
                     message = "Task not found: task-1",
                     data = json.encodeToJsonElement<List<ErrorData>>(
@@ -566,9 +566,9 @@ class JSONRPCServerTransportTest {
 
         assertEquals(
             MockRequestHandler.taskGet,
-            json.decodeFromJsonElement<Event>(assertIs<JSONRPCSuccessResponse>(first).result)
+            json.decodeFromJsonElement<Event>(assertIs<JsonRpcSuccessResponse>(first).result)
         )
-        assertEquals(A2AErrorCodes.INTERNAL_ERROR, assertIs<JSONRPCErrorResponse>(second).error.code)
+        assertEquals(A2AErrorCodes.INTERNAL_ERROR, assertIs<JsonRpcErrorResponse>(second).error.code)
     }
 
     @Test
@@ -629,7 +629,7 @@ class JSONRPCServerTransportTest {
 
     @Test
     fun testCustomSupportedVersions() = runTest {
-        val transport = JSONRPCServerTransport(MockRequestHandler, supportedVersions = setOf("1.1", "0.3"))
+        val transport = JsonRpcServerTransport(MockRequestHandler, supportedVersions = setOf("1.1", "0.3"))
         suspend fun get(ctx: ServerCallContext) =
             transport.handle(rawRequest(A2AMethod.GetTask.value, getTaskParams), ctx)
 
@@ -877,7 +877,7 @@ class JSONRPCServerTransportTest {
     fun testCallContextCustomizerIsNotCalledForUnparsableRequest() = runTest {
         var customizerCalled = false
 
-        val outcome = JSONRPCServerTransport(MockRequestHandler).handle("invalid json") { ctx ->
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle("invalid json") { ctx ->
             customizerCalled = true
             ctx
         }

@@ -23,11 +23,11 @@ import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.ClientTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.jsonrpc.serialization.SnakeCaseKeyNormalizer
@@ -52,25 +52,25 @@ import kotlin.uuid.Uuid
  * Implementations of [request] and [requestStreaming] may throw any exception: everything other than [A2AException]
  * and cancellation reaches the caller wrapped in [A2AClientException].
  */
-public abstract class JSONRPCClientTransport : ClientTransport {
+public abstract class JsonRpcClientTransport : ClientTransport {
     /**
      * Sends [request] and returns the corresponding response.
      */
     protected abstract suspend fun request(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ClientCallContext,
-    ): JSONRPCResponse
+    ): JsonRpcResponse
 
     /**
      * Sends [request] and returns the corresponding response stream.
      */
     protected abstract fun requestStreaming(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ClientCallContext,
-    ): Flow<JSONRPCResponse>
+    ): Flow<JsonRpcResponse>
 
     /**
-     * Converts a generic [request] to a [JSONRPCRequest] with a random string id.
+     * Converts a generic [request] to a [JsonRpcRequest] with a random string id.
      *
      * Override to customize the conversion, e.g. the request id generation.
      *
@@ -79,12 +79,12 @@ public abstract class JSONRPCClientTransport : ClientTransport {
      * @param method The A2A method the request is sent to.
      */
     @OptIn(ExperimentalUuidApi::class)
-    protected open fun <T> toJSONRPCRequest(
+    protected open fun <T> toJsonRpcRequest(
         request: T,
         serializer: KSerializer<T>,
         method: A2AMethod,
-    ): JSONRPCRequest {
-        return JSONRPCRequest(
+    ): JsonRpcRequest {
+        return JsonRpcRequest(
             id = RequestId.StringId(Uuid.random().toString()),
             method = method.value,
             params = JSONRPCJson.encodeToJsonElement(serializer, request),
@@ -100,18 +100,18 @@ public abstract class JSONRPCClientTransport : ClientTransport {
      *
      * @param response The response to convert.
      * @param serializer The serializer for the generic response.
-     * @throws A2AException If the server returned an error, i.e. [response] is a [JSONRPCErrorResponse].
+     * @throws A2AException If the server returned an error, i.e. [response] is a [JsonRpcErrorResponse].
      * @throws SerializationException If the `result` cannot be decoded to [T].
      */
     protected open fun <T> toResponse(
-        response: JSONRPCResponse,
+        response: JsonRpcResponse,
         serializer: KSerializer<T>,
     ): T {
         return when (response) {
-            is JSONRPCSuccessResponse ->
+            is JsonRpcSuccessResponse ->
                 JSONRPCJson.decodeFromJsonElement(serializer, SnakeCaseKeyNormalizer.normalize(response.result))
 
-            is JSONRPCErrorResponse -> response.error.let {
+            is JsonRpcErrorResponse -> response.error.let {
                 throw A2AException.create(it.message, it.code, toErrorDetails(it.data))
             }
         }
@@ -152,7 +152,7 @@ public abstract class JSONRPCClientTransport : ClientTransport {
     }
 
     /**
-     * Sends a request with [toJSONRPCRequest], and converts the response with [toResponse].
+     * Sends a request with [toJsonRpcRequest], and converts the response with [toResponse].
      *
      * Failures other than [A2AException] are wrapped in [A2AClientException].
      */
@@ -161,14 +161,14 @@ public abstract class JSONRPCClientTransport : ClientTransport {
         request: TRequest,
         ctx: ClientCallContext
     ): TResponse = wrapClientFailures {
-        val jsonrpcRequest = toJSONRPCRequest(request, serializer<TRequest>(), method)
+        val jsonrpcRequest = toJsonRpcRequest(request, serializer<TRequest>(), method)
         val jsonrpcResponse = request(jsonrpcRequest, ctx)
 
         toResponse(jsonrpcResponse, serializer<TResponse>())
     }
 
     /**
-     * Sends a streaming request with [toJSONRPCRequest], and converts each response with [toResponse].
+     * Sends a streaming request with [toJsonRpcRequest], and converts each response with [toResponse].
      *
      * Failures other than [A2AException] are wrapped in [A2AClientException]; exceptions thrown by the collector are
      * rethrown unchanged.
@@ -179,7 +179,7 @@ public abstract class JSONRPCClientTransport : ClientTransport {
         ctx: ClientCallContext
     ): Flow<TResponse> {
         val jsonrpcResponse = wrapClientFailures {
-            requestStreaming(toJSONRPCRequest(request, serializer<TRequest>(), method), ctx)
+            requestStreaming(toJsonRpcRequest(request, serializer<TRequest>(), method), ctx)
         }
 
         return jsonrpcResponse

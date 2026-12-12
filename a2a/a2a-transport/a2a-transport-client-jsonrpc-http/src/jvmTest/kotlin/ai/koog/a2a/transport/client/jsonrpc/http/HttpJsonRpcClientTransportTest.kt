@@ -19,11 +19,11 @@ import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -93,7 +93,7 @@ import io.ktor.server.cio.CIO as ServerCIO
  * Runs every test against a real server with the client [engine].
  */
 @OptIn(ExperimentalUuidApi::class)
-abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngineFactory<*>) {
+abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngineFactory<*>) {
 
     private val json = JSONRPCJson
 
@@ -109,13 +109,13 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
      * The transport's base client uses [engine] and is configured with [configureClient].
      */
     private suspend fun withTransport(
-        handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit,
+        handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit,
         configureClient: HttpClientConfig<*>.() -> Unit = {},
-        block: suspend (HttpJSONRPCClientTransport) -> Unit,
+        block: suspend (HttpJsonRpcClientTransport) -> Unit,
     ) {
         withServer(handler) { url ->
             HttpClient(engine, configureClient).use { client ->
-                HttpJSONRPCClientTransport(url, client).use { block(it) }
+                HttpJsonRpcClientTransport(url, client).use { block(it) }
             }
         }
     }
@@ -124,14 +124,14 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
      * Runs [block] against a JSON-RPC server at `/a2a` on a real CIO server, passing the endpoint URL.
      */
     protected suspend fun withServer(
-        handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit,
+        handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit,
         block: suspend (url: String) -> Unit,
     ) {
         val server = embeddedServer(ServerCIO, host = "127.0.0.1", port = 0) {
             routing {
                 post("/a2a") {
                     assertEquals(ContentType.Application.Json, call.request.contentType().withoutParameters())
-                    call.handler(json.decodeFromString<JSONRPCRequest>(call.receiveText()))
+                    call.handler(json.decodeFromString<JsonRpcRequest>(call.receiveText()))
                 }
             }
         }.startSuspend()
@@ -147,33 +147,33 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
     }
 
     private suspend fun ApplicationCall.respondJsonRpcSuccess(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         result: JsonElement,
     ) {
         respondText(
-            json.encodeToString(JSONRPCSuccessResponse(id = request.id, result = result, jsonrpc = JSONRPC_VERSION)),
+            json.encodeToString(JsonRpcSuccessResponse(id = request.id, result = result, jsonrpc = JSONRPC_VERSION)),
             ContentType.Application.Json,
         )
     }
 
     private suspend fun ApplicationCall.respondJsonRpcError(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         code: Int,
         message: String,
         details: List<ErrorData>,
     ) {
-        val response = JSONRPCErrorResponse(
+        val response = JsonRpcErrorResponse(
             id = request.id,
-            error = JSONRPCError(code = code, message = message, data = json.encodeToJsonElement(details)),
+            error = JsonRpcError(code = code, message = message, data = json.encodeToJsonElement(details)),
             jsonrpc = JSONRPC_VERSION,
         )
 
         respondText(json.encodeToString(response), ContentType.Application.Json)
     }
 
-    private fun successEventData(request: JSONRPCRequest, event: Event): String =
+    private fun successEventData(request: JsonRpcRequest, event: Event): String =
         json.encodeToString(
-            JSONRPCSuccessResponse(id = request.id, result = json.encodeToJsonElement<Event>(event), jsonrpc = JSONRPC_VERSION)
+            JsonRpcSuccessResponse(id = request.id, result = json.encodeToJsonElement<Event>(event), jsonrpc = JSONRPC_VERSION)
         )
 
     private suspend inline fun <reified TRequest, reified TResponse> testAPIMethod(
@@ -182,7 +182,7 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
         expectedResponse: TResponse,
         noinline invoke: suspend ClientTransport.(TRequest) -> TResponse,
     ) {
-        var receivedRequest: JSONRPCRequest? = null
+        var receivedRequest: JsonRpcRequest? = null
 
         withTransport({ jsonRpcRequest ->
             receivedRequest = jsonRpcRequest
@@ -202,14 +202,14 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
         expectedEvents: List<Event>,
         noinline invoke: ClientTransport.(TRequest) -> Flow<Event>,
     ) {
-        var receivedRequest: JSONRPCRequest? = null
+        var receivedRequest: JsonRpcRequest? = null
 
         withTransport({ jsonRpcRequest ->
             receivedRequest = jsonRpcRequest
 
             respondTextWriter(ContentType.Text.EventStream) {
                 expectedEvents.forEach { event ->
-                    val response = JSONRPCSuccessResponse(
+                    val response = JsonRpcSuccessResponse(
                         id = jsonRpcRequest.id,
                         result = json.encodeToJsonElement<Event>(event),
                         jsonrpc = JSONRPC_VERSION,
@@ -333,7 +333,7 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
     /**
      * Streams [streamedMessage] until the client disconnects, then completes [streamEnded].
      */
-    private suspend fun ApplicationCall.respondEndlessStream(request: JSONRPCRequest, streamEnded: CompletableDeferred<Unit>) {
+    private suspend fun ApplicationCall.respondEndlessStream(request: JsonRpcRequest, streamEnded: CompletableDeferred<Unit>) {
         respondTextWriter(ContentType.Text.EventStream) {
             try {
                 while (true) {
@@ -377,9 +377,9 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
         val expectedDetails = listOf<ErrorData>(ErrorInfo(reason = A2AErrorReasons.TASK_NOT_FOUND))
 
         withTransport({ jsonRpcRequest ->
-            val error = JSONRPCErrorResponse(
+            val error = JsonRpcErrorResponse(
                 id = jsonRpcRequest.id,
-                error = JSONRPCError(
+                error = JsonRpcError(
                     code = A2AErrorCodes.TASK_NOT_FOUND,
                     message = "Task not found",
                     data = json.encodeToJsonElement(expectedDetails),
@@ -426,12 +426,12 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
     fun testBaseClientPluginsDoNotChangeProtocolBehavior() = runTest {
         var streamingRequests = 0
 
-        val handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+        val handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit = { request ->
             if (request.method == A2AMethod.GetTask.value) {
                 // JSONRPCJson ignores unknown keys, a default `json()` converter would fail on it
                 val response = json.parseToJsonElement(
                     json.encodeToString(
-                        JSONRPCSuccessResponse(id = request.id, result = json.encodeToJsonElement(task), jsonrpc = JSONRPC_VERSION)
+                        JsonRpcSuccessResponse(id = request.id, result = json.encodeToJsonElement(task), jsonrpc = JSONRPC_VERSION)
                     )
                 ).jsonObject
                 respondText(
@@ -492,7 +492,7 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
      * Sends [streamedMessage] and then [laterMessage], staying silent for [idleGap], which is longer than
      * [engineIdleTimeout], before the second event and, if [silentBeforeFirstEvent], before the first one too.
      */
-    private fun idleStream(silentBeforeFirstEvent: Boolean): suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+    private fun idleStream(silentBeforeFirstEvent: Boolean): suspend ApplicationCall.(JsonRpcRequest) -> Unit = { request ->
         respondTextWriter(ContentType.Text.EventStream) {
             if (silentBeforeFirstEvent) {
                 delay(idleGap)
@@ -570,7 +570,7 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
         val streamEnded = CompletableDeferred<Unit>()
 
         // Like the Koog server, sends the response headers only together with the first event
-        val handler: suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+        val handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit = { request ->
             try {
                 requestReceived.complete(Unit)
                 firstEventReleased.await()
@@ -592,7 +592,7 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
         }
     }
 
-    protected val respondTask: suspend ApplicationCall.(JSONRPCRequest) -> Unit = { request ->
+    protected val respondTask: suspend ApplicationCall.(JsonRpcRequest) -> Unit = { request ->
         respondJsonRpcSuccess(request, json.encodeToJsonElement(task))
     }
 
@@ -617,12 +617,12 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
                 }
             )
 
-            val transport = HttpJSONRPCClientTransport(url, baseHttpClient)
+            val transport = HttpJsonRpcClientTransport(url, baseHttpClient)
             assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
             transport.close()
 
             assertFalse(trackingEngine.closed)
-            HttpJSONRPCClientTransport(url, baseHttpClient).use {
+            HttpJsonRpcClientTransport(url, baseHttpClient).use {
                 assertEquals(task, it.getTask(GetTaskRequest(id = "task-123")))
             }
 
@@ -634,14 +634,14 @@ abstract class HttpJSONRPCClientTransportTest(private val engine: HttpClientEngi
     }
 }
 
-class CIOHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(CIO) {
+class CIOHttpJsonRpcClientTransportTest : HttpJsonRpcClientTransportTest(CIO) {
     /**
      * The transport's own client uses the default engine, the first one on the classpath, so this runs once.
      */
     @Test
     fun testOwnedHttpClientIsClosedWithItsEngine() = runTest {
         withServer(respondTask) { url ->
-            val transport = HttpJSONRPCClientTransport(url)
+            val transport = HttpJsonRpcClientTransport(url)
             assertIs<CIOEngineConfig>(transport.httpClient.engine.config)
             assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
 
@@ -652,8 +652,8 @@ class CIOHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(CIO) {
     }
 }
 
-class OkHttpHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(OkHttp)
+class OkHttpHttpJsonRpcClientTransportTest : HttpJsonRpcClientTransportTest(OkHttp)
 
-class Apache5HttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(Apache5)
+class Apache5HttpJsonRpcClientTransportTest : HttpJsonRpcClientTransportTest(Apache5)
 
-class JavaHttpJSONRPCClientTransportTest : HttpJSONRPCClientTransportTest(Java)
+class JavaHttpJsonRpcClientTransportTest : HttpJsonRpcClientTransportTest(Java)

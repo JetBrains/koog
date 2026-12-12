@@ -6,7 +6,7 @@ import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.AgentSkill
 import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.server.A2AServer
-import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -71,7 +71,7 @@ fun main() {
     )
 
     // Create server transport
-    val serverTransport = JSONRPCServerTransport(a2aServer)
+    val serverTransport = JsonRpcServerTransport(a2aServer)
 
     logger.info { "Advanced Joke Generator Agent ready at http://localhost:9999/$ADVANCED_JOKE_AGENT_PATH" }
     embeddedServer(CIO, port = 9999) {

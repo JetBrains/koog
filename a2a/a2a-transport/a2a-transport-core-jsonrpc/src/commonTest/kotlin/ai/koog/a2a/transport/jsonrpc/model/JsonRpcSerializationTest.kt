@@ -32,21 +32,21 @@ class JsonRpcSerializationTest {
     }
 
     @Test
-    fun testJSONRPCError() {
-        val error = JSONRPCError(code = -32700, message = "Parse error", data = JsonPrimitive("some data"))
+    fun testJsonRpcError() {
+        val error = JsonRpcError(code = -32700, message = "Parse error", data = JsonPrimitive("some data"))
         //language=JSON
         val errorJson = """{"code":-32700,"message":"Parse error","data":"some data"}"""
 
         val serialized = JSONRPCJson.encodeToString(error)
         assertEquals(errorJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCError>(errorJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcError>(errorJson)
         assertEquals(error, deserialized)
     }
 
     @Test
-    fun testJSONRPCRequest() {
-        val request: JSONRPCMessage = JSONRPCRequest(
+    fun testJsonRpcRequest() {
+        val request: JsonRpcMessage = JsonRpcRequest(
             id = RequestId.NumberId(42),
             method = "add",
             jsonrpc = JSONRPC_VERSION,
@@ -58,13 +58,13 @@ class JsonRpcSerializationTest {
         val serialized = JSONRPCJson.encodeToString(request)
         assertEquals(requestJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(requestJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(requestJson)
         assertEquals(request, deserialized)
     }
 
     @Test
-    fun testJSONRPCNotification() {
-        val request: JSONRPCMessage = JSONRPCNotification(
+    fun testJsonRpcNotification() {
+        val request: JsonRpcMessage = JsonRpcNotification(
             method = "update",
             params = JsonPrimitive("notification-params"),
             jsonrpc = JSONRPC_VERSION,
@@ -76,13 +76,13 @@ class JsonRpcSerializationTest {
         val serialized = JSONRPCJson.encodeToString(request)
         assertEquals(notificationJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(notificationJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(notificationJson)
         assertEquals(request, deserialized)
     }
 
     @Test
-    fun testJSONRPCNotificationWithoutParams() {
-        val request: JSONRPCMessage = JSONRPCNotification(
+    fun testJsonRpcNotificationWithoutParams() {
+        val request: JsonRpcMessage = JsonRpcNotification(
             method = "notify",
             jsonrpc = JSONRPC_VERSION,
         )
@@ -93,13 +93,13 @@ class JsonRpcSerializationTest {
         val serialized = JSONRPCJson.encodeToString(request)
         assertEquals(notificationWithoutParamsJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(notificationWithoutParamsJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(notificationWithoutParamsJson)
         assertEquals(request, deserialized)
     }
 
     @Test
-    fun testJSONRPCSuccessResponse() {
-        val response: JSONRPCMessage = JSONRPCSuccessResponse(
+    fun testJsonRpcSuccessResponse() {
+        val response: JsonRpcMessage = JsonRpcSuccessResponse(
             id = RequestId.NumberId(99),
             result = JsonPrimitive(100),
             jsonrpc = JSONRPC_VERSION,
@@ -111,15 +111,15 @@ class JsonRpcSerializationTest {
         val serialized = JSONRPCJson.encodeToString(response)
         assertEquals(successResponseJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(successResponseJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(successResponseJson)
         assertEquals(response, deserialized)
     }
 
     @Test
-    fun testJSONRPCErrorResponse() {
-        val response: JSONRPCMessage = JSONRPCErrorResponse(
+    fun testJsonRpcErrorResponse() {
+        val response: JsonRpcMessage = JsonRpcErrorResponse(
             id = RequestId.NumberId(123),
-            error = JSONRPCError(code = -32602, message = "Invalid params"),
+            error = JsonRpcError(code = -32602, message = "Invalid params"),
             jsonrpc = JSONRPC_VERSION,
         )
 
@@ -129,15 +129,15 @@ class JsonRpcSerializationTest {
         val serialized = JSONRPCJson.encodeToString(response)
         assertEquals(errorResponseJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(errorResponseJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(errorResponseJson)
         assertEquals(response, deserialized)
     }
 
     @Test
-    fun testJSONRPCErrorResponseNullId() {
-        val response: JSONRPCMessage = JSONRPCErrorResponse(
+    fun testJsonRpcErrorResponseNullId() {
+        val response: JsonRpcMessage = JsonRpcErrorResponse(
             id = null,
-            error = JSONRPCError(code = -32700, message = "Parse error"),
+            error = JsonRpcError(code = -32700, message = "Parse error"),
             jsonrpc = JSONRPC_VERSION,
         )
 
@@ -148,14 +148,14 @@ class JsonRpcSerializationTest {
         val serialized = JSONRPCJson.encodeToString(response)
         assertEquals(errorResponseNullIdJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(errorResponseNullIdJson)
+        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(errorResponseNullIdJson)
         assertEquals(response, deserialized)
 
         // Be lenient and accept a missing id too
         //language=JSON
         val errorResponseMissingIdJson = """{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"""
 
-        assertEquals(response, JSONRPCJson.decodeFromString<JSONRPCMessage>(errorResponseMissingIdJson))
+        assertEquals(response, JSONRPCJson.decodeFromString<JsonRpcMessage>(errorResponseMissingIdJson))
     }
 
     @Test

@@ -269,7 +269,7 @@ import kotlin.time.Duration
  * val a2aServer = A2AServer(...)
  *
  * // 4. Create the JSON-RPC transport over the server
- * val transport = JSONRPCServerTransport(a2aServer)
+ * val transport = JsonRpcServerTransport(a2aServer)
  *
  * // 5. Serve the transport and the agent card on a Ktor server
  * embeddedServer(Netty, port = 8080) {

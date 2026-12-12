@@ -15,8 +15,8 @@ import ai.koog.a2a.server.TestAgentExecutor
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationSender
 import ai.koog.a2a.test.BaseA2AProtocolTest
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
-import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.ktor.client.HttpClient
@@ -38,7 +38,7 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
     protected lateinit var serverUrl: String
 
     protected lateinit var ktorServer: EmbeddedServer<*, *>
-    protected lateinit var clientTransport: HttpJSONRPCClientTransport
+    protected lateinit var clientTransport: HttpJsonRpcClientTransport
     protected lateinit var httpClient: HttpClient
 
     override lateinit var client: A2AClient
@@ -64,7 +64,7 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             install(SSE)
 
             routing {
-                a2aJsonRpcTransportRoute(testPath, JSONRPCServerTransport(a2aServer))
+                a2aJsonRpcTransportRoute(testPath, JsonRpcServerTransport(a2aServer))
                 a2aAgentCardRoute(A2APaths.AGENT_CARD_WELL_KNOWN_PATH, agentCard)
             }
         }.start(wait = false)
@@ -82,7 +82,7 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             }
         }
 
-        clientTransport = HttpJSONRPCClientTransport(serverUrl, httpClient)
+        clientTransport = HttpJsonRpcClientTransport(serverUrl, httpClient)
 
         val resolvedAgentCard = runBlocking {
             UrlAgentCardResolver(

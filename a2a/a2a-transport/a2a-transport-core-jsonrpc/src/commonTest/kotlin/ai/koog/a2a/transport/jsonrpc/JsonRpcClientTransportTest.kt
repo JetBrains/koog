@@ -36,12 +36,12 @@ import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.ClientTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -64,26 +64,26 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 
-class JSONRPCClientTransportTest {
+class JsonRpcClientTransportTest {
     /**
-     * Records the last [JSONRPCRequest] and answers it with a success response carrying [result]
+     * Records the last [JsonRpcRequest] and answers it with a success response carrying [result]
      * (one response per entry of [streamResults] for streaming requests).
      */
-    private class TestJSONRPCClientTransport(
+    private class TestJsonRpcClientTransport(
         private val result: JsonElement? = null,
         private val streamResults: List<JsonElement> = emptyList(),
-    ) : JSONRPCClientTransport() {
-        var received: JSONRPCRequest? = null
+    ) : JsonRpcClientTransport() {
+        var received: JsonRpcRequest? = null
 
-        private fun success(request: JSONRPCRequest, result: JsonElement?) =
-            JSONRPCSuccessResponse(id = request.id, result = checkNotNull(result), jsonrpc = JSONRPC_VERSION)
+        private fun success(request: JsonRpcRequest, result: JsonElement?) =
+            JsonRpcSuccessResponse(id = request.id, result = checkNotNull(result), jsonrpc = JSONRPC_VERSION)
 
-        override suspend fun request(request: JSONRPCRequest, ctx: ClientCallContext): JSONRPCResponse {
+        override suspend fun request(request: JsonRpcRequest, ctx: ClientCallContext): JsonRpcResponse {
             received = request
             return success(request, result)
         }
 
-        override fun requestStreaming(request: JSONRPCRequest, ctx: ClientCallContext): Flow<JSONRPCResponse> {
+        override fun requestStreaming(request: JsonRpcRequest, ctx: ClientCallContext): Flow<JsonRpcResponse> {
             received = request
             return streamResults.map { success(request, it) }.asFlow()
         }
@@ -91,10 +91,10 @@ class JSONRPCClientTransportTest {
         override fun close() = Unit
 
         fun decodeResponse(responseJson: String): Task =
-            toResponse(JSONRPCJson.decodeFromString<JSONRPCResponse>(responseJson), Task.serializer())
+            toResponse(JSONRPCJson.decodeFromString<JsonRpcResponse>(responseJson), Task.serializer())
     }
 
-    private val transport = TestJSONRPCClientTransport()
+    private val transport = TestJsonRpcClientTransport()
 
     private inline fun <reified T : A2AException> assertA2AError(responseJson: String): T =
         assertFailsWith<T> { transport.decodeResponse(responseJson) }
@@ -244,13 +244,13 @@ class JSONRPCClientTransportTest {
     /**
      * Answers requests with [response] and streaming requests with [stream].
      */
-    private class LambdaJSONRPCClientTransport(
-        private val response: suspend (JSONRPCRequest) -> JSONRPCResponse,
-        private val stream: (JSONRPCRequest) -> Flow<JSONRPCResponse> = { emptyFlow() },
-    ) : JSONRPCClientTransport() {
-        override suspend fun request(request: JSONRPCRequest, ctx: ClientCallContext): JSONRPCResponse = response(request)
+    private class LambdaJsonRpcClientTransport(
+        private val response: suspend (JsonRpcRequest) -> JsonRpcResponse,
+        private val stream: (JsonRpcRequest) -> Flow<JsonRpcResponse> = { emptyFlow() },
+    ) : JsonRpcClientTransport() {
+        override suspend fun request(request: JsonRpcRequest, ctx: ClientCallContext): JsonRpcResponse = response(request)
 
-        override fun requestStreaming(request: JSONRPCRequest, ctx: ClientCallContext): Flow<JSONRPCResponse> = stream(request)
+        override fun requestStreaming(request: JsonRpcRequest, ctx: ClientCallContext): Flow<JsonRpcResponse> = stream(request)
 
         override fun close() = Unit
     }
@@ -260,11 +260,11 @@ class JSONRPCClientTransportTest {
     @Test
     fun testTransportFailuresAreWrapped() = runTest {
         val failure = IllegalStateException("Connection lost")
-        val transport = LambdaJSONRPCClientTransport(
+        val transport = LambdaJsonRpcClientTransport(
             response = { throw failure },
             stream = { request ->
                 flow {
-                    emit(JSONRPCSuccessResponse(id = request.id, result = json.encodeToJsonElement<Event>(streamedTask), jsonrpc = JSONRPC_VERSION))
+                    emit(JsonRpcSuccessResponse(id = request.id, result = json.encodeToJsonElement<Event>(streamedTask), jsonrpc = JSONRPC_VERSION))
                     throw failure
                 }
             },
@@ -283,7 +283,7 @@ class JSONRPCClientTransportTest {
 
     @Test
     fun testUndecodableResultIsWrapped() = runTest {
-        val transport = TestJSONRPCClientTransport(result = JsonPrimitive("not a task"))
+        val transport = TestJsonRpcClientTransport(result = JsonPrimitive("not a task"))
 
         val e = assertFailsWith<A2AClientException> { transport.getTask(GetTaskRequest(id = "task-1")) }
         assertIs<SerializationException>(e.cause)
@@ -291,11 +291,11 @@ class JSONRPCClientTransportTest {
 
     @Test
     fun testProtocolErrorsAndCancellationAreNotWrapped() = runTest {
-        val errorTransport = LambdaJSONRPCClientTransport(
+        val errorTransport = LambdaJsonRpcClientTransport(
             response = { request ->
-                JSONRPCErrorResponse(
+                JsonRpcErrorResponse(
                     id = request.id,
-                    error = JSONRPCError(code = A2AErrorCodes.TASK_NOT_FOUND, message = "Task not found"),
+                    error = JsonRpcError(code = A2AErrorCodes.TASK_NOT_FOUND, message = "Task not found"),
                     jsonrpc = JSONRPC_VERSION,
                 )
             }
@@ -303,7 +303,7 @@ class JSONRPCClientTransportTest {
         assertFailsWith<A2ATaskNotFoundException> { errorTransport.getTask(GetTaskRequest(id = "task-1")) }
 
         val cancellation = CancellationException("Cancelled")
-        val cancelledTransport = LambdaJSONRPCClientTransport(
+        val cancelledTransport = LambdaJsonRpcClientTransport(
             response = { throw cancellation },
             stream = { flow { throw cancellation } },
         )
@@ -329,7 +329,7 @@ class JSONRPCClientTransportTest {
         expectedResponse: TResponse,
         noinline invoke: suspend ClientTransport.(TRequest) -> TResponse,
     ) = runTest {
-        val transport = TestJSONRPCClientTransport(result = json.encodeToJsonElement<TResponse>(expectedResponse))
+        val transport = TestJsonRpcClientTransport(result = json.encodeToJsonElement<TResponse>(expectedResponse))
 
         val actualResponse = transport.invoke(request)
 
@@ -344,7 +344,7 @@ class JSONRPCClientTransportTest {
         expectedEvents: List<Event>,
         noinline invoke: ClientTransport.(TRequest) -> Flow<Event>,
     ) = runTest {
-        val transport = TestJSONRPCClientTransport(
+        val transport = TestJsonRpcClientTransport(
             streamResults = expectedEvents.map { json.encodeToJsonElement<Event>(it) }
         )
 
