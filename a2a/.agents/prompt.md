@@ -31,6 +31,7 @@ Full review done (review at `d487f7b98`; HEAD now `fb323b74d`): `.agents/researc
 - Docker (OrbStack) is available, but `/var/run/docker.sock` is missing (2026-12-09), so Testcontainers SKIPS the 8 a2a-client integration tests silently. Run client tests with `DOCKER_HOST=unix:///Users/eugene/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock` and check 16 tests / 0 skipped. Tell subagents so.
 - Don't add attribution lines to commit messages.
 - Commit with explicit paths only (never `git add -A`/`.`); a ktlint pre-commit hook runs on the staged files.
+- Before every chore commit run `git diff --cached --name-only` and make sure only `.agents/` paths are staged (subagents' `git mv` stages renames; one slipped into `475e3a64a`).
 - `.agents/` (user, 2026-12-10): ALWAYS commit the orchestrator's working files under `.agents/` (state.md, prompt.md, research reports, drafts) whenever they change, as a SEPARATE `chore:` commit (e.g. `chore: update a2a orchestrator state`), pushed; never mixed with project changes. Exception: stable subagent definitions (`.claude/agents/`) or skill changes may go with the related work. Subagents still never stage `.agents/`: the orchestrator commits it.
 - Re-run the affected module's jvmTest + ktlintCheck yourself before presenting a slice (the user trusts orchestrator-verified counts, not subagent claims).
 - PUSH every commit as it is created (user, 2026-11-02): `git push` on `eugenethedev/a2a-1.0` (tracks origin). Tell programmers to push after each commit.
