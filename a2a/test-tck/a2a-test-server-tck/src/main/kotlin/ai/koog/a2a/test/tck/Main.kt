@@ -9,7 +9,7 @@ import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.server.A2AServer
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.SimplePushNotificationSender
-import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -76,7 +76,7 @@ fun main() {
             install(SSE)
 
             routing {
-                a2aJsonRpcTransportRoute("/", JSONRPCServerTransport(a2aServer))
+                a2aJsonRpcTransportRoute("/", JsonRpcServerTransport(a2aServer))
                 a2aAgentCardRoute(A2APaths.AGENT_CARD_WELL_KNOWN_PATH, agentCard)
             }
         }.start(wait = true)

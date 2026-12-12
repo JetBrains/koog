@@ -23,7 +23,7 @@ import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.ListTasksRequest
 import ai.koog.a2a.model.ListTasksResponse
 import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.MutualTLSSecurityScheme
+import ai.koog.a2a.model.MutualTlsSecurityScheme
 import ai.koog.a2a.model.OAuth2SecurityScheme
 import ai.koog.a2a.model.OpenIdConnectSecurityScheme
 import ai.koog.a2a.model.PasswordOAuthFlow
@@ -106,7 +106,7 @@ class SnakeCaseKeyNormalizerCoverageTest {
             HTTPAuthSecurityScheme.KIND to HTTPAuthSecurityScheme.serializer(),
             OAuth2SecurityScheme.KIND to OAuth2SecurityScheme.serializer(),
             OpenIdConnectSecurityScheme.KIND to OpenIdConnectSecurityScheme.serializer(),
-            MutualTLSSecurityScheme.KIND to MutualTLSSecurityScheme.serializer(),
+            MutualTlsSecurityScheme.KIND to MutualTlsSecurityScheme.serializer(),
         ),
         OAuthFlowSerializer.descriptor to mapOf(
             AuthorizationCodeOAuthFlow.KIND to AuthorizationCodeOAuthFlow.serializer(),

@@ -16,12 +16,12 @@ import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.RequestHandler
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.a2a.transport.ServerTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.jsonrpc.serialization.SnakeCaseKeyNormalizer
@@ -69,7 +69,7 @@ import kotlinx.serialization.serializer
  * A missing or empty header is treated as version `0.3`, so it is rejected unless `0.3` is added here, which does not
  * make the SDK understand the 0.3 protocol.
  */
-public open class JSONRPCServerTransport(
+public open class JsonRpcServerTransport(
     override val requestHandler: RequestHandler,
     protected val supportedVersions: Set<String> = A2AVersions.SUPPORTED_VERSIONS,
 ) : ServerTransport {
@@ -104,8 +104,8 @@ public open class JSONRPCServerTransport(
     public suspend fun handleRequest(
         requestRaw: String,
         ctx: ServerCallContext,
-        respond: suspend (JSONRPCResponse) -> Unit,
-        respondStreaming: suspend (Flow<JSONRPCResponse>) -> Unit,
+        respond: suspend (JsonRpcResponse) -> Unit,
+        respondStreaming: suspend (Flow<JsonRpcResponse>) -> Unit,
         customizeCallContext: suspend (ServerCallContext) -> ServerCallContext = { it },
     ) {
         // First step - parse the JSON request
@@ -114,17 +114,17 @@ public open class JSONRPCServerTransport(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            respond(toJSONRPCErrorResponse(e))
+            respond(toJsonRpcErrorResponse(e))
             return
         }
 
         // Second step - parse the JSON-RPC request from JSON
         val jsonRpcRequest = try {
-            parseJSONRPCRequest(jsonRequest)
+            parseJsonRpcRequest(jsonRequest)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            respond(toJSONRPCErrorResponse(e, jsonRequest.requestId))
+            respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
             return
         }
 
@@ -142,14 +142,14 @@ public open class JSONRPCServerTransport(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            respond(toJSONRPCErrorResponse(e, jsonRequest.requestId))
+            respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
         }
     }
 
     /**
      * Returns the `tenant` of the params of [request], or `null` if it is absent or not a string.
      */
-    private fun requestTenant(request: JSONRPCRequest): String? =
+    private fun requestTenant(request: JsonRpcRequest): String? =
         // Read before the params are decoded, so that customizeCallContext sees it; a malformed value fails on decoding.
         ((request.params as? JsonObject)?.get("tenant") as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -170,9 +170,9 @@ public open class JSONRPCServerTransport(
      * opened for it. Errors raised after the first event are sent as the last stream event.
      */
     private suspend fun respondStreamingOrError(
-        responses: Flow<JSONRPCResponse>,
-        respond: suspend (JSONRPCResponse) -> Unit,
-        respondStreaming: suspend (Flow<JSONRPCResponse>) -> Unit,
+        responses: Flow<JsonRpcResponse>,
+        respond: suspend (JsonRpcResponse) -> Unit,
+        respondStreaming: suspend (Flow<JsonRpcResponse>) -> Unit,
     ): Unit = coroutineScope {
         val events = responses.buffer(Channel.RENDEZVOUS).produceIn(this)
 
@@ -181,7 +181,7 @@ public open class JSONRPCServerTransport(
             first.exceptionOrNull()?.let { throw it }
 
             when (val firstResponse = first.getOrNull()) {
-                is JSONRPCErrorResponse -> respond(firstResponse)
+                is JsonRpcErrorResponse -> respond(firstResponse)
 
                 null -> respondStreaming(emptyFlow())
 
@@ -205,13 +205,13 @@ public open class JSONRPCServerTransport(
     /**
      * Handles a non-streaming JSON-RPC request and returns the corresponding response.
      *
-     * Exceptions are converted to a [JSONRPCErrorResponse]; all non-[A2AException]s become [A2AInternalErrorException].
+     * Exceptions are converted to a [JsonRpcErrorResponse]; all non-[A2AException]s become [A2AInternalErrorException].
      */
     @OptIn(InternalA2AApi::class)
     protected open suspend fun onRequest(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ServerCallContext,
-    ): JSONRPCResponse {
+    ): JsonRpcResponse {
         return try {
             when (request.method) {
                 A2AMethod.GetExtendedAgentCard.value ->
@@ -247,19 +247,19 @@ public open class JSONRPCServerTransport(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            toJSONRPCErrorResponse(e, request.id)
+            toJsonRpcErrorResponse(e, request.id)
         }
     }
 
     /**
      * Handles a streaming JSON-RPC request and returns the corresponding response stream.
      *
-     * The first exception is converted to a [JSONRPCErrorResponse], as in [onRequest], and terminates the flow.
+     * The first exception is converted to a [JsonRpcErrorResponse], as in [onRequest], and terminates the flow.
      */
     protected open fun onRequestStreaming(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ServerCallContext,
-    ): Flow<JSONRPCResponse> {
+    ): Flow<JsonRpcResponse> {
         return when (request.method) {
             A2AMethod.SendMessageStreaming.value ->
                 onRequestStreaming(request, ctx, requestHandler::onSendMessageStreaming)
@@ -270,11 +270,11 @@ public open class JSONRPCServerTransport(
             else ->
                 flow { throw A2AMethodNotFoundException("Streaming method not found: ${request.method}") }
         }
-            .map { it as JSONRPCResponse }
+            .map { it as JsonRpcResponse }
             .catch { thr ->
                 when (thr) {
                     is CancellationException -> throw thr
-                    is Exception -> emit(toJSONRPCErrorResponse(thr, request.id))
+                    is Exception -> emit(toJsonRpcErrorResponse(thr, request.id))
                     else -> throw thr
                 }
             }
@@ -284,28 +284,28 @@ public open class JSONRPCServerTransport(
      * Decodes the params of [request] and passes them to [action] with [ctx].
      */
     protected suspend inline fun <reified TRequest : Request, reified TResponse> onRequest(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ServerCallContext,
         action: suspend (TRequest, ServerCallContext) -> TResponse,
-    ): JSONRPCSuccessResponse {
+    ): JsonRpcSuccessResponse {
         val deserializedRequest = toRequest(request, serializer<TRequest>())
         val response = action(deserializedRequest, ctx)
 
-        return toJSONRPCSuccessResponse(response, serializer<TResponse>(), request.id)
+        return toJsonRpcSuccessResponse(response, serializer<TResponse>(), request.id)
     }
 
     /**
      * Decodes the params of [request] and passes them to [action] with [ctx].
      */
     protected inline fun <reified TRequest : Request, reified TResponse> onRequestStreaming(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ServerCallContext,
         action: (TRequest, ServerCallContext) -> Flow<TResponse>,
-    ): Flow<JSONRPCSuccessResponse> {
+    ): Flow<JsonRpcSuccessResponse> {
         val deserializedRequest = toRequest(request, serializer<TRequest>())
         val response = action(deserializedRequest, ctx)
 
-        return response.map { toJSONRPCSuccessResponse(it, serializer<TResponse>(), request.id) }
+        return response.map { toJsonRpcSuccessResponse(it, serializer<TResponse>(), request.id) }
     }
 
     /**
@@ -319,7 +319,7 @@ public open class JSONRPCServerTransport(
      * @throws A2AInvalidParamsException If the params cannot be parsed to [T].
      */
     protected open fun <T> toRequest(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         serializer: KSerializer<T>,
     ): T {
         val params = request.params.takeIf { it !is JsonNull } ?: JsonObject(emptyMap())
@@ -332,7 +332,7 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Converts a generic [response] to a [JSONRPCSuccessResponse].
+     * Converts a generic [response] to a [JsonRpcSuccessResponse].
      *
      * Override to customize the serialization of the response.
      *
@@ -340,12 +340,12 @@ public open class JSONRPCServerTransport(
      * @param serializer The serializer for [response].
      * @param requestId The ID of the request being answered.
      */
-    protected open fun <T> toJSONRPCSuccessResponse(
+    protected open fun <T> toJsonRpcSuccessResponse(
         response: T,
         serializer: KSerializer<T>,
         requestId: RequestId,
-    ): JSONRPCSuccessResponse {
-        return JSONRPCSuccessResponse(
+    ): JsonRpcSuccessResponse {
+        return JsonRpcSuccessResponse(
             id = requestId,
             result = JSONRPCJson.encodeToJsonElement(serializer, response),
             jsonrpc = JSONRPC_VERSION,
@@ -353,7 +353,7 @@ public open class JSONRPCServerTransport(
     }
 
     /**
-     * Converts [e] to a [JSONRPCErrorResponse], mapping all non-[A2AException]s to [A2AInternalErrorException].
+     * Converts [e] to a [JsonRpcErrorResponse], mapping all non-[A2AException]s to [A2AInternalErrorException].
      *
      * An [A2AException] keeps its own message. For any other exception the client gets only the fixed message
      * `Internal error`; the exception itself is logged, never sent.
@@ -362,10 +362,10 @@ public open class JSONRPCServerTransport(
      * @param requestId The ID of the request being answered, `null` if it is unknown.
      * @throws CancellationException If [e] is one.
      */
-    protected open fun toJSONRPCErrorResponse(
+    protected open fun toJsonRpcErrorResponse(
         e: Exception,
         requestId: RequestId? = null
-    ): JSONRPCErrorResponse {
+    ): JsonRpcErrorResponse {
         val a2aException: A2AException = when (e) {
             is A2AException -> e
 
@@ -377,9 +377,9 @@ public open class JSONRPCServerTransport(
             }
         }
 
-        return JSONRPCErrorResponse(
+        return JsonRpcErrorResponse(
             id = requestId,
-            error = JSONRPCError(
+            error = JsonRpcError(
                 code = a2aException.errorCode,
                 message = a2aException.message,
                 data = JSONRPCJson.encodeToJsonElement(
@@ -418,8 +418,8 @@ public open class JSONRPCServerTransport(
     /**
      * The result of the second parsing step: the JSON-RPC request and the A2A method.
      */
-    protected class ParsedJSONRPCRequest(
-        public val request: JSONRPCRequest,
+    protected class ParsedJsonRpcRequest(
+        public val request: JsonRpcRequest,
         public val a2aMethod: A2AMethod,
     )
 
@@ -466,7 +466,7 @@ public open class JSONRPCServerTransport(
      * @throws A2AMethodNotFoundException If the method is unknown.
      * @throws A2AInvalidParamsException If the params are `null` or an array, or an object with an empty parameter name.
      */
-    protected fun parseJSONRPCRequest(jsonRequest: ParsedJsonRequest): ParsedJSONRPCRequest {
+    protected fun parseJsonRpcRequest(jsonRequest: ParsedJsonRequest): ParsedJsonRpcRequest {
         val body = jsonRequest.body
 
         val jsonrpc = (body["jsonrpc"] as? JsonPrimitive)
@@ -500,13 +500,13 @@ public open class JSONRPCServerTransport(
             else -> throw A2AInvalidRequestException("The request params must be a structured value")
         }
 
-        val jsonrpcBody = JSONRPCRequest(
+        val jsonrpcBody = JsonRpcRequest(
             id = id,
             method = a2aMethod.value,
             params = params,
             jsonrpc = jsonrpc,
         )
 
-        return ParsedJSONRPCRequest(jsonrpcBody, a2aMethod)
+        return ParsedJsonRpcRequest(jsonrpcBody, a2aMethod)
     }
 }

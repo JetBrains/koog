@@ -14,7 +14,7 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.transport.Request
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import kotlinx.serialization.json.Json
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -33,7 +33,7 @@ private val json = Json { prettyPrint = true }
 suspend fun main() {
     println("\n${YELLOW}Starting Advanced Joke Generator A2A Client$RESET\n")
 
-    val transport = HttpJSONRPCClientTransport(url = "http://localhost:9999$ADVANCED_JOKE_AGENT_PATH")
+    val transport = HttpJsonRpcClientTransport(url = "http://localhost:9999$ADVANCED_JOKE_AGENT_PATH")
     val agentCardResolver = UrlAgentCardResolver(baseUrl = "http://localhost:9999", path = ADVANCED_JOKE_AGENT_CARD_PATH)
     val client = A2AClient(transport = transport, agentCardResolver = agentCardResolver)
 

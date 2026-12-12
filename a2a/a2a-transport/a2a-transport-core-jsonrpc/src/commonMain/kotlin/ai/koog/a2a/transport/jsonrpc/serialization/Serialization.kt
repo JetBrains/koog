@@ -2,13 +2,13 @@
 
 package ai.koog.a2a.transport.jsonrpc.serialization
 
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCMessage
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCNotification
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCSuccessResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcMessage
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcNotification
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.KSerializer
@@ -38,56 +38,56 @@ public val JSONRPCJson: Json = Json {
     ignoreUnknownKeys = true
 }
 
-public object JSONRPCMessageSerializer : JsonContentPolymorphicSerializer<JSONRPCMessage>(JSONRPCMessage::class) {
-    override fun selectDeserializer(element: JsonElement): DeserializationStrategy<JSONRPCMessage> {
+public object JsonRpcMessageSerializer : JsonContentPolymorphicSerializer<JsonRpcMessage>(JsonRpcMessage::class) {
+    override fun selectDeserializer(element: JsonElement): DeserializationStrategy<JsonRpcMessage> {
         val jsonObject = element.jsonObject
 
         return when {
             "method" in jsonObject -> when {
-                "id" in jsonObject -> JSONRPCRequest.serializer()
-                else -> JSONRPCNotification.serializer()
+                "id" in jsonObject -> JsonRpcRequest.serializer()
+                else -> JsonRpcNotification.serializer()
             }
 
-            else -> JSONRPCResponseSerializer
+            else -> JsonRpcResponseSerializer
         }
     }
 }
 
-public object JSONRPCResponseSerializer : JsonContentPolymorphicSerializer<JSONRPCResponse>(JSONRPCResponse::class) {
-    override fun selectDeserializer(element: JsonElement): DeserializationStrategy<JSONRPCResponse> {
+public object JsonRpcResponseSerializer : JsonContentPolymorphicSerializer<JsonRpcResponse>(JsonRpcResponse::class) {
+    override fun selectDeserializer(element: JsonElement): DeserializationStrategy<JsonRpcResponse> {
         val jsonObject = element.jsonObject
 
         return when {
-            "error" in jsonObject -> JSONRPCErrorResponse.serializer()
-            else -> JSONRPCSuccessResponse.serializer()
+            "error" in jsonObject -> JsonRpcErrorResponse.serializer()
+            else -> JsonRpcSuccessResponse.serializer()
         }
     }
 }
 
 /**
- * Serializer for [JSONRPCErrorResponse] that always encodes `id`, as `null` when the request id is unknown, as
+ * Serializer for [JsonRpcErrorResponse] that always encodes `id`, as `null` when the request id is unknown, as
  * JSON-RPC 2.0 requires.
  *
  * The generated serializer would drop it, because [JSONRPCJson] has `explicitNulls = false`.
  */
-public object JSONRPCErrorResponseSerializer : KSerializer<JSONRPCErrorResponse> {
-    override val descriptor: SerialDescriptor = buildClassSerialDescriptor("JSONRPCErrorResponse") {
+public object JsonRpcErrorResponseSerializer : KSerializer<JsonRpcErrorResponse> {
+    override val descriptor: SerialDescriptor = buildClassSerialDescriptor("JsonRpcErrorResponse") {
         element("id", RequestIdSerializer.descriptor.nullable)
-        element("error", JSONRPCError.serializer().descriptor)
+        element("error", JsonRpcError.serializer().descriptor)
         element<String>("jsonrpc")
     }
 
-    override fun deserialize(decoder: Decoder): JSONRPCErrorResponse {
+    override fun deserialize(decoder: Decoder): JsonRpcErrorResponse {
         val jsonDecoder = decoder as? JsonDecoder ?: throw SerializationException("Can only deserialize JSON")
         val json = jsonDecoder.json
         val jsonObject = jsonDecoder.decodeJsonElement().jsonObject
 
-        return JSONRPCErrorResponse(
+        return JsonRpcErrorResponse(
             id = jsonObject["id"]
                 ?.takeIf { it !is JsonNull }
                 ?.let { json.decodeFromJsonElement(RequestIdSerializer, it) },
             error = jsonObject["error"]
-                ?.let { json.decodeFromJsonElement(JSONRPCError.serializer(), it) }
+                ?.let { json.decodeFromJsonElement(JsonRpcError.serializer(), it) }
                 ?: throw SerializationException("Missing 'error' in JSON-RPC error response"),
             jsonrpc = (jsonObject["jsonrpc"] as? JsonPrimitive)
                 ?.takeIf { it.isString }
@@ -96,7 +96,7 @@ public object JSONRPCErrorResponseSerializer : KSerializer<JSONRPCErrorResponse>
         )
     }
 
-    override fun serialize(encoder: Encoder, value: JSONRPCErrorResponse) {
+    override fun serialize(encoder: Encoder, value: JsonRpcErrorResponse) {
         val jsonEncoder = encoder as? JsonEncoder ?: throw SerializationException("Can only serialize JSON")
         val json = jsonEncoder.json
 
@@ -110,7 +110,7 @@ public object JSONRPCErrorResponseSerializer : KSerializer<JSONRPCErrorResponse>
                         null -> JsonNull
                     }
                 )
-                put("error", json.encodeToJsonElement(JSONRPCError.serializer(), value.error))
+                put("error", json.encodeToJsonElement(JsonRpcError.serializer(), value.error))
                 put("jsonrpc", value.jsonrpc)
             }
         )

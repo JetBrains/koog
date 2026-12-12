@@ -15,7 +15,7 @@ import ai.koog.a2a.model.FileUrlPart
 import ai.koog.a2a.model.HTTPAuthSecurityScheme
 import ai.koog.a2a.model.ImplicitOAuthFlow
 import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.MutualTLSSecurityScheme
+import ai.koog.a2a.model.MutualTlsSecurityScheme
 import ai.koog.a2a.model.OAuth2SecurityScheme
 import ai.koog.a2a.model.OAuthFlow
 import ai.koog.a2a.model.OpenIdConnectSecurityScheme
@@ -215,7 +215,7 @@ public object SecuritySchemeSerializer : PropertyWrappingPolymorphicSerializer<S
         HTTPAuthSecurityScheme.KIND to HTTPAuthSecurityScheme.serializer(),
         OAuth2SecurityScheme.KIND to OAuth2SecurityScheme.serializer(),
         OpenIdConnectSecurityScheme.KIND to OpenIdConnectSecurityScheme.serializer(),
-        MutualTLSSecurityScheme.KIND to MutualTLSSecurityScheme.serializer(),
+        MutualTlsSecurityScheme.KIND to MutualTlsSecurityScheme.serializer(),
     )
 )
 

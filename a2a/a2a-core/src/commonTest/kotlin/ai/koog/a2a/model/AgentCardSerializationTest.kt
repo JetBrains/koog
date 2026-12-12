@@ -397,7 +397,7 @@ class AgentCardSerializationTest {
         assertEquals(oidcJson, TestJson.encodeToString<SecurityScheme>(oidcScheme))
 
         // Mutual TLS Security Scheme
-        val mtlsScheme = MutualTLSSecurityScheme(
+        val mtlsScheme = MutualTlsSecurityScheme(
             description = "Client certificate authentication"
         )
         //language=JSON

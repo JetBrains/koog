@@ -397,7 +397,7 @@ public data class OpenIdConnectSecurityScheme(
  * @property description An optional description for the security scheme.
  */
 @Serializable
-public data class MutualTLSSecurityScheme(
+public data class MutualTlsSecurityScheme(
     public val description: String? = null,
 ) : SecurityScheme {
     public companion object {

@@ -1,9 +1,9 @@
 package ai.koog.a2a.transport.client.jsonrpc.http
 
 import ai.koog.a2a.transport.ClientCallContext
-import ai.koog.a2a.transport.jsonrpc.JSONRPCClientTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCResponse
+import ai.koog.a2a.transport.jsonrpc.JsonRpcClientTransport
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -31,7 +31,7 @@ import kotlinx.serialization.SerializationException
 import org.jetbrains.annotations.VisibleForTesting
 
 /**
- * [JSONRPCClientTransport] over HTTP.
+ * [JsonRpcClientTransport] over HTTP.
  *
  * Unary methods are sent as a plain HTTP POST; streaming methods read the response as Server-Sent Events (SSE). A
  * plain JSON response to a streaming request (an error returned before the stream starts) is decoded as well.
@@ -87,10 +87,10 @@ import org.jetbrains.annotations.VisibleForTesting
  * @param url The URL of the JSON-RPC server endpoint.
  * @param baseHttpClient The client to derive the transport's client from, or `null` to create and own one.
  */
-public open class HttpJSONRPCClientTransport(
+public open class HttpJsonRpcClientTransport(
     url: String,
     baseHttpClient: HttpClient? = null,
-) : JSONRPCClientTransport() {
+) : JsonRpcClientTransport() {
     private val ownsHttpClient: Boolean = baseHttpClient == null
 
     @VisibleForTesting
@@ -118,21 +118,21 @@ public open class HttpJSONRPCClientTransport(
      * win over JSONRPCJson.
      */
     override suspend fun request(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ClientCallContext
-    ): JSONRPCResponse {
+    ): JsonRpcResponse {
         val response = httpClient.post {
-            setUpJSONRPCRequest(request, ctx)
+            setUpJsonRpcRequest(request, ctx)
             accept(ContentType.Application.Json)
         }
 
-        return JSONRPCJson.decodeFromString<JSONRPCResponse>(response.bodyAsText())
+        return JSONRPCJson.decodeFromString<JsonRpcResponse>(response.bodyAsText())
     }
 
     override fun requestStreaming(
-        request: JSONRPCRequest,
+        request: JsonRpcRequest,
         ctx: ClientCallContext
-    ): Flow<JSONRPCResponse> = flow {
+    ): Flow<JsonRpcResponse> = flow {
         /*
          * sseSession runs the call on the client's scope, so cancelling this flow alone would not abort the call
          * while it waits for the response headers. The call's jobs are children of the request's execution context.
@@ -144,11 +144,11 @@ public open class HttpJSONRPCClientTransport(
                 httpClient.sseSession(showCommentEvents = false, showRetryEvents = false) {
                     requestJob = executionContext
                     method = HttpMethod.Post
-                    setUpJSONRPCRequest(request, ctx)
+                    setUpJsonRpcRequest(request, ctx)
                 }
             } catch (e: SSEClientException) {
                 // Errors raised before the stream starts are sent as a plain JSON-RPC response instead of an SSE stream
-                val errorResponse = e.toJSONRPCResponse() ?: throw e
+                val errorResponse = e.toJsonRpcResponse() ?: throw e
                 emit(errorResponse)
                 return@flow
             }
@@ -158,7 +158,7 @@ public open class HttpJSONRPCClientTransport(
                 session.incoming.collect { event ->
                     // Events without data are not dispatched, as in the SSE processing model
                     val data = event.data?.takeIf { it.isNotEmpty() } ?: return@collect
-                    emit(JSONRPCJson.decodeFromString<JSONRPCResponse>(data))
+                    emit(JSONRPCJson.decodeFromString<JsonRpcResponse>(data))
                 }
             } finally {
                 session.cancel()
@@ -168,7 +168,7 @@ public open class HttpJSONRPCClientTransport(
         }
     }
 
-    private fun HttpRequestBuilder.setUpJSONRPCRequest(request: JSONRPCRequest, ctx: ClientCallContext) {
+    private fun HttpRequestBuilder.setUpJsonRpcRequest(request: JsonRpcRequest, ctx: ClientCallContext) {
         headers {
             ctx.headers.forEach { (key, values) ->
                 appendAll(key, values)
@@ -182,7 +182,7 @@ public open class HttpJSONRPCClientTransport(
      * Decodes the JSON-RPC response attached to this exception, e.g. an error returned before the SSE stream started.
      * Returns `null` if there is no `application/json` response or it cannot be decoded.
      */
-    private suspend fun SSEClientException.toJSONRPCResponse(): JSONRPCResponse? {
+    private suspend fun SSEClientException.toJsonRpcResponse(): JsonRpcResponse? {
         val response = response ?: return null
 
         if (response.contentType()?.match(ContentType.Application.Json) != true) {
@@ -190,7 +190,7 @@ public open class HttpJSONRPCClientTransport(
         }
 
         return try {
-            JSONRPCJson.decodeFromString<JSONRPCResponse>(response.bodyAsText())
+            JSONRPCJson.decodeFromString<JsonRpcResponse>(response.bodyAsText())
         } catch (e: SerializationException) {
             addSuppressed(e)
             null

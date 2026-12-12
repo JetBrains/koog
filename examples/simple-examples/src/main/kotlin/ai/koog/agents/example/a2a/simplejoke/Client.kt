@@ -9,7 +9,7 @@ import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.transport.Request
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import ai.koog.agents.a2a.core.toKoogMessage
 import ai.koog.prompt.message.MessagePart
 import kotlin.uuid.ExperimentalUuidApi
@@ -27,7 +27,7 @@ suspend fun main() {
     println("${YELLOW}Starting Joke Generator A2A Client$RESET\n")
 
     // Set up the HTTP JSON-RPC transport
-    val transport = HttpJSONRPCClientTransport(
+    val transport = HttpJsonRpcClientTransport(
         url = "http://localhost:9998$JOKE_GENERATOR_AGENT_PATH"
     )
 

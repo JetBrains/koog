@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Error data entry identified by a `@type` key.
  *
- * It is used in the data array of error responses, e.g. [ai.koog.a2a.transport.jsonrpc.model.JSONRPCError], as per the
+ * It is used in the data array of error responses, e.g. [ai.koog.a2a.transport.jsonrpc.model.JsonRpcError], as per the
  * [A2A spec](https://a2a-protocol.org/v1.0.1/specification/#332-error-handling).
  */
 @Serializable(with = ErrorDataSerializer::class)

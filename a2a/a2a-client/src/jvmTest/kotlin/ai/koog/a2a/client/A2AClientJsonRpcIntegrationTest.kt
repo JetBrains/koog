@@ -1,7 +1,7 @@
 package ai.koog.a2a.client
 
 import ai.koog.a2a.test.BaseA2AProtocolTest
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import ai.koog.test.utils.DockerAvailableCondition
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.logging.LogLevel
@@ -36,13 +36,13 @@ class A2AClientJsonRpcIntegrationTest : BaseA2AProtocolTest() {
     @Suppress("HttpUrlsUsage")
     private val agentUrl by lazy { "http://${testA2AServer.host}:${testA2AServer.port}" }
 
-    private lateinit var transport: HttpJSONRPCClientTransport
+    private lateinit var transport: HttpJsonRpcClientTransport
 
     override lateinit var client: A2AClient
 
     @BeforeAll
     fun setUp() = runBlocking {
-        transport = HttpJSONRPCClientTransport(
+        transport = HttpJsonRpcClientTransport(
             url = agentUrl,
             baseHttpClient = httpClient
         )

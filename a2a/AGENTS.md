@@ -80,6 +80,9 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 - Interfaces: Same as classes, often ending in -or/-er for behaviors (`AgentExecutor`)
 - Functions: camelCase with descriptive names (`onSendMessage`, `getByContext`)
 - Properties: camelCase (`agentCard`, `turnMutex`)
+- Acronyms: two-letter acronyms stay uppercase, longer ones are capitalized like words (`JsonRpcRequest`,
+  `HttpJsonRpcClientTransport`, `baseUrl`). Exceptions: `A2A` (the protocol name), and model classes, which mirror the
+  a2a.proto names exactly (`APIKeySecurityScheme`, `HTTPAuthSecurityScheme`).
 
 ### Async Patterns
 - Use `suspend` functions for all async operations

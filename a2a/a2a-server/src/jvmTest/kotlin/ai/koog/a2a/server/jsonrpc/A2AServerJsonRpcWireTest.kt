@@ -32,12 +32,12 @@ import ai.koog.a2a.server.testAgentCard
 import ai.koog.a2a.server.userMessage
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ServerCallContext
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
-import ai.koog.a2a.transport.jsonrpc.JSONRPCServerTransport
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCError
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCErrorResponse
-import ai.koog.a2a.transport.jsonrpc.model.JSONRPCRequest
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
+import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
 import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
@@ -149,13 +149,13 @@ class A2AServerJsonRpcWireTest {
             routing {
                 a2aJsonRpcTransportRoute(
                     testPath,
-                    JSONRPCServerTransport(server),
+                    JsonRpcServerTransport(server),
                     heartbeatPeriod = if (defaultHeartbeat) null else heartbeatPeriod,
                 )
             }
         }.start(wait = false)
         serverUrl = "http://localhost:${runBlocking { ktorServer.engine.resolvedConnectors().first().port }}$testPath"
-        client = A2AClient(card, HttpJSONRPCClientTransport(serverUrl, httpClient))
+        client = A2AClient(card, HttpJsonRpcClientTransport(serverUrl, httpClient))
     }
 
     /**
@@ -177,7 +177,7 @@ class A2AServerJsonRpcWireTest {
      */
     private fun openSubscription(): SocketStream {
         val body = JSONRPCJson.encodeToString(
-            JSONRPCRequest(
+            JsonRpcRequest(
                 id = RequestId.StringId("subscribe"),
                 method = A2AMethod.SubscribeToTask.value,
                 params = JSONRPCJson.encodeToJsonElement(SubscribeToTaskRequest(TASK_ID)),
@@ -208,7 +208,7 @@ class A2AServerJsonRpcWireTest {
      */
     private fun openDechunkedSubscription(socket: Socket): BufferedReader {
         val body = JSONRPCJson.encodeToString(
-            JSONRPCRequest(
+            JsonRpcRequest(
                 id = RequestId.StringId("subscribe"),
                 method = A2AMethod.SubscribeToTask.value,
                 params = JSONRPCJson.encodeToJsonElement(SubscribeToTaskRequest(TASK_ID)),
@@ -476,9 +476,9 @@ class A2AServerJsonRpcWireTest {
                 assertEquals(eventIndices.indices.toList(), eventIndices, "The events received before the eviction")
                 assertTrue(eventIndices.size < eventCount, "Not evicted: received all $eventCount events")
 
-                val expectedError = JSONRPCErrorResponse(
+                val expectedError = JsonRpcErrorResponse(
                     id = RequestId.StringId("subscribe"),
-                    error = JSONRPCError(
+                    error = JsonRpcError(
                         code = -32603,
                         message = "Stream closed because the client is not reading events fast enough; resubscribe " +
                             "with SubscribeToTask or call GetTask",
@@ -488,7 +488,7 @@ class A2AServerJsonRpcWireTest {
                     ),
                     jsonrpc = JSONRPC_VERSION,
                 )
-                assertEquals(expectedError, JSONRPCJson.decodeFromString<JSONRPCErrorResponse>(frames.last()))
+                assertEquals(expectedError, JSONRPCJson.decodeFromString<JsonRpcErrorResponse>(frames.last()))
             }
         }
     }
@@ -527,7 +527,7 @@ class A2AServerJsonRpcWireTest {
                     if (method.streaming) accept(ContentType.Text.EventStream)
                     setBody(
                         JSONRPCJson.encodeToString(
-                            JSONRPCRequest(
+                            JsonRpcRequest(
                                 id = requestId,
                                 method = method.value,
                                 params = JSONRPCJson.encodeToJsonElement(
@@ -539,9 +539,9 @@ class A2AServerJsonRpcWireTest {
                     )
                 }
 
-                val expectedResponse = JSONRPCErrorResponse(
+                val expectedResponse = JsonRpcErrorResponse(
                     id = requestId,
-                    error = JSONRPCError(
+                    error = JsonRpcError(
                         code = -32005,
                         message = "Unsupported content type",
                         data = JSONRPCJson.encodeToJsonElement<List<ErrorData>>(
@@ -554,7 +554,7 @@ class A2AServerJsonRpcWireTest {
                 assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters(), method.value)
                 assertEquals(
                     expectedResponse,
-                    JSONRPCJson.decodeFromString<JSONRPCErrorResponse>(response.bodyAsText()),
+                    JSONRPCJson.decodeFromString<JsonRpcErrorResponse>(response.bodyAsText()),
                     method.value,
                 )
                 assertEquals(inputRequiredTask, client.getTask(GetTaskRequest(TASK_ID)), method.value)
