@@ -1,9 +1,9 @@
 package ai.koog.a2a.transport.server.jsonrpc.http
 
 import ai.koog.a2a.model.AgentCard
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.withCaseInsensitiveNames
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -130,7 +130,7 @@ public fun Route.a2aJsonRpcTransportRoute(
                  * Bypass content negotiation: streaming requests send `Accept: text/event-stream`,
                  * but errors raised before the stream starts are still answered with plain JSON.
                  */
-                call.respondText(JSONRPCJson.encodeToString(response), ContentType.Application.Json)
+                call.respondText(A2AJson.encodeToString(response), ContentType.Application.Json)
             },
             respondStreaming = { responseFlow ->
                 // Reply with SSE (implementation copied from SSE plugin code)
@@ -145,7 +145,7 @@ public fun Route.a2aJsonRpcTransportRoute(
                     message = SSEServerContent(call) {
                         heartbeatPeriod?.let { period -> heartbeat { this.period = period } }
                         responseFlow.collect { response ->
-                            send(ServerSentEvent(JSONRPCJson.encodeToString(response)))
+                            send(ServerSentEvent(A2AJson.encodeToString(response)))
                         }
                     }
                 )
@@ -180,7 +180,7 @@ public fun Route.a2aAgentCardRoute(
 ): Route {
     require(cacheMaxAge == null || !cacheMaxAge.isNegative()) { "cacheMaxAge must not be negative: $cacheMaxAge" }
 
-    val body = JSONRPCJson.encodeToString(AgentCard.serializer(), agentCard)
+    val body = A2AJson.encodeToString(AgentCard.serializer(), agentCard)
     val opaqueTag = "\"${hex(sha1(body.encodeToByteArray()))}\""
     val etag = "W/$opaqueTag"
     val cacheControl = cacheMaxAge?.let { "max-age=${it.inWholeSeconds}" }

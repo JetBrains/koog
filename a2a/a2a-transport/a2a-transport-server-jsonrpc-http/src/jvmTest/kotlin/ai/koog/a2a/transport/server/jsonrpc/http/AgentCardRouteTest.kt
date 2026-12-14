@@ -4,7 +4,7 @@ import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.TransportProtocol
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import ai.koog.a2a.serialization.A2AJson
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
@@ -79,7 +79,7 @@ class AgentCardRouteTest {
 
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters())
-        assertEquals(agentCard, JSONRPCJson.decodeFromString<AgentCard>(response.bodyAsText()))
+        assertEquals(agentCard, A2AJson.decodeFromString<AgentCard>(response.bodyAsText()))
         assertEquals("max-age=3600", response.headers[HttpHeaders.CacheControl])
         assertEquals(lastModifiedHeader, response.headers[HttpHeaders.LastModified])
         assertTrue(Regex("W/\"[0-9a-f]{40}\"").matches(response.headers[HttpHeaders.ETag].orEmpty()))
@@ -127,7 +127,7 @@ class AgentCardRouteTest {
 
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(etag, response.headers[HttpHeaders.ETag])
-            assertEquals(agentCard, JSONRPCJson.decodeFromString<AgentCard>(response.bodyAsText()))
+            assertEquals(agentCard, A2AJson.decodeFromString<AgentCard>(response.bodyAsText()))
         }
     }
 
@@ -146,7 +146,7 @@ class AgentCardRouteTest {
             val response = getCard(HttpHeaders.IfModifiedSince to date)
 
             assertEquals(HttpStatusCode.OK, response.status)
-            assertEquals(agentCard, JSONRPCJson.decodeFromString<AgentCard>(response.bodyAsText()))
+            assertEquals(agentCard, A2AJson.decodeFromString<AgentCard>(response.bodyAsText()))
         }
     }
 
@@ -158,6 +158,6 @@ class AgentCardRouteTest {
         )
 
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals(agentCard, JSONRPCJson.decodeFromString<AgentCard>(response.bodyAsText()))
+        assertEquals(agentCard, A2AJson.decodeFromString<AgentCard>(response.bodyAsText()))
     }
 }

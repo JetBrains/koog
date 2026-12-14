@@ -3,6 +3,7 @@ package ai.koog.a2a.server.notifications
 import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.serialization.EventSerializer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
@@ -18,7 +19,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.job
-import kotlinx.serialization.json.Json
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -75,14 +75,6 @@ public class SimplePushNotificationSender(
     public companion object {
         private val logger = KotlinLogging.logger {}
 
-        /*
-         * Omits null and default values, as the other A2A transports do.
-         */
-        private val json: Json = Json {
-            explicitNulls = false
-            encodeDefaults = false
-        }
-
         /**
          * The default timeout of a single notification request.
          */
@@ -106,7 +98,7 @@ public class SimplePushNotificationSender(
     override suspend fun send(config: TaskPushNotificationConfig, event: Event) {
         logger.debug { "Sending push notification configId='${config.id}' for taskId='${config.taskId}'" }
 
-        val payload = json.encodeToString(EventSerializer, event)
+        val payload = A2AJson.encodeToString(EventSerializer, event)
 
         httpClient.post(config.url) {
             config.authentication?.let { auth ->

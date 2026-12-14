@@ -17,6 +17,7 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.server.A2AServer
 import ai.koog.a2a.server.AgentScript
 import ai.koog.a2a.server.CONTEXT_ID
@@ -39,7 +40,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -176,11 +176,11 @@ class A2AServerJsonRpcWireTest {
      * Opens a SubscribeToTask stream with a raw socket and reads the response until its first event.
      */
     private fun openSubscription(): SocketStream {
-        val body = JSONRPCJson.encodeToString(
+        val body = A2AJson.encodeToString(
             JsonRpcRequest(
                 id = RequestId.StringId("subscribe"),
                 method = A2AMethod.SubscribeToTask.value,
-                params = JSONRPCJson.encodeToJsonElement(SubscribeToTaskRequest(TASK_ID)),
+                params = A2AJson.encodeToJsonElement(SubscribeToTaskRequest(TASK_ID)),
                 jsonrpc = JSONRPC_VERSION,
             )
         ).toByteArray()
@@ -207,11 +207,11 @@ class A2AServerJsonRpcWireTest {
      * large events split across chunks are read whole. Returns the reader of the SSE lines after the first event.
      */
     private fun openDechunkedSubscription(socket: Socket): BufferedReader {
-        val body = JSONRPCJson.encodeToString(
+        val body = A2AJson.encodeToString(
             JsonRpcRequest(
                 id = RequestId.StringId("subscribe"),
                 method = A2AMethod.SubscribeToTask.value,
-                params = JSONRPCJson.encodeToJsonElement(SubscribeToTaskRequest(TASK_ID)),
+                params = A2AJson.encodeToJsonElement(SubscribeToTaskRequest(TASK_ID)),
                 jsonrpc = JSONRPC_VERSION,
             )
         ).toByteArray()
@@ -482,13 +482,13 @@ class A2AServerJsonRpcWireTest {
                         code = -32603,
                         message = "Stream closed because the client is not reading events fast enough; resubscribe " +
                             "with SubscribeToTask or call GetTask",
-                        data = JSONRPCJson.encodeToJsonElement<List<ErrorData>>(
+                        data = A2AJson.encodeToJsonElement<List<ErrorData>>(
                             listOf(ErrorInfo(reason = "SLOW_CONSUMER", metadata = mapOf("taskId" to TASK_ID)))
                         ),
                     ),
                     jsonrpc = JSONRPC_VERSION,
                 )
-                assertEquals(expectedError, JSONRPCJson.decodeFromString<JsonRpcErrorResponse>(frames.last()))
+                assertEquals(expectedError, A2AJson.decodeFromString<JsonRpcErrorResponse>(frames.last()))
             }
         }
     }
@@ -526,11 +526,11 @@ class A2AServerJsonRpcWireTest {
                     header(A2AHeaders.A2A_VERSION, A2AVersions.VERSION_1_0)
                     if (method.streaming) accept(ContentType.Text.EventStream)
                     setBody(
-                        JSONRPCJson.encodeToString(
+                        A2AJson.encodeToString(
                             JsonRpcRequest(
                                 id = requestId,
                                 method = method.value,
-                                params = JSONRPCJson.encodeToJsonElement(
+                                params = A2AJson.encodeToJsonElement(
                                     SendMessageRequest(userMessage("reject", TASK_ID))
                                 ),
                                 jsonrpc = JSONRPC_VERSION,
@@ -544,7 +544,7 @@ class A2AServerJsonRpcWireTest {
                     error = JsonRpcError(
                         code = -32005,
                         message = "Unsupported content type",
-                        data = JSONRPCJson.encodeToJsonElement<List<ErrorData>>(
+                        data = A2AJson.encodeToJsonElement<List<ErrorData>>(
                             listOf(ErrorInfo(reason = A2AErrorReasons.CONTENT_TYPE_NOT_SUPPORTED))
                         ),
                     ),
@@ -554,7 +554,7 @@ class A2AServerJsonRpcWireTest {
                 assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters(), method.value)
                 assertEquals(
                     expectedResponse,
-                    JSONRPCJson.decodeFromString<JsonRpcErrorResponse>(response.bodyAsText()),
+                    A2AJson.decodeFromString<JsonRpcErrorResponse>(response.bodyAsText()),
                     method.value,
                 )
                 assertEquals(inputRequiredTask, client.getTask(GetTaskRequest(TASK_ID)), method.value)

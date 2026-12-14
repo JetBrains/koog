@@ -2,6 +2,7 @@
 
 package ai.koog.a2a.transport.jsonrpc.serialization
 
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcMessage
@@ -19,7 +20,6 @@ import kotlinx.serialization.descriptors.element
 import kotlinx.serialization.descriptors.nullable
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonContentPolymorphicSerializer
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
@@ -31,12 +31,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-
-public val JSONRPCJson: Json = Json {
-    explicitNulls = false
-    encodeDefaults = false
-    ignoreUnknownKeys = true
-}
 
 public object JsonRpcMessageSerializer : JsonContentPolymorphicSerializer<JsonRpcMessage>(JsonRpcMessage::class) {
     override fun selectDeserializer(element: JsonElement): DeserializationStrategy<JsonRpcMessage> {
@@ -68,7 +62,7 @@ public object JsonRpcResponseSerializer : JsonContentPolymorphicSerializer<JsonR
  * Serializer for [JsonRpcErrorResponse] that always encodes `id`, as `null` when the request id is unknown, as
  * JSON-RPC 2.0 requires.
  *
- * The generated serializer would drop it, because [JSONRPCJson] has `explicitNulls = false`.
+ * The generated serializer would drop it, because [A2AJson] has `explicitNulls = false`.
  */
 public object JsonRpcErrorResponseSerializer : KSerializer<JsonRpcErrorResponse> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("JsonRpcErrorResponse") {

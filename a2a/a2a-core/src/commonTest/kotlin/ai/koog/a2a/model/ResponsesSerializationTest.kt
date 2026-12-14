@@ -1,14 +1,11 @@
 package ai.koog.a2a.model
 
-import kotlinx.serialization.json.Json
+import ai.koog.a2a.serialization.A2AJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ResponsesSerializationTest {
-    private val json = Json {
-        encodeDefaults = false
-        ignoreUnknownKeys = true
-    }
+    private val json = A2AJson
 
     @Test
     fun testEmptyListTaskPushNotificationConfigsResponseDecodes() {

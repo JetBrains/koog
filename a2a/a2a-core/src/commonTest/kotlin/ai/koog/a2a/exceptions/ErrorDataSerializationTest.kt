@@ -1,14 +1,14 @@
 package ai.koog.a2a.exceptions
 
+import ai.koog.a2a.serialization.A2AJson
 import io.kotest.assertions.json.shouldEqualJson
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ErrorDataSerializationTest {
-    private val json = Json { encodeDefaults = false }
+    private val json = A2AJson
 
     @Test
     fun testErrorInfo() {

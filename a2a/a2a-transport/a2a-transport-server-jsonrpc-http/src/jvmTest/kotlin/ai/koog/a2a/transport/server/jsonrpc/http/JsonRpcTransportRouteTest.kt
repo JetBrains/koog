@@ -31,6 +31,7 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.model.TransportProtocol
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.RequestHandler
 import ai.koog.a2a.transport.ServerCallContext
@@ -42,7 +43,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import io.ktor.client.plugins.sse.sse
 import io.ktor.client.request.accept
 import io.ktor.client.request.get
@@ -144,7 +144,7 @@ class JsonRpcTransportRouteTest {
         ) = error("Not used")
     }
 
-    private val json = JSONRPCJson
+    private val json = A2AJson
 
     private fun rawRequest(method: A2AMethod, params: JsonElement, id: String): String =
         json.encodeToString(
@@ -194,7 +194,7 @@ class JsonRpcTransportRouteTest {
         testApplication {
             install(SSE)
             install(ContentNegotiation) {
-                json(JSONRPCJson)
+                json(A2AJson)
             }
 
             routing {

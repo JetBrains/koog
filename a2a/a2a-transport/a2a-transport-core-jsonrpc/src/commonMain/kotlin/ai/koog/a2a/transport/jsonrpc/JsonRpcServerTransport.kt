@@ -12,6 +12,8 @@ import ai.koog.a2a.exceptions.A2AVersionNotSupportedException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.ErrorInfo
 import ai.koog.a2a.model.Request
+import ai.koog.a2a.serialization.A2AJson
+import ai.koog.a2a.serialization.SnakeCaseKeyNormalizer
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.RequestHandler
 import ai.koog.a2a.transport.ServerCallContext
@@ -23,8 +25,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
-import ai.koog.a2a.transport.jsonrpc.serialization.SnakeCaseKeyNormalizer
 import ai.koog.a2a.validation.requireSupportedVersion
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -318,6 +318,7 @@ public open class JsonRpcServerTransport(
      * @param serializer The serializer for the request params.
      * @throws A2AInvalidParamsException If the params cannot be parsed to [T].
      */
+    @OptIn(InternalA2AApi::class)
     protected open fun <T> toRequest(
         request: JsonRpcRequest,
         serializer: KSerializer<T>,
@@ -325,7 +326,7 @@ public open class JsonRpcServerTransport(
         val params = request.params.takeIf { it !is JsonNull } ?: JsonObject(emptyMap())
 
         return try {
-            JSONRPCJson.decodeFromJsonElement(serializer, SnakeCaseKeyNormalizer.normalize(params))
+            A2AJson.decodeFromJsonElement(serializer, SnakeCaseKeyNormalizer.normalize(params))
         } catch (e: SerializationException) {
             throw A2AInvalidParamsException("Cannot parse request params:\n${e.message}")
         }
@@ -347,7 +348,7 @@ public open class JsonRpcServerTransport(
     ): JsonRpcSuccessResponse {
         return JsonRpcSuccessResponse(
             id = requestId,
-            result = JSONRPCJson.encodeToJsonElement(serializer, response),
+            result = A2AJson.encodeToJsonElement(serializer, response),
             jsonrpc = JSONRPC_VERSION,
         )
     }
@@ -382,7 +383,7 @@ public open class JsonRpcServerTransport(
             error = JsonRpcError(
                 code = a2aException.errorCode,
                 message = a2aException.message,
-                data = JSONRPCJson.encodeToJsonElement(
+                data = A2AJson.encodeToJsonElement(
                     ListSerializer(ErrorData.serializer()),
                     toErrorData(a2aException)
                 )
@@ -432,7 +433,7 @@ public open class JsonRpcServerTransport(
      */
     protected fun parseJsonRequest(raw: String): ParsedJsonRequest {
         val jsonBody: JsonElement = try {
-            JSONRPCJson.decodeFromString<JsonElement>(raw)
+            A2AJson.decodeFromString<JsonElement>(raw)
         } catch (e: SerializationException) {
             throw A2AParseException("Cannot parse request body to JSON:\n${e.message}")
         }
@@ -446,7 +447,7 @@ public open class JsonRpcServerTransport(
         // According to A2A TCK, need to parse id early to reply with provided id in error messages
         val id = jsonObject["id"]?.let {
             try {
-                JSONRPCJson.decodeFromJsonElement<RequestId>(it)
+                A2AJson.decodeFromJsonElement<RequestId>(it)
             } catch (e: SerializationException) {
                 throw A2AInvalidRequestException("Cannot parse request id to JSON-RPC id:\n${e.message}")
             }

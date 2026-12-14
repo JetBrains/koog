@@ -17,6 +17,7 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientTransport
 import ai.koog.a2a.transport.jsonrpc.model.JSONRPC_VERSION
@@ -24,7 +25,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcError
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
@@ -95,7 +95,7 @@ import io.ktor.server.cio.CIO as ServerCIO
 @OptIn(ExperimentalUuidApi::class)
 abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngineFactory<*>) {
 
-    private val json = JSONRPCJson
+    private val json = A2AJson
 
     /**
      * Skips the test on the Java engine, which does not abort the JDK exchange when the client cancels.
@@ -428,7 +428,7 @@ abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngi
 
         val handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit = { request ->
             if (request.method == A2AMethod.GetTask.value) {
-                // JSONRPCJson ignores unknown keys, a default `json()` converter would fail on it
+                // A2AJson ignores unknown keys, a default `json()` converter would fail on it
                 val response = json.parseToJsonElement(
                     json.encodeToString(
                         JsonRpcSuccessResponse(id = request.id, result = json.encodeToJsonElement(task), jsonrpc = JSONRPC_VERSION)

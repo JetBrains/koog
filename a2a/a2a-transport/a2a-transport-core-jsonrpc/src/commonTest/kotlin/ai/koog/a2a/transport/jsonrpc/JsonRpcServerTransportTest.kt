@@ -25,6 +25,7 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.RequestHandler
 import ai.koog.a2a.transport.ServerCallContext
@@ -36,7 +37,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
@@ -54,7 +54,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class JsonRpcServerTransportTest {
-    private val json = JSONRPCJson
+    private val json = A2AJson
 
     private val requestId = RequestId.StringId("test-1")
 

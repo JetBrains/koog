@@ -1,5 +1,6 @@
 package ai.koog.a2a.transport.jsonrpc
 
+import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.ErrorData
@@ -20,6 +21,8 @@ import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.serialization.A2AJson
+import ai.koog.a2a.serialization.SnakeCaseKeyNormalizer
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.ClientTransport
@@ -29,8 +32,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
-import ai.koog.a2a.transport.jsonrpc.serialization.SnakeCaseKeyNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -87,7 +88,7 @@ public abstract class JsonRpcClientTransport : ClientTransport {
         return JsonRpcRequest(
             id = RequestId.StringId(Uuid.random().toString()),
             method = method.value,
-            params = JSONRPCJson.encodeToJsonElement(serializer, request),
+            params = A2AJson.encodeToJsonElement(serializer, request),
             jsonrpc = JSONRPC_VERSION,
         )
     }
@@ -103,13 +104,14 @@ public abstract class JsonRpcClientTransport : ClientTransport {
      * @throws A2AException If the server returned an error, i.e. [response] is a [JsonRpcErrorResponse].
      * @throws SerializationException If the `result` cannot be decoded to [T].
      */
+    @OptIn(InternalA2AApi::class)
     protected open fun <T> toResponse(
         response: JsonRpcResponse,
         serializer: KSerializer<T>,
     ): T {
         return when (response) {
             is JsonRpcSuccessResponse ->
-                JSONRPCJson.decodeFromJsonElement(serializer, SnakeCaseKeyNormalizer.normalize(response.result))
+                A2AJson.decodeFromJsonElement(serializer, SnakeCaseKeyNormalizer.normalize(response.result))
 
             is JsonRpcErrorResponse -> response.error.let {
                 throw A2AException.create(it.message, it.code, toErrorDetails(it.data))
@@ -125,10 +127,12 @@ public abstract class JsonRpcClientTransport : ClientTransport {
      * - a single object is treated as a one-element array;
      * - absent `data` or any other value yields no details;
      * - entries that are not objects with a string `@type` are dropped;
-     * - `@type`-tagged entries that fail to decode as their known type are kept as [GenericErrorData].
+     * - `@type`-tagged entries are decoded with snake_case keys accepted, and those that fail to decode as their known
+     *   type are kept as [GenericErrorData].
      *
      * @param data The `data` member of the JSON-RPC error object.
      */
+    @OptIn(InternalA2AApi::class)
     protected open fun toErrorDetails(data: JsonElement): List<ErrorData> {
         val entries = when (data) {
             is JsonArray -> data
@@ -144,7 +148,7 @@ public abstract class JsonRpcClientTransport : ClientTransport {
                 ?: return@mapNotNull null
 
             try {
-                JSONRPCJson.decodeFromJsonElement(ErrorData.serializer(), jsonObject)
+                A2AJson.decodeFromJsonElement(ErrorData.serializer(), SnakeCaseKeyNormalizer.normalize(jsonObject))
             } catch (_: SerializationException) {
                 GenericErrorData(raw = jsonObject, type = type)
             }

@@ -1,13 +1,15 @@
-package ai.koog.a2a.transport.jsonrpc.serialization
+package ai.koog.a2a.serialization
 
+import ai.koog.a2a.annotations.InternalA2AApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+@OptIn(InternalA2AApi::class)
 class SnakeCaseKeyNormalizerTest {
-    private fun json(raw: String): JsonElement = JSONRPCJson.parseToJsonElement(raw)
+    private fun json(raw: String): JsonElement = A2AJson.parseToJsonElement(raw)
 
     private fun assertNormalized(expected: String, input: String) {
         assertEquals(json(expected), SnakeCaseKeyNormalizer.normalize(json(input)))

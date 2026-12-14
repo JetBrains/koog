@@ -1,8 +1,9 @@
 // Deprecated OAuth flows are still on the wire, so they are covered too
 @file:Suppress("DEPRECATION")
 
-package ai.koog.a2a.transport.jsonrpc.serialization
+package ai.koog.a2a.serialization
 
+import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.model.APIKeySecurityScheme
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AuthorizationCodeOAuthFlow
@@ -34,12 +35,6 @@ import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
-import ai.koog.a2a.serialization.EventSerializer
-import ai.koog.a2a.serialization.OAuthFlowSerializer
-import ai.koog.a2a.serialization.PartSerializer
-import ai.koog.a2a.serialization.ResponseEventSerializer
-import ai.koog.a2a.serialization.SecuritySchemeSerializer
-import ai.koog.a2a.serialization.TaskEventSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -54,6 +49,7 @@ import kotlin.test.assertEquals
  * free-form property not covered by [SnakeCaseKeyNormalizer] fails the build instead of having its user keys
  * rewritten.
  */
+@OptIn(InternalA2AApi::class)
 class SnakeCaseKeyNormalizerCoverageTest {
     private val roots: List<KSerializer<*>> = listOf(
         // params
