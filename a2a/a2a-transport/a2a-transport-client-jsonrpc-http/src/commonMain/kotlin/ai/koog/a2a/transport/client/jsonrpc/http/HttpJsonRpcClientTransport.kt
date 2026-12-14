@@ -1,5 +1,7 @@
 package ai.koog.a2a.transport.client.jsonrpc.http
 
+import ai.koog.a2a.model.AgentCard
+import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.jsonrpc.JsonRpcClientTransport
@@ -31,7 +33,10 @@ import kotlinx.serialization.SerializationException
 import org.jetbrains.annotations.VisibleForTesting
 
 /**
- * [JsonRpcClientTransport] over HTTP.
+ * [JsonRpcClientTransport] over HTTP, sending requests to the URL of an [AgentInterface].
+ *
+ * The URL, the tenant and the `A2A-Version` header all come from the [agentInterface], so they cannot disagree; see
+ * [JsonRpcClientTransport]. Select the interface from the agent card with [AgentCard.selectInterface].
  *
  * Unary methods are sent as a plain HTTP POST; streaming methods read the response as Server-Sent Events (SSE). A
  * plain JSON response to a streaming request (an error returned before the stream starts) is decoded as well.
@@ -84,20 +89,21 @@ import org.jetbrains.annotations.VisibleForTesting
  * - Ktor does not apply the request timeout to SSE requests, so it bounds only unary calls.
  * - The caller owns the timeouts of unary calls, including a long-blocking `SendMessage`.
  *
- * @param url The URL of the JSON-RPC server endpoint.
+ * @param agentInterface The JSON-RPC interface to send requests to. Its [AgentInterface.url] is the endpoint.
  * @param baseHttpClient The client to derive the transport's client from, or `null` to create and own one.
+ * @throws IllegalArgumentException If the [agentInterface] binding is not JSON-RPC or its protocol version is not 1.x.
  */
 public open class HttpJsonRpcClientTransport(
-    url: String,
+    agentInterface: AgentInterface,
     baseHttpClient: HttpClient? = null,
-) : JsonRpcClientTransport() {
+) : JsonRpcClientTransport(agentInterface) {
     private val ownsHttpClient: Boolean = baseHttpClient == null
 
     @VisibleForTesting
     internal val httpClient: HttpClient = run {
         val configure: HttpClientConfig<*>.() -> Unit = {
             defaultRequest {
-                url(url)
+                url(agentInterface.url)
             }
 
             // Runs after the base client's SSE configuration

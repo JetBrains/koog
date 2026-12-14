@@ -14,6 +14,13 @@ public fun normalizeVersion(version: String?): String {
 }
 
 /**
+ * Checks if the major component of [version], the part before the first dot, is [major].
+ * A blank [version] is treated as [A2AVersions.VERSION_0_3].
+ */
+public fun hasMajorVersion(version: String?, major: Int): Boolean =
+    normalizeVersion(version).substringBefore('.').toIntOrNull() == major
+
+/**
  * Checks if the [actualVersion] has the same `Major.Minor` version as the [requiredVersion].
  * Patch versions are ignored. A blank version is treated as [A2AVersions.VERSION_0_3].
  */

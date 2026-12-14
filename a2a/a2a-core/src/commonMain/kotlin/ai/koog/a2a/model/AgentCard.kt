@@ -2,6 +2,7 @@ package ai.koog.a2a.model
 
 import ai.koog.a2a.serialization.OAuthFlowSerializer
 import ai.koog.a2a.serialization.SecuritySchemeSerializer
+import ai.koog.a2a.validation.hasMajorVersion
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -58,7 +59,25 @@ public data class AgentCard(
     public val securitySchemes: SecuritySchemes? = null,
     public val securityRequirements: List<SecurityRequirement>? = null,
     public val signatures: List<AgentCardSignature>? = null
-)
+) {
+    /**
+     * Selects the interface a client should use, as described in
+     * [Agent Interface Selection](https://a2a-protocol.org/v1.0.1/specification/#832-client-protocol-selection):
+     * the first entry of [supportedInterfaces] whose [AgentInterface.protocolBinding] is in [bindings] and whose
+     * [AgentInterface.protocolVersion] has major version 1, so entries for other protocol versions, e.g. `0.3`, are
+     * skipped.
+     *
+     * The result is the pair of URL and tenant to use together: pass it to a client transport.
+     *
+     * @param bindings The protocol bindings the caller supports. JSON-RPC by default.
+     * @return The selected interface, or `null` if no entry matches.
+     */
+    public fun selectInterface(
+        bindings: Collection<TransportProtocol> = listOf(TransportProtocol.JSONRPC)
+    ): AgentInterface? = supportedInterfaces.firstOrNull {
+        it.protocolBinding in bindings && hasMajorVersion(it.protocolVersion, major = 1)
+    }
+}
 
 /**
  * The transport protocol for an agent.

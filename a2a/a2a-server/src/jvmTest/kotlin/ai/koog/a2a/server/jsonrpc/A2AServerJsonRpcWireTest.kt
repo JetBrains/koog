@@ -8,6 +8,7 @@ import ai.koog.a2a.exceptions.A2AErrorReasons
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.ErrorInfo
 import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.Artifact
 import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.GetTaskRequest
@@ -17,6 +18,7 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.server.A2AServer
 import ai.koog.a2a.server.AgentScript
@@ -155,7 +157,13 @@ class A2AServerJsonRpcWireTest {
             }
         }.start(wait = false)
         serverUrl = "http://localhost:${runBlocking { ktorServer.engine.resolvedConnectors().first().port }}$testPath"
-        client = A2AClient(card, HttpJsonRpcClientTransport(serverUrl, httpClient))
+        client = A2AClient(
+            card,
+            HttpJsonRpcClientTransport(
+                AgentInterface(serverUrl, TransportProtocol.JSONRPC, A2AVersions.VERSION_1_0),
+                httpClient
+            )
+        )
     }
 
     /**

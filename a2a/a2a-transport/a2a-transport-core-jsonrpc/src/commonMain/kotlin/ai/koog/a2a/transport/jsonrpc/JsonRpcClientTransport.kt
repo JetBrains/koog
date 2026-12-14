@@ -1,11 +1,13 @@
 package ai.koog.a2a.transport.jsonrpc
 
 import ai.koog.a2a.annotations.InternalA2AApi
+import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.GenericErrorData
 import ai.koog.a2a.model.AgentCard
+import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.CancelTaskRequest
 import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
 import ai.koog.a2a.model.Event
@@ -16,11 +18,13 @@ import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.ListTasksRequest
 import ai.koog.a2a.model.ListTasksResponse
+import ai.koog.a2a.model.Request
 import ai.koog.a2a.model.ResponseEvent
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.serialization.SnakeCaseKeyNormalizer
 import ai.koog.a2a.transport.A2AMethod
@@ -32,6 +36,7 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
+import ai.koog.a2a.validation.hasMajorVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -52,8 +57,38 @@ import kotlin.uuid.Uuid
  *
  * Implementations of [request] and [requestStreaming] may throw any exception: everything other than [A2AException]
  * and cancellation reaches the caller wrapped in [A2AClientException].
+ *
+ * ### Agent interface
+ *
+ * The transport talks to one [agentInterface] and applies what the A2A specification asks of a client for it:
+ * - the `tenant` of a request is set to [AgentInterface.tenant] when the request has none or a blank one; a non-blank
+ *   tenant of the request is kept, and a blank [AgentInterface.tenant] counts as unset;
+ * - the [A2AHeaders.A2A_VERSION] header is set to [AgentInterface.protocolVersion] unless the call context already has
+ *   it (header names are case-insensitive).
+ *
+ * Pick the interface with [AgentCard.selectInterface].
+ *
+ * The [A2AHeaders.A2A_EXTENSIONS] header is not managed by the transport. To activate extensions for a call, pass the
+ * header in [ClientCallContext.headers]; it is forwarded as is.
+ *
+ * @property agentInterface The interface of the agent this transport sends requests to.
+ * @throws IllegalArgumentException If the [agentInterface] binding is not [TransportProtocol.JSONRPC] or its protocol
+ * version is not 1.x.
  */
-public abstract class JsonRpcClientTransport : ClientTransport {
+public abstract class JsonRpcClientTransport(
+    public val agentInterface: AgentInterface,
+) : ClientTransport {
+    init {
+        require(agentInterface.protocolBinding == TransportProtocol.JSONRPC) {
+            "A JSON-RPC transport requires a JSONRPC interface, but got '${agentInterface.protocolBinding.value}': " +
+                "${agentInterface.url}"
+        }
+        require(hasMajorVersion(agentInterface.protocolVersion, major = 1)) {
+            "A JSON-RPC transport requires an interface with protocol version 1.x, " +
+                "but got '${agentInterface.protocolVersion}': ${agentInterface.url}"
+        }
+    }
+
     /**
      * Sends [request] and returns the corresponding response.
      */
@@ -160,13 +195,13 @@ public abstract class JsonRpcClientTransport : ClientTransport {
      *
      * Failures other than [A2AException] are wrapped in [A2AClientException].
      */
-    protected suspend inline fun <reified TRequest, reified TResponse> request(
+    protected suspend inline fun <reified TRequest : Request, reified TResponse> request(
         method: A2AMethod,
         request: TRequest,
         ctx: ClientCallContext
     ): TResponse = wrapClientFailures {
-        val jsonrpcRequest = toJsonRpcRequest(request, serializer<TRequest>(), method)
-        val jsonrpcResponse = request(jsonrpcRequest, ctx)
+        val jsonrpcRequest = toJsonRpcRequest(request.withInterfaceTenant(), serializer<TRequest>(), method)
+        val jsonrpcResponse = request(jsonrpcRequest, ctx.withInterfaceVersion())
 
         toResponse(jsonrpcResponse, serializer<TResponse>())
     }
@@ -177,18 +212,57 @@ public abstract class JsonRpcClientTransport : ClientTransport {
      * Failures other than [A2AException] are wrapped in [A2AClientException]; exceptions thrown by the collector are
      * rethrown unchanged.
      */
-    protected inline fun <reified TRequest, reified TResponse> requestStreaming(
+    protected inline fun <reified TRequest : Request, reified TResponse> requestStreaming(
         method: A2AMethod,
         request: TRequest,
         ctx: ClientCallContext
     ): Flow<TResponse> {
         val jsonrpcResponse = wrapClientFailures {
-            requestStreaming(toJsonRpcRequest(request, serializer<TRequest>(), method), ctx)
+            requestStreaming(
+                toJsonRpcRequest(request.withInterfaceTenant(), serializer<TRequest>(), method),
+                ctx.withInterfaceVersion()
+            )
         }
 
         return jsonrpcResponse
             .map { toResponse(it, serializer<TResponse>()) }
             .catch { throw it.toClientFailure() }
+    }
+
+    /**
+     * Returns this request with the [AgentInterface.tenant] set, unless the request has a non-blank tenant.
+     */
+    @PublishedApi
+    @Suppress("UNCHECKED_CAST")
+    internal fun <T : Request> T.withInterfaceTenant(): T {
+        val tenant = agentInterface.tenant?.takeIf { it.isNotBlank() }
+
+        if (tenant == null || !this.tenant.isNullOrBlank()) return this
+
+        // Exhaustive: adding a request type fails the build here
+        return when (this) {
+            is SendMessageRequest -> copy(tenant = tenant)
+            is GetTaskRequest -> copy(tenant = tenant)
+            is ListTasksRequest -> copy(tenant = tenant)
+            is CancelTaskRequest -> copy(tenant = tenant)
+            is SubscribeToTaskRequest -> copy(tenant = tenant)
+            is TaskPushNotificationConfig -> copy(tenant = tenant)
+            is GetTaskPushNotificationConfigRequest -> copy(tenant = tenant)
+            is ListTaskPushNotificationConfigsRequest -> copy(tenant = tenant)
+            is DeleteTaskPushNotificationConfigRequest -> copy(tenant = tenant)
+            is GetExtendedAgentCardRequest -> copy(tenant = tenant)
+        } as T
+    }
+
+    /**
+     * Returns this context with the [A2AHeaders.A2A_VERSION] header set to [AgentInterface.protocolVersion], unless
+     * the context already has the header.
+     */
+    @PublishedApi
+    internal fun ClientCallContext.withInterfaceVersion(): ClientCallContext {
+        if (headers.keys.any { it.equals(A2AHeaders.A2A_VERSION, ignoreCase = true) }) return this
+
+        return copy(headers = headers + (A2AHeaders.A2A_VERSION to listOf(agentInterface.protocolVersion)))
     }
 
     @PublishedApi

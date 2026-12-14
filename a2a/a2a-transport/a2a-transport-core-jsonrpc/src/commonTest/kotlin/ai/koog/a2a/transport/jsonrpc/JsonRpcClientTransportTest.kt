@@ -1,5 +1,6 @@
 package ai.koog.a2a.transport.jsonrpc
 
+import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AException
@@ -63,29 +64,42 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class JsonRpcClientTransportTest {
+    private companion object {
+        val defaultInterface = AgentInterface(
+            url = "https://example.com/a2a",
+            protocolBinding = TransportProtocol.JSONRPC,
+            protocolVersion = "1.0",
+        )
+    }
+
     /**
-     * Records the last [JsonRpcRequest] and answers it with a success response carrying [result]
-     * (one response per entry of [streamResults] for streaming requests).
+     * Records the last [JsonRpcRequest] and its [ClientCallContext], and answers it with a success response carrying
+     * [result] (one response per entry of [streamResults] for streaming requests).
      */
     private class TestJsonRpcClientTransport(
         private val result: JsonElement? = null,
         private val streamResults: List<JsonElement> = emptyList(),
-    ) : JsonRpcClientTransport() {
+        agentInterface: AgentInterface = defaultInterface,
+    ) : JsonRpcClientTransport(agentInterface) {
         var received: JsonRpcRequest? = null
+        var receivedCtx: ClientCallContext? = null
 
         private fun success(request: JsonRpcRequest, result: JsonElement?) =
             JsonRpcSuccessResponse(id = request.id, result = checkNotNull(result), jsonrpc = JSONRPC_VERSION)
 
         override suspend fun request(request: JsonRpcRequest, ctx: ClientCallContext): JsonRpcResponse {
             received = request
+            receivedCtx = ctx
             return success(request, result)
         }
 
         override fun requestStreaming(request: JsonRpcRequest, ctx: ClientCallContext): Flow<JsonRpcResponse> {
             received = request
+            receivedCtx = ctx
             return streamResults.map { success(request, it) }.asFlow()
         }
 
@@ -276,7 +290,7 @@ class JsonRpcClientTransportTest {
     private class LambdaJsonRpcClientTransport(
         private val response: suspend (JsonRpcRequest) -> JsonRpcResponse,
         private val stream: (JsonRpcRequest) -> Flow<JsonRpcResponse> = { emptyFlow() },
-    ) : JsonRpcClientTransport() {
+    ) : JsonRpcClientTransport(defaultInterface) {
         override suspend fun request(request: JsonRpcRequest, ctx: ClientCallContext): JsonRpcResponse = response(request)
 
         override fun requestStreaming(request: JsonRpcRequest, ctx: ClientCallContext): Flow<JsonRpcResponse> = stream(request)
@@ -341,6 +355,157 @@ class JsonRpcClientTransportTest {
             cancellation,
             assertFailsWith<CancellationException> { cancelledTransport.subscribeToTask(SubscribeToTaskRequest(id = "task-1")).toList() }
         )
+    }
+
+    private fun transportFor(agentInterface: AgentInterface) = TestJsonRpcClientTransport(
+        result = A2AJson.encodeToJsonElement(Task(id = "task-1", status = TaskStatus(TaskState.TASK_STATE_WORKING))),
+        agentInterface = agentInterface,
+    )
+
+    private fun TestJsonRpcClientTransport.receivedTenant(): String? =
+        received!!.params.jsonObject["tenant"]?.let { (it as JsonPrimitive).content }
+
+    @Test
+    fun testTenantOfTheInterfaceFillsRequestsWithoutTenant() = runTest {
+        val transport = transportFor(defaultInterface.copy(tenant = "acme"))
+
+        transport.getTask(GetTaskRequest(id = "task-1"))
+        assertEquals("acme", transport.receivedTenant())
+
+        transport.getTask(GetTaskRequest(id = "task-1", tenant = ""))
+        assertEquals("acme", transport.receivedTenant())
+
+        transport.getTask(GetTaskRequest(id = "task-1", tenant = "  "))
+        assertEquals("acme", transport.receivedTenant())
+    }
+
+    @Test
+    fun testTenantOfTheInterfaceFillsEveryRequestType() = runTest {
+        val message = Message(messageId = "m-1", role = Role.ROLE_USER, parts = listOf(TextPart("hi")))
+        val pushConfig = TaskPushNotificationConfig(url = "https://example.com/hook", taskId = "task-1")
+        val received = mutableListOf<JsonElement>()
+        val transport = object : JsonRpcClientTransport(defaultInterface.copy(tenant = "acme")) {
+            override suspend fun request(request: JsonRpcRequest, ctx: ClientCallContext): JsonRpcResponse {
+                received += request.params
+                return JsonRpcErrorResponse(
+                    id = request.id,
+                    error = JsonRpcError(code = A2AErrorCodes.INTERNAL_ERROR, message = "stop"),
+                    jsonrpc = JSONRPC_VERSION,
+                )
+            }
+
+            override fun requestStreaming(request: JsonRpcRequest, ctx: ClientCallContext): Flow<JsonRpcResponse> {
+                received += request.params
+                return emptyFlow()
+            }
+
+            override fun close() = Unit
+        }
+
+        suspend fun ignoringErrors(block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (_: A2AException) {
+            }
+        }
+        ignoringErrors { transport.sendMessage(SendMessageRequest(message)) }
+        ignoringErrors { transport.getTask(GetTaskRequest("task-1")) }
+        ignoringErrors { transport.listTasks(ListTasksRequest()) }
+        ignoringErrors { transport.cancelTask(CancelTaskRequest("task-1")) }
+        transport.subscribeToTask(SubscribeToTaskRequest("task-1")).toList()
+        ignoringErrors { transport.createTaskPushNotificationConfig(pushConfig) }
+        ignoringErrors { transport.getTaskPushNotificationConfig(GetTaskPushNotificationConfigRequest("task-1", "cfg-1")) }
+        ignoringErrors { transport.listTaskPushNotificationConfigs(ListTaskPushNotificationConfigsRequest("task-1")) }
+        ignoringErrors {
+            transport.deleteTaskPushNotificationConfig(DeleteTaskPushNotificationConfigRequest("task-1", "cfg-1"))
+        }
+        ignoringErrors { transport.getExtendedAgentCard(GetExtendedAgentCardRequest()) }
+
+        // One entry per request type, in the order of the calls above
+        assertEquals(List(10) { "acme" }, received.map { (it.jsonObject["tenant"] as JsonPrimitive).content })
+    }
+
+    @Test
+    fun testExplicitRequestTenantWinsOverTheInterface() = runTest {
+        val transport = transportFor(defaultInterface.copy(tenant = "acme"))
+
+        transport.getTask(GetTaskRequest(id = "task-1", tenant = "other"))
+
+        assertEquals("other", transport.receivedTenant())
+    }
+
+    @Test
+    fun testBlankOrMissingInterfaceTenantLeavesRequestsAsTheyAre() = runTest {
+        listOf(null, "", " ").forEach { interfaceTenant ->
+            val transport = transportFor(defaultInterface.copy(tenant = interfaceTenant))
+
+            transport.getTask(GetTaskRequest(id = "task-1"))
+            assertNull(transport.receivedTenant(), "interface tenant '$interfaceTenant'")
+
+            transport.getTask(GetTaskRequest(id = "task-1", tenant = "other"))
+            assertEquals("other", transport.receivedTenant(), "interface tenant '$interfaceTenant'")
+        }
+    }
+
+    @Test
+    fun testTenantIsFilledForStreamingRequests() = runTest {
+        val transport = TestJsonRpcClientTransport(agentInterface = defaultInterface.copy(tenant = "acme"))
+
+        transport.subscribeToTask(SubscribeToTaskRequest("task-1")).toList()
+
+        assertEquals("acme", transport.receivedTenant())
+    }
+
+    @Test
+    fun testVersionHeaderComesFromTheInterface() = runTest {
+        val transport = transportFor(defaultInterface.copy(protocolVersion = "1.0.1"))
+
+        transport.getTask(GetTaskRequest(id = "task-1"), ClientCallContext(headers = mapOf("X-Custom" to listOf("v"))))
+
+        assertEquals(
+            mapOf("X-Custom" to listOf("v"), A2AHeaders.A2A_VERSION to listOf("1.0.1")),
+            transport.receivedCtx?.headers
+        )
+    }
+
+    @Test
+    fun testVersionHeaderIsAddedForStreamingRequests() = runTest {
+        val transport = TestJsonRpcClientTransport()
+
+        transport.subscribeToTask(SubscribeToTaskRequest("task-1")).toList()
+
+        assertEquals(mapOf(A2AHeaders.A2A_VERSION to listOf("1.0")), transport.receivedCtx?.headers)
+    }
+
+    @Test
+    fun testVersionHeaderOfTheCallerIsKeptCaseInsensitively() = runTest {
+        val transport = transportFor(defaultInterface)
+        val ownVersion = mapOf("a2a-version" to listOf("1.0.7"))
+
+        transport.getTask(GetTaskRequest(id = "task-1"), ClientCallContext(headers = ownVersion))
+
+        assertEquals(ownVersion, transport.receivedCtx?.headers)
+    }
+
+    @Test
+    fun testTransportRequiresJsonRpcInterfaceWithVersion1() {
+        val grpc = assertFailsWith<IllegalArgumentException> {
+            TestJsonRpcClientTransport(agentInterface = defaultInterface.copy(protocolBinding = TransportProtocol.GRPC))
+        }
+        assertEquals("A JSON-RPC transport requires a JSONRPC interface, but got 'GRPC': https://example.com/a2a", grpc.message)
+
+        listOf("0.3", "2.0", "").forEach { version ->
+            val e = assertFailsWith<IllegalArgumentException>(version) {
+                TestJsonRpcClientTransport(agentInterface = defaultInterface.copy(protocolVersion = version))
+            }
+            assertEquals(
+                "A JSON-RPC transport requires an interface with protocol version 1.x, " +
+                    "but got '$version': https://example.com/a2a",
+                e.message
+            )
+        }
+
+        TestJsonRpcClientTransport(agentInterface = defaultInterface.copy(protocolVersion = "1.0.3"))
     }
 
     private val json = A2AJson

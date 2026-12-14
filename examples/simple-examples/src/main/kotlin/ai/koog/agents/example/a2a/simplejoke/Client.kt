@@ -26,26 +26,20 @@ suspend fun main() {
     println()
     println("${YELLOW}Starting Joke Generator A2A Client$RESET\n")
 
-    // Set up the HTTP JSON-RPC transport
-    val transport = HttpJsonRpcClientTransport(
-        url = "http://localhost:9998$JOKE_GENERATOR_AGENT_PATH"
-    )
-
-    // Set up the agent card resolver
-    val agentCardResolver = UrlAgentCardResolver(
+    // Fetch the agent card
+    val agentCard = UrlAgentCardResolver(
         baseUrl = "http://localhost:9998",
         path = JOKE_GENERATOR_AGENT_CARD_PATH
+    ).use { it.resolve() }
+
+    // Set up the HTTP JSON-RPC transport for the JSON-RPC interface selected from the card
+    val transport = HttpJsonRpcClientTransport(
+        agentInterface = agentCard.selectInterface() ?: error("The agent card has no supported JSON-RPC interface")
     )
 
     // Create the A2A client
-    val client = A2AClient(
-        transport = transport,
-        agentCardResolver = agentCardResolver
-    )
+    val client = A2AClient(card = agentCard, transport = transport)
 
-    // Connect and fetch agent card
-    client.connect()
-    val agentCard = client.cachedAgentCard()
     println("${YELLOW}Connected to agent:$RESET\n${agentCard.name} (${agentCard.description})\n")
 
     // Read context ID
