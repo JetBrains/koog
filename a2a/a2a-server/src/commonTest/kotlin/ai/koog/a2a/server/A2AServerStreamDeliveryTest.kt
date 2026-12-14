@@ -12,6 +12,10 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.server.exceptions.TurnNotActiveException
+import ai.koog.a2a.server.notifications.GatedPushNotificationSender
+import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
+import ai.koog.a2a.server.notifications.pushConfig
+import ai.koog.a2a.server.notifications.pushes
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.tasks.isTerminal
@@ -338,6 +342,8 @@ class A2AServerStreamDeliveryTest {
     @Test
     fun testTerminalEventStoredByFailingWriteEndsStreamsWithInterruptedError() = runTest(timeout = TEST_TIMEOUT) {
         val stored = storeIdleTask()
+        val pushStorage = InMemoryPushNotificationConfigStorage().also { it.save(pushConfig(TASK_ID, "hook"), ctx) }
+        val pushSender = GatedPushNotificationSender()
         val working = statusUpdate(TaskState.TASK_STATE_WORKING)
         var retryFailure: Throwable? = null
         val finishScript = AgentScript { _, processor ->
@@ -349,8 +355,10 @@ class A2AServerStreamDeliveryTest {
         }
         val server = A2AServer(
             agentExecutor = ScriptedAgentExecutor(mapOf("finish" to finishScript)),
-            agentCard = testAgentCard(AgentCapabilities(streaming = true)),
+            agentCard = testAgentCard(AgentCapabilities(streaming = true, pushNotifications = true)),
             taskStorage = FailingAfterTerminalCommit(taskStorage),
+            pushConfigStorage = pushStorage,
+            pushSender = pushSender,
             idGenerator = FixedIdGenerator(),
             coroutineScope = backgroundScope,
         )
@@ -377,5 +385,8 @@ class A2AServerStreamDeliveryTest {
             retryFailure?.let { it::class to it.message },
         )
         assertEquals(completed.status, assertNotNull(taskStorage.read(TASK_ID)).status)
+        // The terminal event isn't pushed although it was stored: the server can't tell that the write succeeded.
+        runCurrent()
+        assertEquals(pushes("hook", listOf(working)), pushSender.sent)
     }
 }

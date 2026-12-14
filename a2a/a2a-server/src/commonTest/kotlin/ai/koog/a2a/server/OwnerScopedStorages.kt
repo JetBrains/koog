@@ -165,24 +165,15 @@ internal class OwnerScopedPushConfigStorage : PushNotificationConfigStorage {
     override suspend fun get(
         request: GetTaskPushNotificationConfigRequest,
         callContext: ServerCallContext,
-    ): TaskPushNotificationConfig? {
-        calls += StorageCall("get ${request.taskId}/${request.id}", callContext)
-        return if (isVisible(request.taskId, request.id, callContext)) delegate.get(request, callContext) else null
-    }
+    ): TaskPushNotificationConfig? = error("Not used by the tests")
 
     override suspend fun list(
         request: ListTaskPushNotificationConfigsRequest,
         callContext: ServerCallContext,
-    ): ListTaskPushNotificationConfigsResponse {
-        calls += StorageCall("list ${request.taskId}", callContext)
-        val all = delegate.list(request, callContext)
-        return all.copy(configs = all.configs.filter { isVisible(request.taskId, it.id.orEmpty(), callContext) })
-    }
+    ): ListTaskPushNotificationConfigsResponse = error("Not used by the tests")
 
-    override suspend fun delete(request: DeleteTaskPushNotificationConfigRequest, callContext: ServerCallContext) {
-        calls += StorageCall("delete ${request.taskId}/${request.id}", callContext)
-        if (isVisible(request.taskId, request.id, callContext)) delegate.delete(request, callContext)
-    }
+    override suspend fun delete(request: DeleteTaskPushNotificationConfigRequest, callContext: ServerCallContext) =
+        error("Not used by the tests")
 
     override suspend fun getAll(taskId: String): List<TaskPushNotificationConfig> = delegate.getAll(taskId)
 

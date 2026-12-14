@@ -173,6 +173,13 @@ Long comments must be easy to scan; never a wall of text.
 - **Separate dedicated tests** - one test method per core scenario/edge case
 - **Avoid verbose, unnecessary tests** - don't test trivial getters/setters
 - **Test error conditions** - verify proper exception handling and error states
+- **Server test layers** - `A2AServer*Test` covers every documented behaviour of the server. The turn-layer tests
+  (`TurnManager`, `TaskEventStream`, `TurnEventProcessor`) cover only internal mechanisms (turn slot, gate, teardown
+  order, stream lock, eviction timing, storage write failures) and the agent-facing contract of the public
+  `TurnEventProcessor`. Don't repeat a server-level scenario in the turn layer.
+- **Stress tests are opt-in** - `StressA2AServerJsonRpcIntegrationTest` is skipped unless `A2A_STRESS_TESTS=true`. After
+  concurrency changes in the server or turn layer, run it: `A2A_STRESS_TESTS=true ../gradlew :a2a:a2a-server:jvmTest
+  --tests "ai.koog.a2a.server.jsonrpc.StressA2AServerJsonRpcIntegrationTest" --rerun`.
 
 #### Preferred Assertion Pattern
 **✅ DO**: Assert on whole objects when possible (especially data classes):
