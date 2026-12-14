@@ -4,7 +4,10 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-14, TEST-01 in discussion)
+### RESUME HERE (2026-12-14, TEST-01 done)
+TEST-01/03 DONE `50d475f54` (test, user go-ahead). NEXT = KDoc consolidation (REVIEW.md Architecture #6) → Findings to raise later → bucket A (#7 fix must add the streamed historyLength=0 assertion to BaseHelloWorldInteropTest). Phase 5 notes from #11 still apply.
+
+### (older) TEST-01 in discussion
 TEST-01/02/03 re-verified → `.agents/research/review-2026-11-07/TEST01-verify.md` (chore `769fdfe6d`). **DECIDED (user 2026-12-14):** TEST-01 (b): rename/re-document as hello-world interop scenarios (KDoc table trigger → events, point to both fixtures), `expectedExtendedAgentCard` per subclass (Koog fixture stops mirroring Python names/skills); card URL (ii): compare the card without `supportedInterfaces` + check binding/version separately, one-line comment on the fixture card that its URL isn't served. TEST-02: NO change (keep the 16 wrappers, no `@Test` on base). TEST-03 DECIDED (a): add 4 generic assertions to the shared base now (subscribe Task-first; GetTask historyLength=1 → ≤1, =0 → null/empty; blocking SendMessage historyLength=1 → ≤1); the streamed historyLength=0 check goes into the shared base WITH the bucket-A #7 fix (its regression test). Slice IMPLEMENTED, UNCOMMITTED, awaiting user review (BaseA2AProtocolTest → BaseHelloWorldInteropTest (plain mv, 4 files); Koog fixture cards 'Koog Test Server' 0.1.0/0.1.1 + extended_hello_world skill; orchestrator re-ran server 310/3, client 20/0 (Docker), ktlint a2a-test/server/client green).
 
 ### (older) RESUME HERE (2026-12-14, #11 done)
