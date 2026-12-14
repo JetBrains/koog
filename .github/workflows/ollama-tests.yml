@@ -13,7 +13,7 @@ on:
     branches: [ "main", "develop" ]
 
 env:
-  OLLAMA_VERSION: "0.24.0"
+  OLLAMA_VERSION: "0.40.22"
 
 jobs:
   integration-tests:
@@ -25,9 +25,41 @@ jobs:
     strategy:
       matrix:
         include:
-          - job-name: "ollama-executor-tests"
+          # OllamaExecutorIntegrationTest is split by the models each group pulls.
+          # Tests not matched by a dedicated group run in "ollama-executor-other-tests",
+          # so its test-excludes must list the patterns of all dedicated executor groups.
+          - job-name: "ollama-executor-tools-tests"
+            test-group: |
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_testTool*
+            artifact-name: "ollama-executor-tools-tests"
+            os: ubuntu-latest
+          - job-name: "ollama-executor-attachment-tests"
+            test-group: |
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test attachment*
+            artifact-name: "ollama-executor-attachment-tests"
+            os: ubuntu-latest
+          - job-name: "ollama-executor-image-tests"
+            test-group: |
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test image*
+            artifact-name: "ollama-executor-image-tests"
+            os: ubuntu-latest
+          - job-name: "ollama-executor-specialized-tests"
+            test-group: |
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test moderate*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test embed*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test thinking*
+            artifact-name: "ollama-executor-specialized-tests"
+            os: ubuntu-latest
+          - job-name: "ollama-executor-other-tests"
             test-group: "ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest"
-            artifact-name: "ollama-executor-tests"
+            test-excludes: |
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_testTool*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test attachment*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test image*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test moderate*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test embed*
+              ai.koog.integration.tests.executor.OllamaExecutorIntegrationTest.ollama_test thinking*
+            artifact-name: "ollama-executor-other-tests"
             os: ubuntu-latest
           - job-name: "ollama-agent-tests"
             test-group: "ai.koog.integration.tests.agent.OllamaAgentIntegrationTest"
@@ -107,10 +139,16 @@ jobs:
           ollama --version
 
           if systemctl is-active --quiet ollama; then
-            echo "=== Ollama systemd service is active ==="
+            echo "=== Ollama systemd service is active, limiting loaded models ==="
+            sudo mkdir -p /etc/systemd/system/ollama.service.d
+            printf '[Service]\nEnvironment="OLLAMA_MAX_LOADED_MODELS=1"\nEnvironment="OLLAMA_KEEP_ALIVE=30s"\nEnvironment="OLLAMA_NUM_PARALLEL=1"\n' \
+              | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+            sudo systemctl daemon-reload
+            sudo systemctl restart ollama
             echo "OLLAMA_PID=" >> $GITHUB_ENV
           else
             echo "=== Starting Ollama in background ==="
+            export OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=30s OLLAMA_NUM_PARALLEL=1
             nohup ollama serve > /tmp/ollama.log 2>&1 &
             OLLAMA_PID=$!
             echo "OLLAMA_PID=$OLLAMA_PID" >> $GITHUB_ENV
@@ -124,21 +162,43 @@ jobs:
           curl -s http://localhost:11434
           curl -s http://localhost:11434/api/version
 
+      - name: Compile integration tests
+        run: ./gradlew :integration-tests:jvmTestClasses --no-daemon --stacktrace
+
+      - name: Free JVM memory before tests
+        run: |
+          ./gradlew --stop || true
+          pkill -f KotlinCompileDaemon || true
+          free -h
+
       - name: JvmOllamaTest with Gradle Wrapper
         env:
           OLLAMA_LOCAL_URL: http://localhost:11434
-          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx1g -XX:MaxMetaspaceSize=512m"
+          TEST_GROUP: ${{ matrix.test-group }}
+          TEST_EXCLUDES: ${{ matrix.test-excludes }}
         run: |
           echo "=== Starting tests with available disk space ==="
           df -h / | tail -1
-          
-          ./gradlew jvmOllamaTest \
-            --tests "${{ matrix.test-group }}" \
+          free -h
+
+          test_filters=()
+          while IFS= read -r pattern; do
+            [ -n "$pattern" ] && test_filters+=(--tests "$pattern")
+          done <<< "$TEST_GROUP"
+          if [ -n "$TEST_EXCLUDES" ]; then
+            test_filters+=("-PtestExcludes=$TEST_EXCLUDES")
+          fi
+          echo "=== Test filters: ${test_filters[*]} ==="
+
+          ./gradlew :integration-tests:jvmOllamaTest \
+            "${test_filters[@]}" \
             --no-parallel \
             --no-daemon \
             --continue \
-            --stacktrace
-          
+            --stacktrace \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8"
+
           echo "=== Test completed, checking disk space ==="
           df -h / | tail -1
         timeout-minutes: 60
