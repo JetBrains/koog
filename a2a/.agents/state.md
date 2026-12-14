@@ -4,7 +4,10 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-14, #11 done)
+### RESUME HERE (2026-12-14, TEST-01 in discussion)
+TEST-01/02/03 re-verified → `.agents/research/review-2026-11-07/TEST01-verify.md` (chore `769fdfe6d`). **DECIDED (user 2026-12-14):** TEST-01 (b): rename/re-document as hello-world interop scenarios (KDoc table trigger → events, point to both fixtures), `expectedExtendedAgentCard` per subclass (Koog fixture stops mirroring Python names/skills); card URL (ii): compare the card without `supportedInterfaces` + check binding/version separately, one-line comment on the fixture card that its URL isn't served. TEST-02: NO change (keep the 16 wrappers, no `@Test` on base). TEST-03: user asked why the streamed historyLength check fails on Koog (item #7) → explained; awaiting (a) add 4 passing assertions now + streamed one with the #7 fix vs (b).
+
+### (older) RESUME HERE (2026-12-14, #11 done)
 HEAD `a55140862`. #11 DONE `a55140862` (feat, user go-ahead). Test counts: core 80, server 310/3, core-jsonrpc 85, server-jsonrpc-http 16, client-jsonrpc-http 61/5, client 20/0. NEXT = TEST-01 → KDoc consolidation; then Findings to raise later; bucket A. Phase 5 must account for #11 (A2AAgentClientNodes: cachedAgentCard()→client.card, extended-card node returns only, getAgentCard node, per-session client provider).
 
 ### (older) RESUME HERE (2026-12-14, #12 done)
