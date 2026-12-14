@@ -4,7 +4,18 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-14, TEST-01 done)
+### RESUME HERE (2026-12-14, KDoc consolidation in discussion)
+Scope report `.agents/research/review-2026-11-07/KDOC-scope.md` (chore `bfe772e78`). **DECIDED (user 2026-12-14):**
+- Q1 (C1 streaming close at interrupted states): user leans (a) relax the contract (implementation may end at an interrupted state or at the end of the turn), but wants spec + Python facts first → researcher running → `C1-C2-verify.md`.
+- Q2 (C2 TurnNotActiveException out of CancelTask): (b) fix in code (map it); exact mapping pending the same researcher report.
+- Q3 examples: (b) keep inline, fix by hand (C8 broken examples, stale style → use helpers); ADD an `a2a/AGENTS.md` rule: update example snippets in affected KDocs when the API or behaviour changes. Add `:a2a:*` to the ROOT Dokka aggregation (`build.gradle.kts:245-294`): YES.
+- Q4 owners: agreed EXCEPT streaming contract + error mapping: user asks why on base types (RequestHandler/ServerTransport are niche, end users see A2AServer); suggests the contract on `A2AServer.onSendMessageStreaming`/`onSubscribeToTask`. Orchestrator answered (audience split proposal), awaiting confirmation. All other places must reference the owner with a proper KDoc link (resolvable when published).
+- Q5 lock order: (a) one compact block at TurnManager's lock fields + ONE overview sentence in the class KDoc referencing it in prose.
+- Q6 authorization example: (a) rewrite on checkRequest + route customizeCallContext + storage scoping note (inline, not @sample).
+- Q7 order K1 → K2 → K3 → K4 agreed. K1 prerequisite: C6 (which events are pushed) → PushDeliveryConfig.
+- plan.md row 7.2 ADDED (uncommitted, orchestrator edit; commit with the first K slice): separate docs slice documenting all SDK contracts/behaviours in docs/, short pages, cross-referenced.
+
+### (older) RESUME HERE (2026-12-14, TEST-01 done)
 TEST-01/03 DONE `50d475f54` (test, user go-ahead). NEXT = KDoc consolidation (REVIEW.md Architecture #6) → Findings to raise later → bucket A (#7 fix must add the streamed historyLength=0 assertion to BaseHelloWorldInteropTest). Phase 5 notes from #11 still apply.
 
 ### (older) TEST-01 in discussion
