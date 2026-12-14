@@ -1,5 +1,6 @@
 package ai.koog.a2a.transport.client.jsonrpc.http
 
+import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AErrorReasons
@@ -7,6 +8,7 @@ import ai.koog.a2a.exceptions.A2ATaskNotFoundException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.ErrorInfo
+import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.GetTaskRequest
 import ai.koog.a2a.model.Message
@@ -17,6 +19,7 @@ import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientTransport
@@ -111,14 +114,18 @@ abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngi
     private suspend fun withTransport(
         handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit,
         configureClient: HttpClientConfig<*>.() -> Unit = {},
+        agentInterface: (url: String) -> AgentInterface = { jsonRpcInterface(it) },
         block: suspend (HttpJsonRpcClientTransport) -> Unit,
     ) {
         withServer(handler) { url ->
             HttpClient(engine, configureClient).use { client ->
-                HttpJsonRpcClientTransport(url, client).use { block(it) }
+                HttpJsonRpcClientTransport(agentInterface(url), client).use { block(it) }
             }
         }
     }
+
+    protected fun jsonRpcInterface(url: String, tenant: String? = null, protocolVersion: String = "1.0") =
+        AgentInterface(url, TransportProtocol.JSONRPC, protocolVersion, tenant)
 
     /**
      * Runs [block] against a JSON-RPC server at `/a2a` on a real CIO server, passing the endpoint URL.
@@ -607,6 +614,38 @@ abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngi
     }
 
     @Test
+    fun testTenantAndVersionHeaderComeFromTheInterface() = runTest {
+        var tenant: String? = null
+        var version: String? = null
+
+        withTransport(
+            handler = { rpc ->
+                tenant = (rpc.params.jsonObject["tenant"] as? JsonPrimitive)?.content
+                version = request.headers[A2AHeaders.A2A_VERSION]
+                respondJsonRpcSuccess(rpc, json.encodeToJsonElement(task))
+            },
+            agentInterface = { jsonRpcInterface(it, tenant = "acme", protocolVersion = "1.0.1") },
+        ) { transport ->
+            assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
+
+            assertEquals("acme", tenant)
+            assertEquals("1.0.1", version)
+        }
+    }
+
+    @Test
+    fun testTransportRequiresJsonRpcInterfaceWithVersion1() {
+        val url = "http://127.0.0.1/a2a"
+
+        assertFailsWith<IllegalArgumentException> {
+            HttpJsonRpcClientTransport(AgentInterface(url, TransportProtocol.HTTP_JSON, "1.0"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            HttpJsonRpcClientTransport(jsonRpcInterface(url, protocolVersion = "0.3"))
+        }
+    }
+
+    @Test
     fun testBorrowedHttpClientAndItsEngineStayOpen() = runTest {
         withServer(respondTask) { url ->
             val trackingEngine = CloseTrackingEngine(engine.create())
@@ -617,12 +656,12 @@ abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngi
                 }
             )
 
-            val transport = HttpJsonRpcClientTransport(url, baseHttpClient)
+            val transport = HttpJsonRpcClientTransport(jsonRpcInterface(url), baseHttpClient)
             assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
             transport.close()
 
             assertFalse(trackingEngine.closed)
-            HttpJsonRpcClientTransport(url, baseHttpClient).use {
+            HttpJsonRpcClientTransport(jsonRpcInterface(url), baseHttpClient).use {
                 assertEquals(task, it.getTask(GetTaskRequest(id = "task-123")))
             }
 
@@ -641,7 +680,7 @@ class CIOHttpJsonRpcClientTransportTest : HttpJsonRpcClientTransportTest(CIO) {
     @Test
     fun testOwnedHttpClientIsClosedWithItsEngine() = runTest {
         withServer(respondTask) { url ->
-            val transport = HttpJsonRpcClientTransport(url)
+            val transport = HttpJsonRpcClientTransport(jsonRpcInterface(url))
             assertIs<CIOEngineConfig>(transport.httpClient.engine.config)
             assertEquals(task, transport.getTask(GetTaskRequest(id = "task-123")))
 

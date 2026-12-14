@@ -33,12 +33,13 @@ private val json = Json { prettyPrint = true }
 suspend fun main() {
     println("\n${YELLOW}Starting Advanced Joke Generator A2A Client$RESET\n")
 
-    val transport = HttpJsonRpcClientTransport(url = "http://localhost:9999$ADVANCED_JOKE_AGENT_PATH")
-    val agentCardResolver = UrlAgentCardResolver(baseUrl = "http://localhost:9999", path = ADVANCED_JOKE_AGENT_CARD_PATH)
-    val client = A2AClient(transport = transport, agentCardResolver = agentCardResolver)
+    val agentCard = UrlAgentCardResolver(baseUrl = "http://localhost:9999", path = ADVANCED_JOKE_AGENT_CARD_PATH)
+        .use { it.resolve() }
+    val transport = HttpJsonRpcClientTransport(
+        agentInterface = agentCard.selectInterface() ?: error("The agent card has no supported JSON-RPC interface")
+    )
+    val client = A2AClient(card = agentCard, transport = transport)
 
-    client.connect()
-    val agentCard = client.cachedAgentCard()
     println("${YELLOW}Connected: ${agentCard.name}$RESET\n")
 
     if (agentCard.capabilities.streaming != true) {

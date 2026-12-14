@@ -3,6 +3,7 @@ package ai.koog.a2a.server.jsonrpc
 import ai.koog.a2a.client.A2AClient
 import ai.koog.a2a.client.UrlAgentCardResolver
 import ai.koog.a2a.consts.A2APaths
+import ai.koog.a2a.consts.A2AVersions
 import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
@@ -82,7 +83,10 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
             }
         }
 
-        clientTransport = HttpJsonRpcClientTransport(serverUrl, httpClient)
+        clientTransport = HttpJsonRpcClientTransport(
+            AgentInterface(serverUrl, TransportProtocol.JSONRPC, A2AVersions.VERSION_1_0),
+            httpClient
+        )
 
         val resolvedAgentCard = runBlocking {
             UrlAgentCardResolver(

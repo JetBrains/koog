@@ -1,5 +1,8 @@
 package ai.koog.a2a.client
 
+import ai.koog.a2a.consts.A2AVersions
+import ai.koog.a2a.model.AgentInterface
+import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.test.BaseA2AProtocolTest
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import ai.koog.test.utils.DockerAvailableCondition
@@ -43,7 +46,7 @@ class A2AClientJsonRpcIntegrationTest : BaseA2AProtocolTest() {
     @BeforeAll
     fun setUp() = runBlocking {
         transport = HttpJsonRpcClientTransport(
-            url = agentUrl,
+            agentInterface = AgentInterface(agentUrl, TransportProtocol.JSONRPC, A2AVersions.VERSION_1_0),
             baseHttpClient = httpClient
         )
 

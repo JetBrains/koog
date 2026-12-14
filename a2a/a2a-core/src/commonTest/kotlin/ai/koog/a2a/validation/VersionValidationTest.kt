@@ -22,6 +22,15 @@ class VersionValidationTest {
     }
 
     @Test
+    fun testHasMajorVersionComparesTheMajorComponentOnly() {
+        listOf("1.0", "1.0.1", "1.9", "1", " 1.0 ").forEach { assertTrue(hasMajorVersion(it, 1), it) }
+        listOf("0.3", "2.0", "10.0", "abc", ".1", "").forEach { assertFalse(hasMajorVersion(it, 1), it) }
+        assertFalse(hasMajorVersion(null, 1))
+        // A blank version is treated as 0.3
+        assertTrue(hasMajorVersion(null, 0))
+    }
+
+    @Test
     fun testRequireSupportedVersionAcceptsSameMajorMinorAndRejectsOtherVersions() {
         val supported = setOf("1.0")
 
