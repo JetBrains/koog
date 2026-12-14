@@ -2,10 +2,7 @@ package ai.koog.a2a.test
 
 import ai.koog.a2a.client.A2AClient
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
-import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.AgentCard
-import ai.koog.a2a.model.AgentInterface
-import ai.koog.a2a.model.AgentSkill
 import ai.koog.a2a.model.AuthenticationInfo
 import ai.koog.a2a.model.CancelTaskRequest
 import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
@@ -29,8 +26,10 @@ import ai.koog.a2a.model.TransportProtocol
 import io.kotest.assertions.throwables.shouldThrowExactly
 import io.kotest.inspectors.shouldForAll
 import io.kotest.inspectors.shouldForAny
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.should
 import io.kotest.matchers.shouldBe
@@ -43,15 +42,38 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * Abstract base class containing transport-agnostic A2A protocol compliance tests.
+ * Client <-> server interop scenarios against the "hello world" fixture agent.
  *
- * Concrete test classes inherit from this class and provide [client] and [testTimeout] to run the same test suite
- * against different A2A implementations.
+ * This is not a protocol conformance suite: server conformance is checked by the A2A TCK. Concrete test classes
+ * provide [client] and [testTimeout] and run the same scenarios against different servers hosting the fixture agent.
+ *
+ * ### Fixture agent
+ *
+ * The scenarios depend on the agent replying to these user texts (case-insensitive, whole text):
+ *
+ * - `hello world`: a `Message` with the text `Hello World`.
+ * - `do task`: a `Task` (`SUBMITTED`, the user message in the history), then a `WORKING` update with
+ *   `Working on task`, then a `COMPLETED` update with `Task completed`.
+ * - `do cancelable task`: a `Task` that stays non-terminal. Cancelling it gives `CANCELED` with `Task canceled`.
+ * - `do long-running task`: a `Task`, then four `WORKING` updates with `Still working N` about 200 ms apart, then
+ *   `COMPLETED` with `Task completed`.
+ *
+ * The agent is implemented twice, and the implementations must be kept in sync with each other and with the
+ * assertions here:
+ *
+ * - Python: `test-python-a2a-server/src/agent_executor.py`, run by the client integration tests.
+ * - Kotlin: `TestAgentExecutor` in the a2a-server jvmTest sources, run by the server integration tests.
  */
 @OptIn(ExperimentalUuidApi::class)
 @Suppress("FunctionName")
-abstract class BaseA2AProtocolTest {
+abstract class BaseHelloWorldInteropTest {
     protected abstract val testTimeout: Duration
+
+    /**
+     * The extended agent card the server under test is expected to return, compared without its
+     * [AgentCard.supportedInterfaces].
+     */
+    protected abstract val expectedExtendedAgentCard: AgentCard
 
     /**
      * The A2A client to test against. Must be connected and ready to use.
@@ -63,57 +85,14 @@ abstract class BaseA2AProtocolTest {
 
         val response = client.getExtendedAgentCard(request)
 
-        // Assert on the extended agent card structure
-        val expectedExtendedAgentCard = AgentCard(
-            name = "Hello World Agent - Extended Edition",
-            description = "The full-featured hello world agent for authenticated users.",
-            supportedInterfaces = listOf(
-                AgentInterface(
-                    url = "http://localhost:9999/",
-                    protocolBinding = TransportProtocol.JSONRPC,
-                    protocolVersion = "1.0",
-                )
-            ),
-            iconUrl = null,
-            provider = null,
-            version = "1.0.1",
-            documentationUrl = null,
-            capabilities = AgentCapabilities(
-                streaming = true,
-                pushNotifications = true,
-                extensions = null,
-                extendedAgentCard = true,
-            ),
-            securitySchemes = null,
-            securityRequirements = null,
-            defaultInputModes = listOf("text"),
-            defaultOutputModes = listOf("text"),
-            skills = listOf(
-                AgentSkill(
-                    id = "hello_world",
-                    name = "Returns hello world",
-                    description = "just returns hello world",
-                    tags = listOf("hello world"),
-                    examples = listOf("hi", "hello world"),
-                    inputModes = null,
-                    outputModes = null,
-                    securityRequirements = null
-                ),
-                AgentSkill(
-                    id = "super_hello_world",
-                    name = "Returns a SUPER Hello World",
-                    description = "A more enthusiastic greeting, only for authenticated users.",
-                    tags = listOf("hello world", "super", "extended"),
-                    examples = listOf("super hi", "give me a super hello"),
-                    inputModes = null,
-                    outputModes = null,
-                    securityRequirements = null
-                )
-            ),
-            signatures = null
-        )
+        // The interface URL is whatever the server advertises; only the binding and version are checked.
+        response.copy(supportedInterfaces = emptyList()) shouldBe
+            expectedExtendedAgentCard.copy(supportedInterfaces = emptyList())
 
-        response shouldBe expectedExtendedAgentCard
+        response.supportedInterfaces.shouldHaveSize(1).single() should {
+            it.protocolBinding shouldBe TransportProtocol.JSONRPC
+            it.protocolVersion shouldBe "1.0"
+        }
     }
 
     open fun `test send message`() = runTest(timeout = testTimeout) {
@@ -208,7 +187,13 @@ abstract class BaseA2AProtocolTest {
             ),
         )
 
-        val taskId = (client.sendMessage(createTaskRequest) as Task).id
+        // The server must not return more than `historyLength` messages (spec 3.2.4); fewer are allowed.
+        val sentTask = client.sendMessage(
+            createTaskRequest.copy(configuration = SendMessageConfiguration(historyLength = 1))
+        ) as Task
+        (sentTask.history?.size ?: 0) shouldBeLessThanOrEqual 1
+
+        val taskId = sentTask.id
 
         val getTaskRequest = GetTaskRequest(
             id = taskId,
@@ -223,7 +208,11 @@ abstract class BaseA2AProtocolTest {
             task.status should { status ->
                 status.state shouldBe TaskState.TASK_STATE_COMPLETED
             }
+            (task.history?.size ?: 0) shouldBeLessThanOrEqual 1
         }
+
+        val noHistory = client.getTask(GetTaskRequest(id = taskId, historyLength = 0))
+        noHistory.history.orEmpty().shouldBeEmpty()
     }
 
     open fun `test list tasks`() = runTest(timeout = testTimeout) {
@@ -314,6 +303,9 @@ abstract class BaseA2AProtocolTest {
             .subscribeToTask(resubscribeTaskRequest)
             .toList()
             .shouldNotBeEmpty()
+
+        // SubscribeToTask must start with the current Task (spec 3.1.6).
+        events.first().shouldBeInstanceOf<Task>()
 
         events.shouldForAll {
             it.taskId shouldBe taskId

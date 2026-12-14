@@ -1,9 +1,12 @@
 package ai.koog.a2a.client
 
 import ai.koog.a2a.consts.A2AVersions
+import ai.koog.a2a.model.AgentCapabilities
+import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
+import ai.koog.a2a.model.AgentSkill
 import ai.koog.a2a.model.TransportProtocol
-import ai.koog.a2a.test.BaseA2AProtocolTest
+import ai.koog.a2a.test.BaseHelloWorldInteropTest
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import ai.koog.test.utils.DockerAvailableCondition
 import io.ktor.client.HttpClient
@@ -20,15 +23,53 @@ import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Runs the shared A2A client tests against the Python test server over JSON-RPC on HTTP.
+ * Runs the hello-world interop scenarios from `BaseHelloWorldInteropTest` with the A2A client against the Python test
+ * server over JSON-RPC on HTTP.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DockerAvailableCondition::class)
 @Execution(ExecutionMode.SAME_THREAD, reason = "Working with the same instance of test server.")
-class A2AClientJsonRpcIntegrationTest : BaseA2AProtocolTest() {
+class A2AClientJsonRpcIntegrationTest : BaseHelloWorldInteropTest() {
     val testA2AServer = TestA2AServerContainer
 
     override val testTimeout = 10.seconds
+
+    // Mirrors the extended card in `test-python-a2a-server/src/main.py`.
+    override val expectedExtendedAgentCard = AgentCard(
+        name = "Hello World Agent - Extended Edition",
+        description = "The full-featured hello world agent for authenticated users.",
+        supportedInterfaces = listOf(
+            AgentInterface(
+                url = "http://localhost:9999/",
+                protocolBinding = TransportProtocol.JSONRPC,
+                protocolVersion = A2AVersions.VERSION_1_0,
+            )
+        ),
+        version = "1.0.1",
+        capabilities = AgentCapabilities(
+            streaming = true,
+            pushNotifications = true,
+            extendedAgentCard = true,
+        ),
+        defaultInputModes = listOf("text"),
+        defaultOutputModes = listOf("text"),
+        skills = listOf(
+            AgentSkill(
+                id = "hello_world",
+                name = "Returns hello world",
+                description = "just returns hello world",
+                tags = listOf("hello world"),
+                examples = listOf("hi", "hello world"),
+            ),
+            AgentSkill(
+                id = "super_hello_world",
+                name = "Returns a SUPER Hello World",
+                description = "A more enthusiastic greeting, only for authenticated users.",
+                tags = listOf("hello world", "super", "extended"),
+                examples = listOf("super hi", "give me a super hello"),
+            ),
+        ),
+    )
 
     private val httpClient = HttpClient {
         install(Logging) {

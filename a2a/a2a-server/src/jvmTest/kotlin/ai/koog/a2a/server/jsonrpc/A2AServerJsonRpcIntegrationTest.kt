@@ -42,7 +42,7 @@ import kotlin.uuid.Uuid
 /**
  * Checks the protocol behaviour of an [A2AServer] through the A2A client over JSON-RPC on HTTP.
  *
- * - The inherited tests are the shared protocol suite from `BaseA2AProtocolTest` (a2a-test), which
+ * - The inherited tests are the hello-world interop scenarios from `BaseHelloWorldInteropTest` (a2a-test), which
  * `A2AClientJsonRpcIntegrationTest` also runs against the Python SDK server.
  * - The other tests cover Koog-only server behaviour observed through the client.
  *
@@ -115,7 +115,7 @@ class A2AServerJsonRpcIntegrationTest : BaseA2AServerJsonRpcTest() {
     /**
      * Events the agent emits in `cancel` reach the subscribers of the message stream and of SubscribeToTask.
      *
-     * Not part of the shared tests: the Python A2A SDK server doesn't send those events to subscribers.
+     * Not part of the interop scenarios: the Python A2A SDK server doesn't send those events to subscribers.
      */
     @Test
     fun `test cancel task cancellation events received`() = runTest(timeout = testTimeout) {

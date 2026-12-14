@@ -15,7 +15,7 @@ import ai.koog.a2a.server.A2AServer
 import ai.koog.a2a.server.TestAgentExecutor
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationSender
-import ai.koog.a2a.test.BaseA2AProtocolTest
+import ai.koog.a2a.test.BaseHelloWorldInteropTest
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
 import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
@@ -33,7 +33,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
 import kotlinx.coroutines.runBlocking
 
-abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
+abstract class BaseA2AServerJsonRpcTest : BaseHelloWorldInteropTest() {
     protected var testPort: Int = 0
     protected val testPath = "/a2a"
     protected lateinit var serverUrl: String
@@ -108,17 +108,20 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
         ktorServer.stop(gracePeriodMillis = 1000, timeoutMillis = 2000)
     }
 
+    override val expectedExtendedAgentCard: AgentCard = createExtendedAgentCard()
+
     private fun createAgentCard(): AgentCard = AgentCard(
-        name = "Hello World Agent",
-        description = "Just a hello world agent",
+        name = "Koog Test Server",
+        description = "The A2A server fixture of the Koog integration tests.",
         supportedInterfaces = listOf(
             AgentInterface(
+                // Not the served URL: the server binds port 0. The tests bind the client transport to the real interface.
                 url = "http://localhost:9999/",
                 protocolBinding = TransportProtocol.JSONRPC,
-                protocolVersion = "1.0",
+                protocolVersion = A2AVersions.VERSION_1_0,
             )
         ),
-        version = "1.0.0",
+        version = "0.1.0",
         capabilities = AgentCapabilities(
             streaming = true,
             pushNotifications = true,
@@ -129,25 +132,25 @@ abstract class BaseA2AServerJsonRpcTest : BaseA2AProtocolTest() {
         skills = listOf(
             AgentSkill(
                 id = "hello_world",
-                name = "Returns hello world",
-                description = "just returns hello world",
+                name = "Says hello",
+                description = "Replies to a greeting.",
                 tags = listOf("hello world"),
-                examples = listOf("hi", "hello world"),
+                examples = listOf("hello world"),
             )
         ),
     )
 
     private fun createExtendedAgentCard(): AgentCard = createAgentCard().let { card ->
         card.copy(
-            name = "Hello World Agent - Extended Edition",
-            description = "The full-featured hello world agent for authenticated users.",
-            version = "1.0.1",
+            name = "Koog Test Server - Extended",
+            description = "The extended card of the A2A server fixture, served to authenticated clients.",
+            version = "0.1.1",
             skills = card.skills + AgentSkill(
-                id = "super_hello_world",
-                name = "Returns a SUPER Hello World",
-                description = "A more enthusiastic greeting, only for authenticated users.",
-                tags = listOf("hello world", "super", "extended"),
-                examples = listOf("super hi", "give me a super hello"),
+                id = "extended_hello_world",
+                name = "Says hello, extended",
+                description = "A greeting available only through the extended card.",
+                tags = listOf("hello world", "extended"),
+                examples = listOf("hello world"),
             ),
         )
     }
