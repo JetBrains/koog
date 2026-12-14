@@ -4,7 +4,10 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-14, KDoc consolidation in discussion)
+### RESUME HERE (2026-12-15, C2 done, K1 next)
+C2 DONE `30223dddc` (fix, user go-ahead; user edited the :951 comment). NEXT = K1 (internal comment cut) dispatched → K2 → K3 (examples inline + AGENTS.md snippet rule + root Dokka :a2a:*) → K4. plan.md row 7.2 still uncommitted → commit with K1.
+
+### (older) KDoc consolidation in discussion (2026-12-14)
 Scope report `.agents/research/review-2026-11-07/KDOC-scope.md` (chore `bfe772e78`). **DECIDED (user 2026-12-14):**
 - Q1 (C1 streaming close at interrupted states): user leans (a) relax the contract (implementation may end at an interrupted state or at the end of the turn), but wants spec + Python facts first → researcher running → `C1-C2-verify.md`.
 - Q2 (C2) DECIDED (user 2026-12-14), per `C1-C2-verify.md`: in TurnManager.cancelTask: stale processor + task not terminal → warn + force CANCELED (as if executor returned); terminal (incl. guarded forced publish :929) → CANCELED returns task, else A2ATaskNotCancelableException; task gone → A2ATaskNotFoundException; drop @throws TurnNotActiveException; one line on AgentExecutor.cancel; 3 tests (E1 stale processor, E4 terminal at forced publish, E3 vanished). Small `fix:` slice BEFORE K1.
