@@ -28,6 +28,7 @@ import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -49,6 +50,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.time.Duration.Companion.seconds
 
@@ -710,6 +712,159 @@ class A2AServerCancelTest {
             processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, text = null))
         }
         assertEquals(idle, taskStorage.read(TASK_ID))
+    }
+
+    /**
+     * An executor that keeps the processor of its `start` turn ([idleScript]) and cancels by sending CANCELED through
+     * it, after the turn has closed it.
+     */
+    private inner class StaleProcessorExecutor {
+        var kept: TurnEventProcessor? = null
+
+        val startScript = AgentScript { context, processor ->
+            kept = processor
+            idleScript.run(context, processor)
+        }
+
+        val cancel = CancelHandler { processor, _ ->
+            val stale = assertNotNull(kept)
+            assertNotSame(stale, processor)
+            stale.sendTaskEvent(canceledByExecutor)
+        }
+    }
+
+    @Test
+    fun testCancelThroughStaleProcessorOfIdleTaskForcesCanceled() = runTest(timeout = TEST_TIMEOUT) {
+        val executor = StaleProcessorExecutor()
+        val server = createServer(mapOf("start" to executor.startScript), executor.cancel)
+        val (stored, subscription) = idleTaskWithSubscriber(server)
+
+        val canceled = server.onCancelTask(CancelTaskRequest(TASK_ID), ctx)
+        subscription.job.join()
+
+        val forced = forcedCancellation(subscription.events.last())
+        assertEquals(listOf<Event>(stored, forced), subscription.events)
+        assertEquals(stored.copy(status = forced.status, history = null), canceled)
+        assertEquals(stored.copy(status = forced.status), taskStorage.read(TASK_ID))
+    }
+
+    @Test
+    fun testCancelThroughStaleProcessorOfRunningFollowUpForcesCanceledAndInterruptsAgent() = runTest(timeout = TEST_TIMEOUT) {
+        val executor = StaleProcessorExecutor()
+        val followUp = RunningTask()
+        val waitScript = AgentScript { _, _ ->
+            followUp.started.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                followUp.interrupted.complete(Unit)
+            }
+        }
+        val server = createServer(mapOf("start" to executor.startScript, "wait" to waitScript), executor.cancel)
+        server.onSendMessage(request("start"), ctx)
+        val idle = assertNotNull(taskStorage.read(TASK_ID))
+        val followUpRequest = request("wait").let { it.copy(message = it.message.copy(taskId = TASK_ID)) }
+        val response = async { server.onSendMessage(followUpRequest, ctx) }
+        followUp.started.await()
+
+        val canceled = server.onCancelTask(CancelTaskRequest(TASK_ID), ctx)
+
+        // Cancelled and joined by the server before the forced CANCELED.
+        assertEquals(true, followUp.interrupted.isCompleted)
+        // The forced CANCELED: no status message.
+        assertEquals(TaskStatus(state = TaskState.TASK_STATE_CANCELED, timestamp = canceled.status.timestamp), canceled.status)
+        assertEquals(idle.copy(status = canceled.status), taskStorage.read(TASK_ID))
+        assertEquals(TaskState.TASK_STATE_CANCELED, assertIs<Task>(response.await()).status.state)
+    }
+
+    /**
+     * Sends [event] through [leaked] right after the first read made once [agentJob] is cancelled, returning the task as
+     * read: the server's forced CANCELED then comes after [event] has ended the task.
+     */
+    private class EndingTaskBeforeForcedCancelStorage(
+        private val delegate: TaskStorage,
+        private val event: TaskEvent,
+    ) : TaskStorage by delegate {
+        var agentJob: Deferred<Unit>? = null
+        var leaked: TurnEventProcessor? = null
+
+        override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? {
+            val task = delegate.get(request, callContext)
+            if (agentJob?.isCancelled == true) {
+                agentJob = null
+                assertNotNull(leaked).sendTaskEvent(event)
+            }
+            return task
+        }
+    }
+
+    /**
+     * Cancels a running task whose agent leaked its processor, which ends the task with [event] right before the
+     * server's forced CANCELED is published (see [EndingTaskBeforeForcedCancelStorage]).
+     */
+    private suspend fun TestScope.cancelWhileLeakedSendEndsTask(event: TaskEvent): Pair<Result<Task>, Event> {
+        val storage = EndingTaskBeforeForcedCancelStorage(taskStorage, event)
+        val running = RunningTask()
+        val leakingScript = AgentScript { context, processor ->
+            storage.leaked = processor
+            running.script.run(context, processor)
+        }
+        val recordingCancel = CancelHandler { _, agentJob -> storage.agentJob = agentJob }
+        val server = newServer(mapOf("run" to leakingScript), recordingCancel, backgroundScope, storage)
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        running.started.await()
+
+        val result = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+
+        return result to response.await()
+    }
+
+    @Test
+    fun testCompletedSentBeforeForcedCanceledFailsWithNotCancelable() = runTest(timeout = TEST_TIMEOUT) {
+        val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED, text = null)
+        val (result, response) = cancelWhileLeakedSendEndsTask(completed)
+
+        assertIs<A2ATaskNotCancelableException>(result.exceptionOrNull())
+        val stored = assertNotNull(taskStorage.read(TASK_ID))
+        assertEquals(completed.status, stored.status)
+        assertEquals<Event>(stored, response)
+    }
+
+    @Test
+    fun testCanceledSentBeforeForcedCanceledIsReturned() = runTest(timeout = TEST_TIMEOUT) {
+        val (result, response) = cancelWhileLeakedSendEndsTask(canceledByExecutor)
+
+        val stored = assertNotNull(taskStorage.read(TASK_ID))
+        assertEquals(canceledByExecutor.status, stored.status)
+        assertEquals(stored.copy(history = null), result.getOrThrow())
+        assertEquals<Event>(stored, response)
+    }
+
+    /**
+     * Hides every task once [isHidden] is set.
+     */
+    private class HidingStorage(private val delegate: TaskStorage) : TaskStorage by delegate {
+        var isHidden = false
+
+        override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? =
+            if (isHidden) null else delegate.get(request, callContext)
+    }
+
+    @Test
+    fun testCancelThroughStaleProcessorOfVanishedTaskFailsWithNotFound() = runTest(timeout = TEST_TIMEOUT) {
+        val storage = HidingStorage(taskStorage)
+        val executor = StaleProcessorExecutor()
+        val hidingCancel = CancelHandler { processor, agentJob ->
+            assertEquals(null, agentJob)
+            storage.isHidden = true
+            executor.cancel.cancel(processor, agentJob)
+        }
+        val server = newServer(mapOf("start" to executor.startScript), hidingCancel, backgroundScope, storage)
+        server.onSendMessage(request("start"), ctx)
+        // Lets the start turn end, closing its processor.
+        runCurrent()
+
+        assertFailsWith<A2ATaskNotFoundException> { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
     }
 
     @Test

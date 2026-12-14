@@ -127,6 +127,9 @@ public interface AgentExecutor {
      *   [agentJob] is cancelled;
      * - otherwise, it is a new one.
      *
+     * Events sent through a closed processor (e.g. one kept from an earlier call) are rejected, and the server still
+     * cancels the task.
+     *
      * ### Task state
      *
      * Should move the task to [TaskState.TASK_STATE_CANCELED]. If it returns normally while the task is not terminal,

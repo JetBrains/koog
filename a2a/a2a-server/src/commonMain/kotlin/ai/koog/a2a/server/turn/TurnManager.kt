@@ -847,7 +847,9 @@ internal class TurnManager(
      *
      * Calls [executorCancel] with the task as read, the processor and the running agent job, if any. If the task is
      * still not terminal after that, cancels and joins the agent job and publishes a CANCELED status update (without a
-     * status message) straight to the task stream, so a running follow-up's user message isn't persisted.
+     * status message) straight to the task stream, so a running follow-up's user message isn't persisted. That also
+     * happens if [executorCancel] fails with [TurnNotActiveException] (it sent through a closed processor): only its
+     * events were rejected.
      *
      * If [executorCancel] cancels the agent job and then throws, joins the job, publishes a FAILED status update with
      * the generic message unless the task is terminal, and rethrows. The `failureMessage` hook isn't called: it must
@@ -860,8 +862,6 @@ internal class TurnManager(
      * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller).
      * @throws A2ATaskNotCancelableException If the task is terminal already, or ends up in a terminal state other than
      * CANCELED.
-     * @throws TurnNotActiveException If [executorCancel] sent through a processor closed meanwhile and the task isn't
-     * terminal.
      */
     suspend fun cancelTask(
         lookup: GetTaskRequest,
@@ -909,10 +909,12 @@ internal class TurnManager(
             throw e
         }
 
-        var current = taskStorage.get(lookup, ctx)
+        var current = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
 
-        if (processorClosed != null && (current == null || !current.status.state.terminal)) throw processorClosed
-        if (current == null) throw A2ATaskNotFoundException("Task '$taskId' not found")
+        if (processorClosed != null && !current.status.state.terminal) {
+            // E.g. the executor kept a processor from an earlier call: the task is still cancelable, so force it.
+            logger.warn(processorClosed) { "Executor cancel sent through a closed processor for taskId='$taskId'" }
+        }
 
         // The executor may have left the task running: force it to canceled.
         if (!current.status.state.terminal) {
@@ -926,20 +928,29 @@ internal class TurnManager(
             }
 
             if (!current.status.state.terminal) {
-                publish(
-                    TaskStatusUpdateEvent(
-                        taskId = taskId,
-                        contextId = current.contextId ?: eventProcessor.contextId,
-                        status = TaskStatus(
-                            state = TaskState.TASK_STATE_CANCELED,
-                            timestamp = Clock.System.now(),
-                        ),
+                val rejected = try {
+                    publish(
+                        TaskStatusUpdateEvent(
+                            taskId = taskId,
+                            contextId = current.contextId ?: eventProcessor.contextId,
+                            status = TaskStatus(
+                                state = TaskState.TASK_STATE_CANCELED,
+                                timestamp = Clock.System.now(),
+                            ),
+                        )
                     )
-                )
+                    null
+                } catch (e: TurnNotActiveException) {
+                    e
+                }
 
                 // Read back rather than built: the result is the task as stored.
                 current = taskStorage.get(lookup, ctx)
                     ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+
+                // Normally rejected only once the task is terminal, e.g. ended by a send from outside the agent job.
+                // A rejection while the task is still not terminal is unexpected, so rethrow it.
+                if (rejected != null && !current.status.state.terminal) throw rejected
             }
         }
 
