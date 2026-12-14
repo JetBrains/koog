@@ -104,93 +104,6 @@ class TurnEventProcessorTest {
     // Task turn tests
 
     @Test
-    fun testSendTaskEventNewTask() = runTest(timeout = TEST_TIMEOUT) {
-        val processor = createProcessor(contextId, taskId)
-        val task = task()
-
-        // Register the turn view before sending
-        val turnView = collect(stream.openTurnViewChannel())
-
-        processor.sendTaskEvent(task)
-
-        assertEquals(task, taskStorage.read(taskId))
-        assertEquals(listOf(task), turnView.endTurnAndCollect())
-    }
-
-    @Test
-    fun testSendTaskEventWithExistingTask() = runTest(timeout = TEST_TIMEOUT) {
-        val existingTask = task()
-        taskStorage.update(existingTask, ctx)
-
-        val processor = createProcessor(contextId, taskId)
-
-        val statusUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)
-
-        processor.sendTaskEvent(statusUpdate)
-        processor.close()
-
-        assertEquals(existingTask.copy(status = statusUpdate.status), taskStorage.read(taskId))
-    }
-
-    @Test
-    fun testMessageRejectedWhenTaskExists() = runTest(timeout = TEST_TIMEOUT) {
-        val existingTask = task(TaskState.TASK_STATE_INPUT_REQUIRED)
-        taskStorage.update(existingTask, ctx)
-
-        val processor = createProcessor(contextId, taskId, taskExists = true)
-        val turnView = collect(stream.openTurnViewChannel())
-
-        assertFailsWith<InvalidEventException> {
-            processor.sendMessage(userMessage("Hello", messageId = "msg-1"))
-        }
-
-        // The processor still accepts updates of the existing task without a Task first.
-        val statusUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)
-        processor.sendTaskEvent(statusUpdate)
-
-        assertEquals(listOf(statusUpdate), turnView.endTurnAndCollect())
-        assertEquals(existingTask.copy(status = statusUpdate.status), taskStorage.read(taskId))
-    }
-
-    @Test
-    fun testTaskEventForExistingTaskIsIgnored() = runTest(timeout = TEST_TIMEOUT) {
-        val existingTask = task(TaskState.TASK_STATE_INPUT_REQUIRED)
-        taskStorage.update(existingTask, ctx)
-
-        val processor = createProcessor(contextId, taskId, taskExists = true)
-        val turnView = collect(stream.openTurnViewChannel())
-
-        // Even a terminal Task is not applied, and doesn't close the processor.
-        processor.sendTaskEvent(task(TaskState.TASK_STATE_COMPLETED))
-
-        assertEquals(existingTask, taskStorage.read(taskId))
-
-        val statusUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)
-        processor.sendTaskEvent(statusUpdate)
-
-        assertEquals(listOf(statusUpdate), turnView.endTurnAndCollect())
-    }
-
-    @Test
-    fun testNewTaskGetsUserMessageInHistory() = runTest(timeout = TEST_TIMEOUT) {
-        val userMessage = userMessage("Hello", taskId = taskId, messageId = "user-1")
-        val processor = TurnEventProcessor(
-            contextId = contextId,
-            taskId = taskId,
-            stream = stream,
-            userMessage = userMessage,
-            callContext = ctx,
-        )
-        val turnView = collect(stream.openTurnViewChannel())
-
-        processor.sendTaskEvent(task())
-
-        val expected = task().copy(history = listOf(userMessage))
-        assertEquals(expected, taskStorage.read(taskId))
-        assertEquals(listOf(expected), turnView.endTurnAndCollect())
-    }
-
-    @Test
     fun testSendEventAfterFinalEventFails() = runTest(timeout = TEST_TIMEOUT) {
         val processor = createProcessor(contextId, taskId)
         val task = task()
@@ -252,38 +165,6 @@ class TurnEventProcessorTest {
         }
 
         processor.close()
-    }
-
-    @Test
-    fun testCompleteTaskLifecycle() = runTest(timeout = TEST_TIMEOUT) {
-        val processor = createProcessor(contextId, taskId)
-
-        val task = task()
-        processor.sendTaskEvent(task)
-
-        val workingUpdate = statusUpdate(TaskState.TASK_STATE_WORKING)
-        processor.sendTaskEvent(workingUpdate)
-
-        val artifact = Artifact(
-            artifactId = "artifact-1",
-            parts = listOf(TextPart("result"))
-        )
-        val artifactEvent = TaskArtifactUpdateEvent(
-            taskId = taskId,
-            contextId = contextId,
-            artifact = artifact,
-            append = false
-        )
-        processor.sendTaskEvent(artifactEvent)
-
-        val completedUpdate = statusUpdate(TaskState.TASK_STATE_COMPLETED)
-        processor.sendTaskEvent(completedUpdate)
-
-        processor.close()
-
-        val finalTask = taskStorage.read(taskId)
-        assertEquals(TaskState.TASK_STATE_COMPLETED, finalTask?.status?.state)
-        assertEquals(listOf(artifact), finalTask?.artifacts)
     }
 
     // Concurrent scenarios

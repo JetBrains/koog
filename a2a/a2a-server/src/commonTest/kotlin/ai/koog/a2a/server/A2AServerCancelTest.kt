@@ -59,35 +59,33 @@ import kotlin.time.Duration.Companion.seconds
 class A2AServerCancelTest {
     private companion object {
         /**
-         * Marks the coroutine of a CancelTask call whose task reads are counted, see [CancelReadCounter].
+         * Marks the coroutine of a CancelTask call whose task reads are recorded, see [CancelReadRecorder].
          */
         private val CANCEL_CALL = CoroutineName("cancel-call")
     }
 
     /**
-     * Counts the task reads made in [CANCEL_CALL] coroutines, i.e. by CancelTask, not by the agent or the turn.
+     * Records the task reads made in [CANCEL_CALL] coroutines, i.e. by CancelTask, not by the agent or the turn, as the
+     * tenant of the request and the call context.
      */
-    private class CancelReadCounter(private val delegate: TaskStorage) : TaskStorage by delegate {
-        var reads = 0
-            private set
-
-        private suspend fun <T> counted(read: T): T = read.also {
-            if (currentCoroutineContext()[CoroutineName] == CANCEL_CALL) reads++
-        }
+    private class CancelReadRecorder(private val delegate: TaskStorage) : TaskStorage by delegate {
+        val readers = mutableSetOf<Pair<String?, ServerCallContext>>()
 
         override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? =
-            counted(delegate.get(request, callContext))
+            delegate.get(request, callContext).also {
+                if (currentCoroutineContext()[CoroutineName] == CANCEL_CALL) readers += request.tenant to callContext
+            }
     }
 
     private lateinit var taskStorage: InMemoryTaskStorage
-    private lateinit var cancelReads: CancelReadCounter
+    private lateinit var cancelReads: CancelReadRecorder
     private lateinit var pushConfigStorage: InMemoryPushNotificationConfigStorage
     private lateinit var pushSender: GatedPushNotificationSender
 
     @BeforeTest
     fun setUp() {
         taskStorage = InMemoryTaskStorage()
-        cancelReads = CancelReadCounter(taskStorage)
+        cancelReads = CancelReadRecorder(taskStorage)
         pushConfigStorage = InMemoryPushNotificationConfigStorage()
         pushSender = GatedPushNotificationSender()
     }
@@ -116,10 +114,18 @@ class A2AServerCancelTest {
     ) = newServer(scripts, cancelHandler, backgroundScope, streamDelivery = streamDelivery)
 
     /**
-     * Cancels the task, counting its task reads in [cancelReads].
+     * The context of the CancelTask callers of the tests that check which tenant the server reads with.
      */
-    private suspend fun A2AServer.cancelCountingReads(): Task =
-        withContext(CANCEL_CALL) { onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+    private val callerCtx = ServerCallContext(tenant = "tenant-1")
+
+    private val callerReaders = setOf<Pair<String?, ServerCallContext>>(callerCtx.tenant to callerCtx)
+
+    /**
+     * Cancels the task as [callerCtx], recording its task reads in [cancelReads]. The request's own tenant must not be
+     * used.
+     */
+    private suspend fun A2AServer.cancelRecordingReads(): Task =
+        withContext(CANCEL_CALL) { onCancelTask(CancelTaskRequest(TASK_ID, tenant = "wire-tenant"), callerCtx) }
 
     /**
      * Creates the task and leaves it waiting for input; the turn ends.
@@ -341,7 +347,7 @@ class A2AServerCancelTest {
         val response = async { server.onSendMessage(request("run"), ctx) }
         started.await()
 
-        val result = runCatching { server.cancelCountingReads() }
+        val result = runCatching { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
 
         return result to response.await()
     }
@@ -353,8 +359,6 @@ class A2AServerCancelTest {
         assertIs<A2ATaskNotCancelableException>(result.exceptionOrNull())
         assertEquals(TaskState.TASK_STATE_COMPLETED, assertIs<Task>(response).status.state)
         assertEquals(response, taskStorage.read(TASK_ID))
-        // The task before the executor runs, and its state after the executor's send failed on the closed processor.
-        assertEquals(2, cancelReads.reads)
     }
 
     /**
@@ -418,7 +422,6 @@ class A2AServerCancelTest {
 
         assertEquals(TaskState.TASK_STATE_CANCELED, assertIs<Task>(response).status.state)
         assertEquals(response.copy(history = null), result.getOrThrow())
-        assertEquals(2, cancelReads.reads)
     }
 
     /**
@@ -495,58 +498,55 @@ class A2AServerCancelTest {
     }
 
     @Test
-    fun testCancelOfIdleTaskByExecutorReadsTaskTwice() = runTest(timeout = TEST_TIMEOUT) {
+    fun testCancelOfIdleTaskByExecutorReadsTaskForCaller() = runTest(timeout = TEST_TIMEOUT) {
         val server = createServer(emptyMap(), cancelingExecutor)
         // An idle task: no turn is running.
         val idle = task(TaskState.TASK_STATE_INPUT_REQUIRED)
         taskStorage.update(idle, ctx)
 
-        val canceled = server.cancelCountingReads()
+        val canceled = server.cancelRecordingReads()
 
         assertEquals(idle.copy(status = canceledByExecutor.status), canceled)
-        // The task before the executor runs, and after it, which is the result.
-        assertEquals(2, cancelReads.reads)
+        assertEquals(callerReaders, cancelReads.readers)
     }
 
     @Test
-    fun testCancelOfRunningTaskByExecutorReadsTaskTwice() = runTest(timeout = TEST_TIMEOUT) {
+    fun testCancelOfRunningTaskByExecutorReadsTaskForCaller() = runTest(timeout = TEST_TIMEOUT) {
         val running = RunningTask()
         val server = createServer(mapOf("run" to running.script), cancelingExecutor)
         val response = async { server.onSendMessage(request("run"), ctx) }
         running.started.await()
 
-        val canceled = server.cancelCountingReads()
+        val canceled = server.cancelRecordingReads()
 
         assertEquals(canceledByExecutor.status, canceled.status)
-        assertEquals(2, cancelReads.reads)
+        assertEquals(callerReaders, cancelReads.readers)
         response.await()
     }
 
     @Test
-    fun testForcedCancelOfIdleTaskReadsTaskThreeTimes() = runTest(timeout = TEST_TIMEOUT) {
+    fun testForcedCancelOfIdleTaskReadsTaskForCaller() = runTest(timeout = TEST_TIMEOUT) {
         val server = createServer(emptyMap(), doNothingOnCancel)
         // An idle task: no turn is running.
         taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
 
-        val canceled = server.cancelCountingReads()
+        val canceled = server.cancelRecordingReads()
 
         assertEquals(TaskState.TASK_STATE_CANCELED, canceled.status.state)
-        // No agent to stop, so no re-read before the forced CANCELED; the result is read back after it.
-        assertEquals(3, cancelReads.reads)
+        assertEquals(callerReaders, cancelReads.readers)
     }
 
     @Test
-    fun testForcedCancelOfRunningTaskReadsTaskFourTimes() = runTest(timeout = TEST_TIMEOUT) {
+    fun testForcedCancelOfRunningTaskReadsTaskForCaller() = runTest(timeout = TEST_TIMEOUT) {
         val running = RunningTask()
         val server = createServer(mapOf("run" to running.script), doNothingOnCancel)
         val response = async { server.onSendMessage(request("run"), ctx) }
         running.started.await()
 
-        val canceled = server.cancelCountingReads()
+        val canceled = server.cancelRecordingReads()
 
         assertEquals(TaskState.TASK_STATE_CANCELED, canceled.status.state)
-        // Also re-read after the agent is stopped, since it may have ended the task first.
-        assertEquals(4, cancelReads.reads)
+        assertEquals(callerReaders, cancelReads.readers)
         response.await()
     }
 

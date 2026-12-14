@@ -8,12 +8,14 @@ import ai.koog.a2a.exceptions.A2ATaskNotFoundException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
 import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
+import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.GetTaskPushNotificationConfigRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.SendMessageConfiguration
+import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
@@ -31,16 +33,20 @@ import ai.koog.a2a.server.turn.IdGenerator
 import ai.koog.a2a.server.turn.UuidIdGenerator
 import ai.koog.a2a.transport.ServerCallContext
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The id of the task created by a turn of the agent, see [NewTaskIdGenerator].
@@ -307,6 +313,10 @@ class A2AServerPushNotificationsTest {
      */
     private val inputRequiredTask = submittedTask.copy(status = inputRequired("ask").status)
 
+    private val working = statusUpdate(TaskState.TASK_STATE_WORKING, taskId = NEW_TASK_ID)
+
+    private val completed = statusUpdate(TaskState.TASK_STATE_COMPLETED, taskId = NEW_TASK_ID)
+
     private val scripts = mapOf(
         // Creates the task and leaves it waiting for input.
         "ask" to AgentScript { _, processor ->
@@ -320,6 +330,16 @@ class A2AServerPushNotificationsTest {
         // A Message instead of a task; rejected in a follow-up.
         "reply" to AgentScript { _, processor ->
             processor.sendMessage(agentMessage("reply", taskId = null))
+        },
+        // A follow-up that sends a Task for the existing task, which is ignored, then reports progress.
+        "ignoredTask" to AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING, taskId = NEW_TASK_ID))
+            processor.sendTaskEvent(working)
+        },
+        // A follow-up that works and completes the task.
+        "complete" to AgentScript { _, processor ->
+            processor.sendTaskEvent(working)
+            processor.sendTaskEvent(completed)
         },
         "crash" to AgentScript { _, _ ->
             error("Agent failed")
@@ -478,6 +498,53 @@ class A2AServerPushNotificationsTest {
         assertEquals(listOf(listOf(webhook.copy(taskId = NEW_TASK_ID, id = NEW_TASK_ID))), configsAtAgentStart)
         assertEquals(emptyList(), pushStorage.getAll(NEW_TASK_ID))
         assertEquals(emptyList(), pushSender.started)
+    }
+
+    @Test
+    fun testIgnoredTaskOfExistingTaskIsNotPushed() = runTest(timeout = TEST_TIMEOUT) {
+        val server = createTurnServer()
+        server.onSendMessage(sendRequest("ask", pushConfig = webhook), ctx)
+        runCurrent()
+
+        server.onSendMessage(sendRequest("ignoredTask", taskId = NEW_TASK_ID), ctx)
+        runCurrent()
+
+        // Neither the ignored Task nor the user message added to the history is pushed.
+        assertEquals(
+            pushes(NEW_TASK_ID, listOf(submittedTask, inputRequired("ask"), working)),
+            pushSender.sent,
+        )
+    }
+
+    @Test
+    fun testBlockedPushSenderDoesNotBlockAgentStreamsOrTurnEnd() = runTest(timeout = TEST_TIMEOUT) {
+        val server = createTurnServer()
+        server.onSendMessage(sendRequest("ask", pushConfig = webhook), ctx)
+        runCurrent()
+        pushSender.block(NEW_TASK_ID)
+        val received = mutableListOf<Event>()
+        val subscriber = launch {
+            server.onSubscribeToTask(SubscribeToTaskRequest(NEW_TASK_ID), ctx).collect { received += it }
+        }
+        runCurrent()
+
+        val response = withTimeout(5.seconds) {
+            server.onSendMessage(sendRequest("complete", taskId = NEW_TASK_ID), ctx).also { subscriber.join() }
+        }
+        runCurrent()
+
+        assertEquals(TaskState.TASK_STATE_COMPLETED, assertIs<Task>(response).status.state)
+        assertEquals(listOf<Event>(inputRequiredTask, working, completed), received)
+        // The first push of the follow-up is stuck in the sender, and the next waits for it.
+        assertEquals(pushes(NEW_TASK_ID, listOf(submittedTask, inputRequired("ask"), working)), pushSender.started)
+
+        pushSender.unblock(NEW_TASK_ID)
+        runCurrent()
+
+        assertEquals(
+            pushes(NEW_TASK_ID, listOf(submittedTask, inputRequired("ask"), working, completed)),
+            pushSender.sent,
+        )
     }
 
     @Test

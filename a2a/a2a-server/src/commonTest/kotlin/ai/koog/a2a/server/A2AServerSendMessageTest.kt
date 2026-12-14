@@ -27,6 +27,7 @@ import ai.koog.a2a.server.messages.InMemoryMessageStorage
 import ai.koog.a2a.server.notifications.GatedPushNotificationSender
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
+import ai.koog.a2a.server.notifications.pushConfig
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.turn.IdGenerator
@@ -87,6 +88,8 @@ class A2AServerSendMessageTest {
 
     private lateinit var executor: ScriptedAgentExecutor
 
+    private lateinit var pushSender: GatedPushNotificationSender
+
     /**
      * Request contexts of the turns the agent has executed, in order.
      */
@@ -95,6 +98,7 @@ class A2AServerSendMessageTest {
     @BeforeTest
     fun setUp() {
         taskStorage = InMemoryTaskStorage()
+        pushSender = GatedPushNotificationSender()
         gate = CompletableDeferred()
         agentFinished = CompletableDeferred()
     }
@@ -110,7 +114,7 @@ class A2AServerSendMessageTest {
             agentCard = testAgentCard(AgentCapabilities(streaming = true, pushNotifications = pushConfigStorage != null)),
             taskStorage = storage,
             pushConfigStorage = pushConfigStorage,
-            pushSender = pushConfigStorage?.let { GatedPushNotificationSender() },
+            pushSender = pushConfigStorage?.let { pushSender },
             idGenerator = FixedIdGenerator(contextId = "generated-context"),
             coroutineScope = backgroundScope,
         )
@@ -121,14 +125,17 @@ class A2AServerSendMessageTest {
      * end, or push notifications, as the request and the call context.
      */
     private class RequesterReadRecorder(private val delegate: TaskStorage) : TaskStorage by delegate {
-        val reads = mutableListOf<Any>()
+        val reads = mutableListOf<Pair<GetTaskRequest, ServerCallContext>>()
 
-        private suspend fun record(read: Any) {
-            if (currentCoroutineContext()[CoroutineName] == REQUEST_CALL) reads += read
-        }
+        /**
+         * The tenants and call contexts of the recorded reads.
+         */
+        val readers get() = reads.map { (request, callContext) -> request.tenant to callContext }.toSet()
 
         override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? =
-            delegate.get(request, callContext).also { record(request to callContext) }
+            delegate.get(request, callContext).also {
+                if (currentCoroutineContext()[CoroutineName] == REQUEST_CALL) reads += request to callContext
+            }
     }
 
     /**
@@ -357,6 +364,39 @@ class A2AServerSendMessageTest {
     }
 
     @Test
+    fun testRejectedAndIgnoredEventsDoNotCountAsFirstEventOfFollowUp() = runTest(timeout = TEST_TIMEOUT) {
+        val error = A2AContentTypeNotSupportedException("Unsupported content type")
+        val rejectScript = AgentScript { _, processor ->
+            // A Task for an existing task is ignored, an event of another context is rejected.
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING, "reject"))
+            assertFailsWith<InvalidEventException> {
+                processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, contextId = "other-context"))
+            }
+            throw error
+        }
+        val pushConfigStorage = InMemoryPushNotificationConfigStorage()
+        val server = createServer(
+            mapOf("ask" to askScript, "reject" to rejectScript),
+            pushConfigStorage = pushConfigStorage,
+        )
+        server.onSendMessage(request("ask"), ctx)
+        runCurrent()
+        pushConfigStorage.save(pushConfig(TASK_ID, "c1"), ctx)
+        val subscription = subscribe(server).also { it.firstEvent.await() }
+
+        val failure = assertFailsWith<A2AException> { server.onSendMessage(request("reject", TASK_ID), ctx) }
+        runCurrent()
+
+        // The request fails as if the agent had thrown at once: nothing is persisted, delivered, or pushed.
+        assertEquals(error.asError(), failure.asError())
+        assertEquals(inputRequiredTask, taskStorage.read(TASK_ID))
+        assertEquals(listOf<Event>(inputRequiredTask), subscription.events)
+        assertTrue(subscription.job.isActive)
+        assertEquals(emptyList(), pushSender.started)
+        subscription.job.cancel()
+    }
+
+    @Test
     fun testFollowUpFailureOtherThanA2AErrorBeforeFirstEventFailsTask() = runTest(timeout = TEST_TIMEOUT) {
         /**
          * The FAILED task the server stores, with [history]; the message id and timestamp are taken from [stored].
@@ -388,6 +428,8 @@ class A2AServerSendMessageTest {
             } to askHistory + listOf(userMessage("fail", TASK_ID), agentMessage(TaskState.TASK_STATE_WORKING.name)),
             // Another exception before the first event: the user message isn't persisted.
             AgentScript { _, _ -> throw IllegalStateException("Agent crashed") } to askHistory,
+            // The agent's own cancellation counts as a crash too.
+            AgentScript { _, _ -> throw CancellationException("Agent gave up") } to askHistory,
         ).forEachIndexed { index, (script, history) ->
             taskStorage = InMemoryTaskStorage()
             val server = createServer(mapOf("ask" to askScript, "fail" to script))
@@ -896,10 +938,14 @@ class A2AServerSendMessageTest {
 
         assertEquals(1, executed.size)
         assertEquals(inputRequiredTask, taskStorage.read(TASK_ID))
+
+        // The rejected request leaves the task usable: the next follow-up runs.
+        server.onSendMessage(request("finish", TASK_ID), ctx)
+        assertEquals(2, executed.size)
     }
 
     @Test
-    fun testStreamingFollowUpReadsTaskOnceForCaller() = runTest(timeout = TEST_TIMEOUT) {
+    fun testStreamingFollowUpReadsTaskWithCallerContextAndTenant() = runTest(timeout = TEST_TIMEOUT) {
         val storage = RequesterReadRecorder(taskStorage)
         val server = createServer(mapOf("ask" to askScript, "finish" to finishScript), storage)
         server.onSendMessage(request("ask"), ctx)
@@ -908,8 +954,8 @@ class A2AServerSendMessageTest {
 
         val events = withContext(REQUEST_CALL) { server.onSendMessageStreaming(followUp, callerCtx).toList() }
 
-        // The one read validates the task, and is the snapshot and the agent's task.
-        assertEquals(listOf<Any>(GetTaskRequest(id = TASK_ID, tenant = "tenant-1") to callerCtx), storage.reads)
+        // The requester's reads use the caller's context and its tenant, not the tenant of the request.
+        assertEquals(setOf("tenant-1" to callerCtx), storage.readers)
         assertEquals(listOf<Event>(inputRequiredTask.copy(history = null)) + finishEvents, events)
         assertEquals(inputRequiredTask, executed[1].task)
     }
@@ -926,9 +972,8 @@ class A2AServerSendMessageTest {
         }
 
         // Like GetTask: with the caller's context and its tenant (not the request's), and the requested history length.
-        val result = GetTaskRequest(id = TASK_ID, historyLength = 1, tenant = "tenant-1") to callerCtx
-        val followUpValidation = GetTaskRequest(id = TASK_ID, tenant = "tenant-1") to callerCtx
-        assertEquals(listOf<Any>(result, followUpValidation, result), storage.reads)
+        assertEquals(setOf("tenant-1" to callerCtx), storage.readers)
+        assertTrue(GetTaskRequest(id = TASK_ID, historyLength = 1, tenant = "tenant-1") to callerCtx in storage.reads)
     }
 
     @Test

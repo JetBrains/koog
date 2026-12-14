@@ -1,10 +1,14 @@
 package ai.koog.a2a.server
 
+import ai.koog.a2a.exceptions.A2ATaskNotFoundException
 import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.Artifact
 import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.ListTasksRequest
 import ai.koog.a2a.model.SendMessageConfiguration
 import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.model.TaskState
@@ -15,13 +19,17 @@ import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.turn.RequestContext
 import ai.koog.a2a.server.turn.TurnEventProcessor
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 
 /**
  * Which call context the server passes to the task and push config storages, and the referenced tasks it loads for
@@ -44,6 +52,10 @@ class A2AServerStorageContextTest {
         processor.sendTaskEvent(task(TaskState.TASK_STATE_SUBMITTED))
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED, text = null))
     }
+
+    private var followUpRan = false
+
+    private val finishScript = AgentScript { _, _ -> followUpRan = true }
 
     private val failScript = AgentScript { _, processor ->
         processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, text = null))
@@ -72,6 +84,7 @@ class A2AServerStorageContextTest {
     fun setUp() {
         taskStorage = OwnerScopedTaskStorage()
         referencedTasks.clear()
+        followUpRan = false
     }
 
     private fun TestScope.createServer(
@@ -79,9 +92,9 @@ class A2AServerStorageContextTest {
         pushConfigStorage: PushNotificationConfigStorage? = null,
     ) = A2AServer(
         agentExecutor = Executor(
-            mapOf("reply" to replyScript, "ask" to askScript, "fail" to failScript)
+            mapOf("reply" to replyScript, "ask" to askScript, "fail" to failScript, "finish" to finishScript)
         ),
-        agentCard = testAgentCard(AgentCapabilities(pushNotifications = pushConfigStorage != null)),
+        agentCard = testAgentCard(AgentCapabilities(streaming = true, pushNotifications = pushConfigStorage != null)),
         taskStorage = taskStorage,
         pushConfigStorage = pushConfigStorage,
         pushSender = pushConfigStorage?.let { GatedPushNotificationSender() },
@@ -234,5 +247,31 @@ class A2AServerStorageContextTest {
             listOf(firstTurn, secondTurn, configCall).map { StorageCall("get $TASK_ID status", it) },
             taskStorage.calls.filter { it.operation.endsWith(" status") },
         )
+    }
+
+    private fun operation(call: suspend () -> Unit) = call
+
+    @Test
+    fun testTaskOfAnotherOwnerIsInvisibleToEveryTaskOperation() = runTest(timeout = TEST_TIMEOUT) {
+        val alice = ownerContext("alice")
+        val bob = ownerContext("bob")
+        val server = createServer()
+        server.onSendMessage(request("ask"), alice)
+        val stored = assertNotNull(taskStorage.get(GetTaskRequest(TASK_ID), alice))
+
+        val operationsOfBob = mapOf(
+            "GetTask" to operation { server.onGetTask(GetTaskRequest(TASK_ID), bob) },
+            "CancelTask" to operation { server.onCancelTask(CancelTaskRequest(TASK_ID), bob) },
+            "SubscribeToTask" to operation { server.onSubscribeToTask(SubscribeToTaskRequest(TASK_ID), bob).toList() },
+            "SendMessage" to operation { server.onSendMessage(request("finish", TASK_ID), bob) },
+        )
+        operationsOfBob.forEach { (name, call) -> assertFailsWith<A2ATaskNotFoundException>(name) { call() } }
+
+        assertEquals(listOf(TASK_ID), server.onListTasks(ListTasksRequest(), alice).tasks.map { it.id })
+        assertEquals(emptyList(), server.onListTasks(ListTasksRequest(), bob).tasks)
+        assertFalse(followUpRan, "The agent must not run for another owner's task")
+        // The cancellation never reached the executor either.
+        assertEquals(emptyList(), referencedTasks)
+        assertEquals(stored, taskStorage.get(GetTaskRequest(TASK_ID), alice))
     }
 }
