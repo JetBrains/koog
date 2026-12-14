@@ -6,12 +6,11 @@ import ai.koog.a2a.model.Part
 import ai.koog.a2a.model.SecurityScheme
 import ai.koog.a2a.model.TextPart
 import io.kotest.assertions.json.shouldEqualJson
-import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SerializersTest {
-    private val json = Json { encodeDefaults = false }
+    private val json = A2AJson
 
     @Test
     fun testPropertyPresencePolymorphicSerializer() {

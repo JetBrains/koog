@@ -6,6 +6,7 @@ import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.A2AInvalidParamsException
 import ai.koog.a2a.exceptions.A2AMethodNotFoundException
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.exceptions.BadRequest
 import ai.koog.a2a.exceptions.ErrorInfo
 import ai.koog.a2a.exceptions.GenericErrorData
 import ai.koog.a2a.model.AgentCapabilities
@@ -33,6 +34,7 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.model.TransportProtocol
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.A2AMethod
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.ClientTransport
@@ -42,7 +44,6 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcErrorResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
@@ -91,7 +92,7 @@ class JsonRpcClientTransportTest {
         override fun close() = Unit
 
         fun decodeResponse(responseJson: String): Task =
-            toResponse(JSONRPCJson.decodeFromString<JsonRpcResponse>(responseJson), Task.serializer())
+            toResponse(A2AJson.decodeFromString<JsonRpcResponse>(responseJson), Task.serializer())
     }
 
     private val transport = TestJsonRpcClientTransport()
@@ -180,7 +181,7 @@ class JsonRpcClientTransportTest {
         val expectedDetails = listOf(
             ErrorInfo(reason = "TASK_NOT_FOUND", metadata = mapOf("taskId" to "task-1")),
             GenericErrorData(
-                raw = JSONRPCJson.parseToJsonElement("""{"@type": "type.example.com/Custom", "value": 1}""").jsonObject,
+                raw = A2AJson.parseToJsonElement("""{"@type": "type.example.com/Custom", "value": 1}""").jsonObject,
                 type = "type.example.com/Custom",
             ),
         )
@@ -211,11 +212,39 @@ class JsonRpcClientTransportTest {
 
         val exception = assertA2AError<A2ATaskNotFoundException>(responseJson)
 
-        val rawEntry = JSONRPCJson.parseToJsonElement(responseJson)
+        val rawEntry = A2AJson.parseToJsonElement(responseJson)
             .jsonObject.getValue("error")
             .jsonObject.getValue("data")
             .jsonArray.single() as JsonObject
         assertEquals(listOf(GenericErrorData(raw = rawEntry, type = ErrorInfo.TYPE)), exception.details)
+    }
+
+    @Test
+    fun testSnakeCaseErrorDataIsDecoded() {
+        //language=JSON
+        val responseJson = """
+            {
+              "jsonrpc": "2.0",
+              "id": "1",
+              "error": {
+                "code": -32602,
+                "message": "Invalid params",
+                "data": [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.BadRequest",
+                    "field_violations": [{"field": "message", "description": "Required", "reason": "MISSING"}]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val exception = assertA2AError<A2AInvalidParamsException>(responseJson)
+
+        val expectedDetails = listOf(
+            BadRequest(listOf(BadRequest.FieldViolation(field = "message", description = "Required", reason = "MISSING")))
+        )
+        assertEquals(expectedDetails, exception.details)
     }
 
     @Test
@@ -314,7 +343,7 @@ class JsonRpcClientTransportTest {
         )
     }
 
-    private val json = JSONRPCJson
+    private val json = A2AJson
 
     private fun messageResponse(id: String, text: String) = Message(
         messageId = id,

@@ -1,8 +1,8 @@
 package ai.koog.a2a.model
 
+import ai.koog.a2a.serialization.A2AJson
 import io.kotest.assertions.json.shouldEqualJson
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -13,10 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class PartsSerializationTest {
-    private val json = Json {
-        encodeDefaults = false
-        ignoreUnknownKeys = true
-    }
+    private val json = A2AJson
 
     @Test
     fun testFileUrlPartSerialization() {

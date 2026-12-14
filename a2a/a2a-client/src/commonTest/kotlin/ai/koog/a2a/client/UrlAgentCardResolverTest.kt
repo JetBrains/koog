@@ -5,6 +5,7 @@ import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.TransportProtocol
+import ai.koog.a2a.serialization.A2AJson
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineConfig
@@ -22,7 +23,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.InternalAPI
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
@@ -84,9 +85,52 @@ class UrlAgentCardResolverTest {
         capabilities = AgentCapabilities(),
     )
 
+    private fun resolverReturning(body: String) = UrlAgentCardResolver(
+        baseUrl = "http://agent.example.com",
+        baseHttpClient = HttpClient(
+            MockEngine {
+                respond(body, headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+            }
+        ),
+    )
+
+    @Test
+    fun testSnakeCaseCardIsAccepted() = runTest {
+        //language=JSON
+        val snakeCaseCard = """
+            {
+              "name": "Test Agent",
+              "description": "A test agent",
+              "supported_interfaces": [
+                {"url": "http://agent.example.com/a2a", "protocol_binding": "JSONRPC", "protocol_version": "1.0"}
+              ],
+              "version": "1.0.0",
+              "default_input_modes": ["text/plain"],
+              "default_output_modes": ["text/plain"],
+              "skills": [],
+              "capabilities": {}
+            }
+        """
+
+        assertEquals(card, resolverReturning(snakeCaseCard).resolve())
+    }
+
+    @Test
+    fun testCardWithKeyInBothSpellingsIsRejected() = runTest {
+        val cardWithBothSpellings = JsonObject(
+            A2AJson.encodeToJsonElement(card).jsonObject + ("default_input_modes" to JsonPrimitive("text/html"))
+        )
+
+        val e = assertFailsWith<A2AClientException> {
+            resolverReturning(cardWithBothSpellings.toString()).resolve()
+        }
+
+        assertIs<SerializationException>(e.cause)
+    }
+
     @Test
     fun testBorrowedHttpClientAndItsEngineStayOpen() = runTest {
-        val cardWithUnknownKey = JsonObject(Json.encodeToJsonElement(card).jsonObject + ("unknownKey" to JsonPrimitive(1)))
+        val cardWithUnknownKey = JsonObject(A2AJson.encodeToJsonElement(card).jsonObject + ("unknownKey" to JsonPrimitive(1)))
         val engine = CloseTrackingEngine(
             MockEngine {
                 respond(

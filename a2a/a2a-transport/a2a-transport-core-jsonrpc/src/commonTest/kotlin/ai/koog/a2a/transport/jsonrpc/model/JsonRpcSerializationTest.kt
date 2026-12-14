@@ -1,7 +1,7 @@
 package ai.koog.a2a.transport.jsonrpc.model
 
 import ai.koog.a2a.model.ListTasksResponse
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
+import ai.koog.a2a.serialization.A2AJson
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,10 +12,10 @@ class JsonRpcSerializationTest {
         val requestId = RequestId.StringId("test-id")
         val requestIdJson = """"test-id""""
 
-        val serialized = JSONRPCJson.encodeToString<RequestId>(requestId)
+        val serialized = A2AJson.encodeToString<RequestId>(requestId)
         assertEquals(requestIdJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<RequestId>(requestIdJson)
+        val deserialized = A2AJson.decodeFromString<RequestId>(requestIdJson)
         assertEquals(requestId, deserialized)
     }
 
@@ -24,10 +24,10 @@ class JsonRpcSerializationTest {
         val requestId = RequestId.NumberId(123L)
         val requestIdJson = """123"""
 
-        val serialized = JSONRPCJson.encodeToString<RequestId>(requestId)
+        val serialized = A2AJson.encodeToString<RequestId>(requestId)
         assertEquals(requestIdJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<RequestId>(requestIdJson)
+        val deserialized = A2AJson.decodeFromString<RequestId>(requestIdJson)
         assertEquals(requestId, deserialized)
     }
 
@@ -37,10 +37,10 @@ class JsonRpcSerializationTest {
         //language=JSON
         val errorJson = """{"code":-32700,"message":"Parse error","data":"some data"}"""
 
-        val serialized = JSONRPCJson.encodeToString(error)
+        val serialized = A2AJson.encodeToString(error)
         assertEquals(errorJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcError>(errorJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcError>(errorJson)
         assertEquals(error, deserialized)
     }
 
@@ -55,10 +55,10 @@ class JsonRpcSerializationTest {
         //language=JSON
         val requestJson = """{"id":42,"method":"add","jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(request)
+        val serialized = A2AJson.encodeToString(request)
         assertEquals(requestJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(requestJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(requestJson)
         assertEquals(request, deserialized)
     }
 
@@ -73,10 +73,10 @@ class JsonRpcSerializationTest {
         //language=JSON
         val notificationJson = """{"method":"update","params":"notification-params","jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(request)
+        val serialized = A2AJson.encodeToString(request)
         assertEquals(notificationJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(notificationJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(notificationJson)
         assertEquals(request, deserialized)
     }
 
@@ -90,10 +90,10 @@ class JsonRpcSerializationTest {
         //language=JSON
         val notificationWithoutParamsJson = """{"method":"notify","jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(request)
+        val serialized = A2AJson.encodeToString(request)
         assertEquals(notificationWithoutParamsJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(notificationWithoutParamsJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(notificationWithoutParamsJson)
         assertEquals(request, deserialized)
     }
 
@@ -108,10 +108,10 @@ class JsonRpcSerializationTest {
         //language=JSON
         val successResponseJson = """{"id":99,"result":100,"jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(response)
+        val serialized = A2AJson.encodeToString(response)
         assertEquals(successResponseJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(successResponseJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(successResponseJson)
         assertEquals(response, deserialized)
     }
 
@@ -126,10 +126,10 @@ class JsonRpcSerializationTest {
         //language=JSON
         val errorResponseJson = """{"id":123,"error":{"code":-32602,"message":"Invalid params"},"jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(response)
+        val serialized = A2AJson.encodeToString(response)
         assertEquals(errorResponseJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(errorResponseJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(errorResponseJson)
         assertEquals(response, deserialized)
     }
 
@@ -145,17 +145,17 @@ class JsonRpcSerializationTest {
         //language=JSON
         val errorResponseNullIdJson = """{"id":null,"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(response)
+        val serialized = A2AJson.encodeToString(response)
         assertEquals(errorResponseNullIdJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JsonRpcMessage>(errorResponseNullIdJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(errorResponseNullIdJson)
         assertEquals(response, deserialized)
 
         // Be lenient and accept a missing id too
         //language=JSON
         val errorResponseMissingIdJson = """{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"""
 
-        assertEquals(response, JSONRPCJson.decodeFromString<JsonRpcMessage>(errorResponseMissingIdJson))
+        assertEquals(response, A2AJson.decodeFromString<JsonRpcMessage>(errorResponseMissingIdJson))
     }
 
     @Test
@@ -165,7 +165,7 @@ class JsonRpcSerializationTest {
         //language=JSON
         val responseJson = """{"tasks":[],"nextPageToken":"","pageSize":50,"totalSize":0}"""
 
-        assertEquals(responseJson, JSONRPCJson.encodeToString(response))
-        assertEquals(response, JSONRPCJson.decodeFromString<ListTasksResponse>(responseJson))
+        assertEquals(responseJson, A2AJson.encodeToString(response))
+        assertEquals(response, A2AJson.decodeFromString<ListTasksResponse>(responseJson))
     }
 }

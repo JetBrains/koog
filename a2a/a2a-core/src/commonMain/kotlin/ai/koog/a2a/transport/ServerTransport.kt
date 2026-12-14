@@ -15,11 +15,14 @@ import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.ListTasksRequest
 import ai.koog.a2a.model.ListTasksResponse
+import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.ResponseEvent
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
+import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.validation.normalizeVersion
 import kotlinx.coroutines.flow.Flow
 
@@ -45,6 +48,26 @@ public interface ServerTransport {
 /**
  * Handler responsible for processing parsed A2A requests, implementing
  * [A2A protocol methods](https://a2a-protocol.org/v1.0.1/specification/#31-core-operations).
+ *
+ * ### Streaming
+ *
+ * The streaming methods, [onSendMessageStreaming] and [onSubscribeToTask], return a [Flow] of events that the
+ * transport sends to the client. Implementations must follow these rules:
+ * - The flow is cold: calling the method starts no work, and the transport collects the flow once.
+ * - Errors of the request are thrown from the call or fail the flow before its first element. The transport waits for
+ *   the first element before it responds, so such an error becomes a plain error response rather than a stream.
+ * - The first element is either a [Message], after which the flow completes, or a [Task]: the new task, or, for a
+ *   follow-up and for SubscribeToTask, the stored task as it is right before the next event.
+ * - Every later element is a [TaskStatusUpdateEvent] or [TaskArtifactUpdateEvent] of that task; a [Task] is never
+ *   emitted twice.
+ * - The flow completes when the stream must close: after the [Message], at a terminal task state, or, for
+ *   SendStreamingMessage only, at an interrupted one (e.g. input required). The transport closes the stream then.
+ * - The flow must not be empty.
+ * - A failure after the first element is sent as the last event of the stream. Anything other than [A2AException]
+ *   becomes [A2AInternalErrorException].
+ * - The transport cancels the collection when the client disconnects. This must not cancel the task, which continues
+ *   independently of any stream.
+ * - Events are emitted in order, and the transport must not reorder them.
  */
 public interface RequestHandler {
     /**
@@ -70,7 +93,7 @@ public interface RequestHandler {
     /**
      * Handles [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message).
      *
-     * @throws A2AException If there is an error processing the request.
+     * Errors are reported as described in the streaming rules of [RequestHandler].
      */
     public fun onSendMessageStreaming(
         request: SendMessageRequest,
@@ -110,7 +133,7 @@ public interface RequestHandler {
     /**
      * Handles [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task).
      *
-     * @throws A2AException If there is an error processing the request.
+     * Errors are reported as described in the streaming rules of [RequestHandler].
      */
     public fun onSubscribeToTask(
         request: SubscribeToTaskRequest,

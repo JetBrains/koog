@@ -1,15 +1,13 @@
 package ai.koog.a2a.model
 
+import ai.koog.a2a.serialization.A2AJson
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class AgentCardSerializationTest {
     @Suppress("PrivatePropertyName")
-    private val TestJson = Json {
-        prettyPrint = true
-        encodeDefaults = false
-    }
+    private val TestJson = Json(from = A2AJson) { prettyPrint = true }
 
     @Test
     fun testMinimalAgentCardSerialization() {

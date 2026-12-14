@@ -1,10 +1,10 @@
 package ai.koog.a2a.transport.client.jsonrpc.http
 
+import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.jsonrpc.JsonRpcClientTransport
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
-import ai.koog.a2a.transport.jsonrpc.serialization.JSONRPCJson
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.defaultRequest
@@ -50,7 +50,7 @@ import org.jetbrains.annotations.VisibleForTesting
  * - SSE reconnection is disabled, and SSE comment and retry events are never surfaced;
  * - non-2xx responses always fail (`expectSuccess`);
  * - the base client's `ContentNegotiation` is not used: requests and responses are (de)serialized with
- *   [JSONRPCJson].
+ *   [A2AJson].
  *
  * `HttpRequestRetry` installed on [baseHttpClient] also applies, so it may resend the non-idempotent `SendMessage`
  * request.
@@ -112,10 +112,10 @@ public open class HttpJsonRpcClientTransport(
     }
 
     /*
-     * Requests and responses are (de)serialized manually with JSONRPCJson (TextContent body, bodyAsText() decode)
+     * Requests and responses are (de)serialized manually with A2AJson (TextContent body, bodyAsText() decode)
      * instead of Ktor ContentNegotiation. A caller-supplied baseHttpClient may already have its own ContentNegotiation,
      * which Ktor can neither remove nor override and matches first-wins, so the caller's JSON config could silently
-     * win over JSONRPCJson.
+     * win over A2AJson.
      */
     override suspend fun request(
         request: JsonRpcRequest,
@@ -126,7 +126,7 @@ public open class HttpJsonRpcClientTransport(
             accept(ContentType.Application.Json)
         }
 
-        return JSONRPCJson.decodeFromString<JsonRpcResponse>(response.bodyAsText())
+        return A2AJson.decodeFromString<JsonRpcResponse>(response.bodyAsText())
     }
 
     override fun requestStreaming(
@@ -158,7 +158,7 @@ public open class HttpJsonRpcClientTransport(
                 session.incoming.collect { event ->
                     // Events without data are not dispatched, as in the SSE processing model
                     val data = event.data?.takeIf { it.isNotEmpty() } ?: return@collect
-                    emit(JSONRPCJson.decodeFromString<JsonRpcResponse>(data))
+                    emit(A2AJson.decodeFromString<JsonRpcResponse>(data))
                 }
             } finally {
                 session.cancel()
@@ -175,7 +175,7 @@ public open class HttpJsonRpcClientTransport(
             }
         }
 
-        setBody(TextContent(JSONRPCJson.encodeToString(request), ContentType.Application.Json))
+        setBody(TextContent(A2AJson.encodeToString(request), ContentType.Application.Json))
     }
 
     /**
@@ -190,7 +190,7 @@ public open class HttpJsonRpcClientTransport(
         }
 
         return try {
-            JSONRPCJson.decodeFromString<JsonRpcResponse>(response.bodyAsText())
+            A2AJson.decodeFromString<JsonRpcResponse>(response.bodyAsText())
         } catch (e: SerializationException) {
             addSuppressed(e)
             null

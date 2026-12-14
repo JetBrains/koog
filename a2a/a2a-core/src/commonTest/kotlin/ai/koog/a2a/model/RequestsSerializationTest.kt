@@ -1,16 +1,13 @@
 package ai.koog.a2a.model
 
+import ai.koog.a2a.serialization.A2AJson
 import io.kotest.assertions.json.shouldEqualJson
-import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class RequestsSerializationTest {
-    private val json = Json {
-        encodeDefaults = false
-        ignoreUnknownKeys = true
-    }
+    private val json = A2AJson
 
     @Test
     fun testSendMessageRequestWithInlinePushConfigWithoutTaskId() {
