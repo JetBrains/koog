@@ -24,19 +24,11 @@ import kotlinx.coroutines.withContext
 /**
  * Sends a push notification for every persisted task event to every push notification config of its task.
  *
- * Each task with pending events has a router, which takes the events in enqueue order, reads the task's configs from
- * [configStorage] for each, and appends the event to the queue of every config. Each config with pending events has
- * its own worker, which sends them in order. So every config receives the events of its task in order, and a slow
- * config delays neither the other configs of its task nor other tasks.
- *
- * A config missing from the configs read for an event loses its pending events, but a send already running finishes.
- * Events queued for a config deleted after the task's last event are still sent, and a new config may get events
- * persisted before it was created. A config that falls behind is handled as [delivery] says.
- *
- * Exceptions from [sender] and from storage reads are logged and skipped, without retries. Queued events are dropped when
- * [scope] is cancelled.
- *
- * @param scope The scope the routers and the workers run in.
+ * Each task with pending events has a router, which reads the task's configs for each event in enqueue order and
+ * appends the event to every config's queue; each config with pending events has a worker that sends them in order, so
+ * a slow webhook delays neither the other configs of its task nor other tasks. Configs are read when the router reaches
+ * an event: a config missing then drops its pending events (one deleted after the task's last event still gets them),
+ * and a new one may get events persisted before it was created.
  */
 internal class PushNotificationDispatcher(
     private val scope: CoroutineScope,
@@ -103,9 +95,8 @@ internal class PushNotificationDispatcher(
     private val workers = MutableStateFlow(0)
 
     /**
-     * Queues [event] of the task [taskId], published with [callContext], starting a router if the task has none. Waits
-     * only for the leaf lock, and isn't interrupted by cancellation, so an event that has been persisted is never lost
-     * here.
+     * Queues [event] of [taskId], starting a router if the task has none. Waits only for the leaf lock and isn't
+     * cancellable, so a persisted event is never lost here.
      */
     suspend fun enqueue(taskId: String, event: TaskEvent, callContext: ServerCallContext): Unit =
         withContext(NonCancellable) {
@@ -133,8 +124,7 @@ internal class PushNotificationDispatcher(
     internal fun activeWorkers(): Int = workers.value
 
     /**
-     * Suspends until no router or worker runs: every queued event has been sent to every config (or failed). Events
-     * queued meanwhile are waited for as well, so this may not return while events keep coming.
+     * Suspends until no router or worker runs, also waiting for events queued meanwhile.
      */
     suspend fun awaitIdle() {
         workers.first { it == 0 }
@@ -266,8 +256,7 @@ internal class PushNotificationDispatcher(
     }
 
     /**
-     * Reads the task [taskId] with [callContext] to resync a config whose queue overflowed, or returns `null` if
-     * that fails.
+     * Reads the task to resync a config whose queue overflowed, or returns `null` if that fails.
      */
     private suspend fun currentTask(taskId: String, callContext: ServerCallContext): Task? {
         val task = try {

@@ -3,6 +3,11 @@ package ai.koog.a2a.server.notifications
 /**
  * How [ai.koog.a2a.server.A2AServer] queues push notifications for a webhook that falls behind.
  *
+ * Every [ai.koog.a2a.model.TaskEvent] persisted to a task is pushed to every push notification config of the task,
+ * including the status updates the server persists itself (e.g. when it marks a task failed or canceled).
+ * [ai.koog.a2a.model.Message] replies, [ai.koog.a2a.model.Task] events ignored for an existing task, and user messages
+ * the server adds to the task history are not pushed.
+ *
  * Push notifications are sent in the background: the agent and the streams of a task never wait for webhooks. Every
  * push notification config has its own queue, so a slow webhook doesn't delay the other configs of its task, and
  * every config receives the events of its task in storage order. What happens when a webhook falls behind is up to

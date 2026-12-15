@@ -43,89 +43,15 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
 
 /**
- * Per-task event stream: the single place where events of one task are persisted and broadcast.
+ * The per-task event stream: the single place where the events of one task are persisted and delivered to its turn
+ * view and task subscribers, each with its own queue ([StreamDeliveryConfig]).
  *
- * One instance exists per task while it has a running turn, an active [TurnEventProcessor] (e.g. during
- * cancellation), or a subscriber; [TurnManager] creates it lazily and drops it when none remain. The stream keeps no
- * task state: every read goes to [taskStorage], so a dropped stream can be recreated at any time.
+ * It keeps no task state, so [TurnManager] can drop and recreate it at any time, and no call context: every storage
+ * call uses the context passed to [publish] or [endTurn]. Closing the turn view under the stream lock after the turn's
+ * last event is the in-band end-of-turn marker; closing keeps the queued events, so they still come first.
  *
- * The stream is shared by every turn and caller of the task, so it has no call context of its own: every storage read
- * and write is made with the [ServerCallContext] passed to [publish] or [endTurn], that of the turn or the
- * cancellation it is made for.
- *
- * ### Locking
- *
- * Every operation but [unsubscribe] runs under [mutex] (the "stream lock"), which guards the storage write, the
- * fan-out, and the subscriber set together. As a result:
- * - all subscribers observe events in the order they were persisted;
- * - [subscribe] reads the snapshot and registers the subscriber atomically, so a subscriber neither misses nor
- *   duplicates an event that is persisted concurrently.
- *
- * ### Subscribers
- *
- * - Task subscribers (SubscribeToTask) receive every [TaskEvent] and end only at a terminal state.
- * - The turn view receives every [TaskEvent] plus the turn's [Message], and ends at a terminal state or when
- *   [endTurn] is called. Closing the view under the stream lock after the turn's last event is the in-band
- *   end-of-turn marker.
- *
- * Turns of a task don't overlap and each ends before the next one opens its view, so there is at most one turn view at
- * a time.
- *
- * ### Delivery
- *
- * Every subscriber has its own queue, sized and handled as its [StreamDeliveryConfig] says. The fan-out runs under the
- * stream lock and returns once the event is in every addressed queue, so it may wait for slow readers:
- * - queues with room take the event without suspending;
- * - a full [StreamDeliveryConfig.Suspend] queue is waited for, so its slow reader slows the publisher, the other
- *   subscribers, and any operation waiting for the stream lock ([subscribe], [openTurnView], [endTurn], other
- *   publishers);
- * - full [StreamDeliveryConfig.Evict] queues are waited for together, each at most its timeout, and those still full
- *   then are evicted: closed with [slowConsumerError] after their queued events, and removed.
- *
- * Closing keeps the queued events, so the in-band end-of-turn marker and the close at a terminal event still come
- * after every event before them.
- *
- * #### Leaving subscribers and cancelled publishers
- *
- * A subscriber whose consumer has gone away must cancel its channel (see [unsubscribe]); on shutdown, [TurnManager]
- * ends every subscriber with [Subscriber.endOnShutdown]. Neither needs the stream lock, so they work even while the
- * fan-out waits for that subscriber: the pending delivery fails and the fan-out drops the subscriber and goes on.
- *
- * The publisher's cancellation doesn't interrupt a [TaskEvent] once its write has started: it is stored, reported and
- * delivered to every subscriber, so no subscriber misses a stored event. A cancelled publisher therefore still waits
- * for a full [StreamDeliveryConfig.Suspend] queue, and for a full [StreamDeliveryConfig.Evict] queue up to its timeout.
- * A [Message] isn't stored, so its delivery stays cancellable.
- *
- * ### Terminal state and failed writes
- *
- * Once a terminal event is stored, [publish] rejects every [TaskEvent] with [TurnNotActiveException], so a terminal
- * state is final: e.g. a late CANCELED can't overwrite COMPLETED.
- *
- * A write that fails other than with [TaskOperationException] may still have been applied. Every subscriber is then
- * ended with [streamInterruptedError], since it may have missed the event, and the event isn't reported. After a
- * terminal event, the task is read again to learn whether it is terminal now.
- *
- * ### Push notifications
- *
- * Every persisted [TaskEvent] is passed to [onPersisted], with the publisher's call context, right after it is stored,
- * before the fan-out and still under the stream lock, so its calls follow the storage order. Storing and reporting an event isn't interrupted by the
- * publisher's cancellation, so every stored event is reported. User messages added to the history are not events and
- * aren't passed.
- *
- * ### History
- *
- * The stream adds user messages to [Task.history] (deduplicated by [Message.messageId], see [plusIfAbsent]), so
- * agents don't have to:
- * - for a new task, [publish] adds the turn's user message to the agent's initial [Task];
- * - for a follow-up, [publish] adds it lazily with [TaskStorage.appendHistory], right before applying the turn's first
- *   non-[Task] [TaskEvent]: the current [TaskStatus.message] is moved into the history, the user message is appended,
- *   and the status message is cleared. A turn with no such event doesn't persist the user message.
- *
- * A [Task] event for an existing task is ignored by [publish]: neither stored nor delivered.
- *
- * @param idGenerator Generates the id of the generic failure status message.
- * @param onPersisted Called with every persisted [TaskEvent] and its publisher's call context (e.g. to queue push
- * notifications), non-cancellable and under the stream lock, so it must return quickly.
+ * @param onPersisted Called with every stored [TaskEvent] and its publisher's call context, under the stream lock and
+ * non-cancellably, so its calls follow storage order; it must return quickly.
  */
 internal class TaskEventStream(
     val taskId: String,
@@ -138,17 +64,9 @@ internal class TaskEventStream(
     }
 
     /**
-     * A task subscriber or the turn view, reading the events delivered to it from [events].
-     *
-     * It is ended once, by whichever comes first:
-     * - the task stream ([close]: at a terminal event, at the end of the turn, or on eviction), which keeps the queued
-     *   events;
-     * - the shutdown ([endOnShutdown]).
-     *
-     * So a shutdown never drops the queued events of a subscriber that was ended before, e.g. a buffered terminal
-     * event. Its consumer may cancel [events] at any time.
-     *
-     * @property delivery How events are queued for it.
+     * A task subscriber or the turn view. Ended once, by the stream ([close], keeping the queued events) or by the
+     * shutdown ([endOnShutdown]), whichever comes first, so a shutdown never drops the queued events of a subscriber
+     * ended before, e.g. a buffered terminal event. Its consumer may cancel [events] at any time.
      */
     @OptIn(ExperimentalAtomicApi::class)
     internal class Subscriber(val delivery: StreamDeliveryConfig, val isTurnView: Boolean) {
@@ -187,11 +105,8 @@ internal class TaskEventStream(
         fun trySend(event: Event): ChannelResult<Unit> = channel.trySend(event)
 
         /**
-         * Suspends until the consumer accepts [event].
-         *
-         * @return Whether the event was delivered: `false` if the channel is closed or cancelled, i.e. nobody will ever
-         * receive from it.
-         * @throws CancellationException If the calling coroutine is cancelled.
+         * Suspends until the consumer accepts [event]. Returns `false` if nobody will ever receive it (the channel is
+         * closed or cancelled); throws [CancellationException] only if the caller is cancelled.
          */
         suspend fun deliver(event: Event): Boolean = try {
             channel.send(event)
@@ -209,29 +124,28 @@ internal class TaskEventStream(
     }
 
     /**
-     * The stream lock: guards [taskStorage] writes for this task, fan-out, and [subscribers].
+     * The stream lock: guards the storage writes of this task, the fan-out, and [subscribers] together, so every
+     * subscriber gets the events in storage order and [subscribe]'s snapshot and registration are atomic. Every
+     * operation but [unsubscribe] takes it.
      */
     private val mutex = Mutex()
 
     private val subscribers = mutableListOf<Subscriber>()
 
     /**
-     * Whether the task is known to be terminal, see "Terminal state and failed writes" above. Guarded by [mutex].
+     * Whether the task is known to be terminal: [publish] then rejects every [TaskEvent], so a terminal state is final
+     * (a late CANCELED can't overwrite COMPLETED). Guarded by [mutex].
      */
     private var isTerminated = false
 
     /**
-     * Held by [TurnManager] while a processor from [TurnManager.withTaskProcessor] is in use, a turn is starting, or a
-     * turn is finishing. Keeps a turn from finishing while another party (e.g. a cancellation handler) still publishes
-     * through its processor, and from starting while such a party decides on the task's state.
+     * The turn gate; [TurnManager] documents what it guards and the lock order.
      */
     val processorGate: Mutex = Mutex()
 
     /**
-     * Atomically reads the current task with [lookup] and registers a task subscriber.
+     * Atomically reads the current task with [lookup] and registers a task subscriber for every later event.
      *
-     * @param lookup Reads the current task from the storage; called under the stream lock.
-     * @return The snapshot and the subscriber receiving every subsequent event of the task.
      * @throws A2ATaskNotFoundException If [lookup] returns `null`.
      * @throws A2AUnsupportedOperationException If the task is in a terminal state.
      */
@@ -259,34 +173,21 @@ internal class TaskEventStream(
     }
 
     /**
-     * Stops the subscriber reading from [channel] by cancelling it without the stream lock, so it never waits for the
-     * fan-out and a suspended delivery to [channel] fails immediately. The subscriber is removed by the next fan-out,
-     * registration, or terminal event.
+     * Cancels [channel] without the stream lock: a fan-out waiting for this subscriber holds that lock, and the
+     * cancellation fails its delivery at once. The subscriber is removed by the next fan-out, registration, or terminal
+     * event.
      */
     fun unsubscribe(channel: ReceiveChannel<Event>) {
         channel.cancel()
     }
 
     /**
-     * Publishes [event]: a [TaskEvent] is persisted and delivered to all subscribers, a [Message] only to the turn
-     * view. A terminal [TaskEvent] closes all subscribers.
+     * Persists a [TaskEvent] and delivers it to every subscriber, or delivers a [Message] to the turn view only. A
+     * [Task] for an existing task is ignored; one for a new task gets [userMessage] in its history; any other
+     * [TaskEvent] is preceded by appending [followUpMessage] with [TaskStorage.appendHistory].
      *
-     * - A [Task] for an existing task is ignored.
-     * - A [Task] for a new task is persisted with [userMessage] added to its history, unless it has it already.
-     * - Any other [TaskEvent] is preceded, if [followUpMessage] is set, by persisting [followUpMessage] into the stored
-     *   task, see "History" above.
-     *
-     * Returns once the event is persisted and queued for every addressed subscriber, or that subscriber is evicted, see
-     * "Delivery" above.
-     *
-     * @param callContext The context of the turn or cancellation the event is published for, passed to every storage
-     * call.
-     * @param userMessage The message of the request that started the turn, if the task is created by this turn.
-     * @param followUpMessage The message of the request that started the turn, if it continues the task and hasn't
-     * been persisted yet.
-     * @return Whether the event was published: `false` if it was ignored.
-     * @throws TurnNotActiveException If [event] is a [TaskEvent] and the task is terminal, see "Terminal state and
-     * failed writes" above.
+     * @return `false` if the event was ignored.
+     * @throws TurnNotActiveException If [event] is a [TaskEvent] and the task is terminal.
      */
     suspend fun publish(
         event: Event,
@@ -337,11 +238,11 @@ internal class TaskEventStream(
     private suspend fun read(callContext: ServerCallContext): Task? = taskStorage.get(taskId, STATUS_ONLY, callContext)
 
     /**
-     * Stores [event], reports it to [onPersisted] and delivers it to every subscriber, which are closed after a
-     * terminal event. Must be called under the stream lock.
+     * Stores [event], reports it to [onPersisted], and delivers it to every subscriber, closing them after a terminal
+     * event. Must be called under the stream lock.
      *
-     * Not cancellable, see "Leaving subscribers and cancelled publishers" above: the storage may commit the write and
-     * still throw on return to a cancelled publisher, and a stored event must reach every subscriber and be reported.
+     * Not cancellable: the storage may commit the write and still throw to a cancelled publisher, and a stored event
+     * must reach every subscriber and be reported. A [Message] isn't stored, so its delivery stays cancellable.
      */
     private suspend fun persistAndDeliver(event: TaskEvent, callContext: ServerCallContext): Unit =
         withContext(NonCancellable) {
@@ -365,7 +266,8 @@ internal class TaskEventStream(
 
     /**
      * Handles a failed write of [event] that may have been applied anyway: ends every subscriber with
-     * [streamInterruptedError] and, for a terminal [event], reads the task to learn whether it is terminal now.
+     * [streamInterruptedError], since it may have missed the event, and, for a terminal [event], reads the task to
+     * learn whether it is terminal now.
      */
     private suspend fun interruptAll(event: TaskEvent, callContext: ServerCallContext) {
         subscribers.forEach { it.close(streamInterruptedError(taskId)) }
@@ -382,16 +284,10 @@ internal class TaskEventStream(
     }
 
     /**
-     * Ends the turn with [outcome]: closes the turn view after the last event of the turn.
-     *
-     * - [TurnOutcome.Failed]: if the task exists in a non-terminal state, marks it [TaskState.TASK_STATE_FAILED] and
-     *   delivers that update to all subscribers, which are then closed.
-     * - [TurnOutcome.Rejected]: the same, but the view is closed first, so the turn's requester doesn't receive that
-     *   update.
-     * - [TurnOutcome.Completed], [TurnOutcome.RequestError]: the task is left unchanged.
+     * Ends the turn: closes the turn view after its last event. For [TurnOutcome.Failed] and [TurnOutcome.Rejected],
+     * first marks a non-terminal task failed; for [TurnOutcome.Rejected], the view is closed before that update.
      *
      * @param contextId The turn's context id, used for the failure status update if the stored task has none.
-     * @param callContext The context of the turn, passed to every storage call.
      * @param failureMessage The status message of the failure update, with its task id, context id, and role replaced
      * by the task's and [Role.ROLE_AGENT]; `null` for the generic one, see [genericFailureMessage].
      */
@@ -452,8 +348,8 @@ internal class TaskEventStream(
     }
 
     /**
-     * Delivers [event] to the subscribers matching [filter], see "Delivery" above. Every subscriber gets at most this
-     * event in flight, so each one receives the events in publication order.
+     * Delivers [event] to the subscribers matching [filter], dropping those whose consumer has gone away. Every
+     * subscriber gets at most this event in flight, so each one receives the events in publication order.
      */
     private suspend fun fanOut(event: Event, filter: (Subscriber) -> Boolean) {
         val full = mutableListOf<Subscriber>()
@@ -536,8 +432,7 @@ internal fun slowConsumerError(taskId: String): A2AInternalErrorException = A2AI
 internal const val SLOW_CONSUMER_REASON = "SLOW_CONSUMER"
 
 /**
- * The error every subscriber of a task fails with after a write of the task failed in a way that may have applied it,
- * so the subscriber may have missed the event.
+ * The error every subscriber of a task fails with after a write of the task that may have been applied failed.
  */
 internal fun streamInterruptedError(taskId: String): A2AInternalErrorException = A2AInternalErrorException(
     message = "Stream closed because an event of the task could not be stored reliably; resubscribe with " +

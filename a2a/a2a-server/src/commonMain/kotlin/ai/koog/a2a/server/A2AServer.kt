@@ -382,8 +382,8 @@ public open class A2AServer(
      * Validates [request], starts its turn, and streams the turn's events, for both SendMessage operations. Each
      * collection sends the message again.
      *
-     * @param includeTaskSnapshot For a message to an existing task: whether to emit the task as stored right before the
-     * turn's first event ahead of it, so the stream begins with the task.
+     * @param includeTaskSnapshot Whether to emit [Turn.taskSnapshot] ahead of the turn's first event, so the stream of
+     * an existing task begins with the task.
      * @param viewDelivery [StreamDeliveryConfig.Suspend] for the in-process collector of [onSendMessage], which must
      * not be evicted.
      */
@@ -406,11 +406,6 @@ public open class A2AServer(
         // Read before the turn waits for its slot, so they hold up no other turn.
         val referencedTasks = if (loadReferencedTasks) readReferencedTasks(request, ctx) else null
 
-        /*
-         * Waits for the previous turn of the task, then validates the continued task, saves the inline config,
-         * registers the event view, and starts the agent, so no event is missed. The agent gets the continued task as
-         * read then.
-         */
         val turn = turnManager.startTurn(request, ctx, taskId, inlinePushConfig, viewDelivery) { turnRequest, task, eventProcessor ->
             val requestContext = RequestContext(
                 callContext = ctx,
@@ -432,10 +427,9 @@ public open class A2AServer(
     }
 
     /**
-     * Runs [block], which collects a turn view or a subscription of task [taskId], and replaces the
-     * [ServerShutdownException] it fails with on shutdown by the shutdown error.
-     *
-     * A collector that was cancelled itself (e.g. the client went away) stays cancelled.
+     * Runs [block], which collects a turn view or a subscription of [taskId], replacing the [ServerShutdownException]
+     * it fails with on shutdown by the shutdown error. A collector cancelled itself (the client went away) stays
+     * cancelled.
      */
     private suspend inline fun failOnShutdown(taskId: String, block: () -> Unit) {
         try {
@@ -487,7 +481,7 @@ public open class A2AServer(
 
             is TurnOutcome.Completed -> if (isFirstEvent) {
                 when {
-                    // The agent sent an invalid event, ignored the failure, and produced nothing else.
+                    // An event of the agent was rejected, it went on, and produced nothing else.
                     outcome.rejection != null -> throw A2AInvalidAgentResponseException("Agent sent an invalid event")
 
                     // Neither a Message nor a Task: there is nothing to respond with.
@@ -500,12 +494,8 @@ public open class A2AServer(
     }
 
     /**
-     * Resolves and validates the inline push notification config of [request] for [taskId], see [onSendMessage].
-     * [TurnManager.startTurn] saves it once the turn starts.
-     *
-     * @return The config to save, or `null` if there is none.
-     * @throws A2APushNotificationNotSupportedException If there is an inline config and push notifications are not
-     * supported, see [storageIfPushNotificationSupported].
+     * Resolves and validates the inline push notification config of [request] for [taskId], or returns `null` if there
+     * is none. [TurnManager.startTurn] saves it once the turn starts.
      */
     private suspend fun resolveInlinePushConfig(
         request: SendMessageRequest,
