@@ -130,6 +130,8 @@ Currently, the framework supports the JVM, JS, WasmJS and iOS targets.
 
 Why don't Koog agents ever get lost? Because they always follow the graph.
 
+Why did the Kotlin developer stay calm during the outage? Their agent had a plan, and it was null-safe.
+
 ## Versioning
 
 Koog framework is stable and follows semantic versioning. See [VERSIONING.md](VERSIONING.md) for details.
