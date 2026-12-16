@@ -130,6 +130,8 @@ Currently, the framework supports the JVM, JS, WasmJS and iOS targets.
 
 Why don't Koog agents ever get lost? Because they always follow the graph.
 
+Why did the Koog agent bring a map to the meeting? It heard there would be a lot of branching decisions.
+
 ## Versioning
 
 Koog framework is stable and follows semantic versioning. See [VERSIONING.md](VERSIONING.md) for details.
