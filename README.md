@@ -130,6 +130,8 @@ Currently, the framework supports the JVM, JS, WasmJS and iOS targets.
 
 Why don't Koog agents ever get lost? Because they always follow the graph.
 
+Why do Koog agents always pass their unit tests? They've got a mock answer for every question.
+
 ## Versioning
 
 Koog framework is stable and follows semantic versioning. See [VERSIONING.md](VERSIONING.md) for details.
