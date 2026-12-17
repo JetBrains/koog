@@ -11,7 +11,7 @@ The docs module is organized as follows:
 | **docs/**      | Contains Markdown files with user documentation.                                     |
 | **overrides/** | Contains custom overrides for the MkDocs theme.                                      |
 | **prompt/**    | Prompting guidelines with extensions for popular modules.                            |
-| **src/**       | Knit generated source code from documentation code snippets, should not be commited. |
+| **src/**       | Knit generated source code from documentation code snippets, should not be committed. |
 
 
 ## Local Development
