@@ -139,11 +139,6 @@ internal class TaskEventStream(
     private var isTerminated = false
 
     /**
-     * The turn gate; [TurnManager] documents what it guards and the lock order.
-     */
-    val processorGate: Mutex = Mutex()
-
-    /**
      * Atomically reads the current task with [lookup] and registers a task subscriber for every later event.
      *
      * @throws A2ATaskNotFoundException If [lookup] returns `null`.

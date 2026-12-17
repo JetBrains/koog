@@ -1,5 +1,6 @@
 package ai.koog.a2a.server.turn
 
+import ai.koog.a2a.exceptions.A2ATaskNotCancelableException
 import ai.koog.a2a.model.Event
 import ai.koog.a2a.model.GetTaskRequest
 import ai.koog.a2a.model.SendMessageRequest
@@ -159,14 +160,14 @@ class TurnManagerTest {
 
         // The client of the first follow-up goes away while it waits.
         cancelled.cancelAndJoin()
-        // Waiting pins nothing: only the running turn holds the task stream.
-        assertEquals(1, turnManager.activeStreams())
 
         release.complete(Unit)
         next.await().join()
 
         assertTrue(cancelled.isCancelled)
         assertEquals(listOf("follow-up 2"), started)
+        // The cancelled follow-up unpinned the task's entry, so nothing keeps it in memory.
+        assertEquals(0, turnManager.activeStreams())
     }
 
     @Test
@@ -221,31 +222,34 @@ class TurnManagerTest {
     }
 
     @Test
-    fun testWithTaskProcessorReadsTaskUnderGate() = runTest(timeout = TEST_TIMEOUT) {
+    fun testCancelTaskReadsTaskUnderGate() = runTest(timeout = TEST_TIMEOUT) {
         val turnManager = createManager()
         storeTask()
-        val working = task(TaskState.TASK_STATE_WORKING)
-        val releaseFirst = CompletableDeferred<Unit>()
+        val releaseGate = CompletableDeferred<Unit>()
+        var executorCalled = false
 
-        val first = launch {
-            turnManager.withTaskProcessor(GetTaskRequest(taskId), ctx) { _, _, _, _ ->
-                releaseFirst.await()
-                taskStorage.update(working, ctx)
+        // Holds the gate like a turn that completes the task as it ends.
+        val gateHolder = launch {
+            turnManager.withTurnGate(taskId) {
+                releaseGate.await()
+                taskStorage.update(task(TaskState.TASK_STATE_COMPLETED), ctx)
             }
         }
         runCurrent()
-        // Waits for the gate held by the first block, so it reads the task the first block left.
-        val second = async {
-            turnManager.withTaskProcessor(GetTaskRequest(taskId), ctx) { task, processor, _, _ ->
-                task to processor.contextId
+        val cancel = async {
+            assertFailsWith<A2ATaskNotCancelableException> {
+                turnManager.cancelTask(GetTaskRequest(taskId), ctx) { _, _, _ -> executorCalled = true }
             }
         }
         runCurrent()
+        assertEquals(false, cancel.isCompleted)
 
-        releaseFirst.complete(Unit)
-        first.join()
+        releaseGate.complete(Unit)
+        gateHolder.join()
 
-        assertEquals(working to contextId, second.await())
+        // It read the task as the gate's holder left it: completed, so it never called the executor.
+        cancel.await()
+        assertEquals(false, executorCalled)
     }
 
     @Test
@@ -272,20 +276,20 @@ class TurnManagerTest {
     fun testJoinReturnsOnlyAfterTurnTeardown() = runTest(timeout = TEST_TIMEOUT) {
         val turnManager = createManager()
         storeTask()
-        val blockEntered = CompletableDeferred<Unit>()
-        val releaseBlock = CompletableDeferred<Unit>()
+        val gateHeld = CompletableDeferred<Unit>()
+        val releaseGate = CompletableDeferred<Unit>()
 
-        // The agent completes only once the block below holds the turn gate.
-        val turn = turnManager.start(taskId, contextId) { blockEntered.await() }
+        // The agent completes only once the turn gate is held below.
+        val turn = turnManager.start(taskId, contextId) { gateHeld.await() }
         val events = drain(turn)
         // Holds the turn gate, so the turn can't end after its agent job has completed.
-        val block = launch {
-            turnManager.withTaskProcessor(GetTaskRequest(taskId), ctx) { _, _, _, _ ->
-                blockEntered.complete(Unit)
-                releaseBlock.await()
+        val gateHolder = launch {
+            turnManager.withTurnGate(taskId) {
+                gateHeld.complete(Unit)
+                releaseGate.await()
             }
         }
-        blockEntered.await()
+        gateHeld.await()
         val join = launch { turn.join() }
         runCurrent()
 
@@ -293,30 +297,18 @@ class TurnManagerTest {
         assertEquals(false, join.isCompleted)
         assertSame(turn, turnManager.getTurn(taskId))
 
-        releaseBlock.complete(Unit)
+        releaseGate.complete(Unit)
         join.join()
 
         assertNull(turnManager.getTurn(taskId))
         assertEquals(emptyList(), events.await())
-        block.join()
-    }
-
-    @Test
-    fun testServerPublishAfterWithTaskProcessorReturnsFails() = runTest(timeout = TEST_TIMEOUT) {
-        val turnManager = createManager()
-        val inputRequired = storeTask()
-
-        val leaked = turnManager.withTaskProcessor(GetTaskRequest(taskId), ctx) { _, _, _, publish -> publish }
-
-        assertFailsWith<IllegalStateException> {
-            leaked(statusUpdate(TaskState.TASK_STATE_CANCELED))
-        }
-        assertEquals(inputRequired, taskStorage.read(taskId))
+        gateHolder.join()
     }
 
     /**
-     * Makes the stream of [taskId] stuck: the stream lock is held by a fan-out waiting for a subscriber that doesn't
-     * consume. Returns the job of the stuck subscriber; cancelling it unblocks the fan-out.
+     * Makes the stream of [taskId] stuck: the turn gate is held, and the stream lock by a fan-out waiting for a
+     * subscriber that doesn't consume. Returns the job of the stuck subscriber; cancelling it unblocks the fan-out and
+     * then the gate, leaving the task working.
      */
     private fun TestScope.stickStream(turnManager: TurnManager, taskId: String, contextId: String): Job {
         val stuck = launch {
@@ -327,8 +319,8 @@ class TurnManagerTest {
         runCurrent()
 
         launch {
-            turnManager.withTaskProcessor(GetTaskRequest(taskId), ctx) { _, processor, _, _ ->
-                processor.sendTaskEvent(statusUpdate(TaskState.TASK_STATE_WORKING, taskId = taskId, contextId = contextId))
+            turnManager.withTurnGate(taskId) { stream ->
+                stream.publish(statusUpdate(TaskState.TASK_STATE_WORKING, taskId = taskId, contextId = contextId), ctx)
             }
         }
         runCurrent()

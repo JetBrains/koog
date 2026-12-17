@@ -18,6 +18,7 @@ kotlin {
                 api(libs.ktor.client.content.negotiation)
                 api(libs.ktor.serialization.kotlinx.json)
                 implementation(project(":agents:agents-utils"))
+                implementation(libs.jetbrains.annotations)
                 implementation(libs.oshai.kotlin.logging)
             }
         }

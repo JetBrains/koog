@@ -143,7 +143,7 @@ class TurnEventProcessorTest {
         val closed = TurnNotActiveException::class to "Turn event processor is closed, can't send events"
         val resumed = statusUpdate(TaskState.TASK_STATE_WORKING, "resumed")
         assertEquals(closed, assertFailsWith<TurnNotActiveException> { processor.sendTaskEvent(resumed) }.described())
-        // Publishing past the processor, as withTaskProcessor's publish does, is rejected by the stream itself.
+        // Publishing past the processor, as cancelTask's forced cancellation does, is rejected by the stream itself.
         val terminal = TurnNotActiveException::class to "Task '$taskId' is in a terminal state, can't publish events"
         val canceled = statusUpdate(TaskState.TASK_STATE_CANCELED)
         assertEquals(terminal, assertFailsWith<TurnNotActiveException> { stream.publish(canceled, ctx) }.described())
