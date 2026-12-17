@@ -29,7 +29,6 @@ import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.tasks.isTerminal
 import ai.koog.a2a.server.tasks.project
 import ai.koog.a2a.transport.ServerCallContext
-import ai.koog.agents.lock.KeyedMutex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -59,6 +58,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.annotations.VisibleForTesting
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -69,8 +69,8 @@ import kotlin.time.Duration
  * A turn ([Turn]) is one [ai.koog.a2a.server.agent.AgentExecutor.execute] call, started with [startTurn]; the turns of
  * a task never overlap and start in the order they began to wait. A per-task [TaskEventStream] persists every event of
  * the task and delivers it, in storage order, to the turn's view and every [subscribe] flow. It exists only while the
- * task has a turn, a [withTaskProcessor] block, or a subscriber, and is recreated from [TaskStorage] when needed, so
- * idle tasks hold no memory. The lock order is documented at the lock fields below.
+ * task has a turn (also one waiting to start), a [cancelTask] call, or a subscriber, and is recreated from
+ * [TaskStorage] when needed, so idle tasks hold no memory. The lock order is documented at the lock fields below.
  *
  * @param coroutineScope Agent, monitor, and push notification jobs run under a child [SupervisorJob] of its job, so a
  * failing agent cancels nothing else. [shutdown] cancels only that child; cancelling the scope counts as a shutdown.
@@ -93,8 +93,8 @@ internal class TurnManager(
 ) {
     /*
      * Design rule: methods take data, not caller callbacks run under this class's locks, which would carry hidden
-     * locking rules (calling back into the turn layer deadlocks). The only exceptions are the withTaskProcessor block
-     * and cancelTask's executorCancel, which run under the gate by design; the agent block and failureMessage run
+     * locking rules (calling back into the turn layer deadlocks). The only exceptions are cancelTask's executorCancel
+     * and the test-only withTurnGate block, which run under the gate by design; the agent block and failureMessage run
      * under no lock.
      */
 
@@ -147,45 +147,60 @@ internal class TurnManager(
         }
 
     /*
-     * Lock order; a lock is never acquired while holding a later one:
-     * 1. turnSlots: serializes the turns of a task, held from startTurn until the turn has ended. Only startTurn takes
-     *    it: a follow-up holding or waiting for it may wait for the very turn a withTaskProcessor block must end.
-     * 2. The task's TaskEventStream.processorGate: linearizes turn start, turn end, and withTaskProcessor blocks.
-     * 3. The processor's lock: serializes its sends; the agent takes it, then the stream lock, without the gate.
-     * 4. Either registryMutex (short, non-suspending bookkeeping) or the task's stream lock (storage write, fan-out,
-     *    subscribers), never both, so a task stalled under its stream lock blocks no other task.
-     * 5. Leaf locks: the push dispatcher's queue lock and turnSlots' internal lock.
-     * Storage I/O runs only under per-task locks (the gate, the stream lock), so slow storage delays only its task.
+     * Locks, in the order they are taken: a lock is never acquired while holding one that comes later in this list.
+     *
+     * 1. Turn slot (TaskEntry.turnSlot), per task: one turn at a time. startTurn takes it, and the turn keeps it until
+     *    it has ended, so a second SendMessage for the same task waits here, in arrival order, for the running turn.
+     *    cancelTask and subscribe never take it: a cancel must reach the running turn, not queue behind it.
+     * 2. Turn gate (TaskEntry.turnGate), per task: held while a turn starts and while it ends, and for the whole of
+     *    cancelTask. So a cancel either sees the running turn, which can't end until the cancel is done, or sees no
+     *    turn, and then no turn starts until the cancel is done; a turn waiting to start then finds the task canceled.
+     * 3. Processor lock (TurnEventProcessor), per processor: makes each send's check and publish one step. The agent
+     *    takes it without the gate; cancelTask takes it under the gate when the executor sends through a processor.
+     * 4. Either the registry lock (one for all tasks; short, never suspends) or the stream lock (per task: storage
+     *    write, delivery to every stream, subscriber set), never both, so a task stuck on a slow reader blocks no other
+     *    task.
+     * 5. The push queue lock (one for all tasks): queue bookkeeping only, taken under the stream lock.
+     *
+     * Storage I/O runs only under per-task locks (the gate and the stream lock), so slow storage delays only its task.
      */
 
     /**
-     * Unlocked when the turn has ended (by [monitorTurn]), or when it doesn't start. Fair, so waiting turns start in
-     * FIFO order.
+     * The in-memory state of one task, kept while a turn (also one waiting to start), a [cancelTask] call, or a
+     * subscriber uses it.
      */
-    private val turnSlots = KeyedMutex<String>()
-
-    private class StreamEntry(val stream: TaskEventStream) {
+    private class TaskEntry(val stream: TaskEventStream) {
         /**
-         * Number of turns, [withTaskProcessor] blocks, and subscribers using the stream.
+         * Held by a turn from [startTurn] until it has ended. Fair, so waiting turns start in FIFO order.
+         */
+        val turnSlot = Mutex()
+
+        /**
+         * Held while a turn starts, while it ends, and during [cancelTask].
+         */
+        val turnGate = Mutex()
+
+        /**
+         * Number of turns (also those waiting for [turnSlot]), [cancelTask] calls, and subscribers using the entry.
          */
         var holders: Int = 0
     }
 
     /**
-     * Guards [streams], [turns], [isDraining], and the admission check of [startTurn].
+     * Guards [entries], [turns], [isDraining], and the admission check of [startTurn].
      */
     private val registryMutex = Mutex()
-    private val streams = mutableMapOf<String, StreamEntry>()
+    private val entries = mutableMapOf<String, TaskEntry>()
 
     /**
      * Running turns by task id, added once the turn's view is registered and removed once it has ended, both under the
-     * task's gate.
+     * task's turn gate.
      */
     private val turns = mutableMapOf<String, Turn>()
 
     /**
      * Decides the [Turn.outcome] of one turn. Events are recorded under the processor's lock and read by the monitor
-     * under the gate, after the agent job and any [withTaskProcessor] block.
+     * under the gate, after the agent job and any [cancelTask] sending through the processor.
      */
     private class TurnOutcomeRecorder {
         val outcome = CompletableDeferred<TurnOutcome>()
@@ -211,7 +226,7 @@ internal class TurnManager(
 
         /**
          * Whether [complete] will return [TurnOutcome.Failed] or [TurnOutcome.Rejected] for [failure], checked before
-         * the gate. A `false` may be outdated: a withTaskProcessor block still publishing through the processor turns a
+         * the gate. A `false` may be outdated: a [cancelTask] still publishing through the processor turns a
          * [TurnOutcome.RequestError] into [TurnOutcome.Failed]. A `true` is final.
          */
         fun endsFailed(failure: Throwable): Boolean =
@@ -252,14 +267,15 @@ internal class TurnManager(
         val pushStorage = pushConfigStorage
         val savesInlinePushConfig = inlinePushConfig != null && pushStorage != null
 
-        // Held until the turn has ended (released by monitorTurn), or released right away if the turn doesn't start.
-        turnSlots.lock(taskId)
+        // Pinned while waiting for the slot, so every waiting turn waits for the same slot.
+        val entry = acquire(taskId)
+        val stream = entry.stream
         var admitted = false
         var started = false
 
         try {
-            // Pinned like the slot.
-            val stream = acquire(taskId)
+            // Held until the turn has ended (released by monitorTurn), or released at once if the turn doesn't start.
+            entry.turnSlot.lock()
             var view: ReceiveChannel<Event>? = null
             var shutdownHandle: DisposableHandle? = null
 
@@ -267,10 +283,10 @@ internal class TurnManager(
                 /*
                  * With the slot and the gate, nothing publishes to the task until this turn's agent does, so the task
                  * read here is the snapshot as of right before the turn's first event. The turn becomes visible only
-                 * after its view is registered, so a withTaskProcessor block either finds it with its view in place or
-                 * runs entirely before this read.
+                 * after its view is registered, so a cancelTask either finds it with its view in place or runs entirely
+                 * before this read.
                  */
-                return stream.processorGate.withLock {
+                return entry.turnGate.withLock {
                     val task = if (isFollowUp) getFollowUpTask(request, ctx, taskId) else null
                     val contextId = task?.contextId ?: message.contextId ?: idGenerator.generateContextId(message)
                     val turnRequest = request.copy(message = message.copy(taskId = taskId, contextId = contextId))
@@ -323,7 +339,7 @@ internal class TurnManager(
                                     outcomeRecorder,
                                     taskId,
                                     contextId,
-                                    stream,
+                                    entry,
                                     ctx,
                                     viewShutdownHandle,
                                     deletesPushConfigsIfTaskAbsent = savesInlinePushConfig && !isFollowUp,
@@ -333,7 +349,7 @@ internal class TurnManager(
                                 admittedTurns.update { it - 1 }
                             }
                         }
-                        // The monitor releases the stream and the slot, and ends the admission, from here on.
+                        // The monitor releases the slot and the entry, and ends the admission, from here on.
                         started = true
 
                         val turn = Turn(
@@ -361,13 +377,13 @@ internal class TurnManager(
                 view?.let(stream::unsubscribe)
                 throw e
             } finally {
-                if (!started) release(stream)
+                if (!started) {
+                    entry.turnSlot.unlock()
+                    if (admitted) admittedTurns.update { it - 1 }
+                }
             }
         } finally {
-            if (!started) {
-                turnSlots.unlock(taskId)
-                if (admitted) admittedTurns.update { it - 1 }
-            }
+            if (!started) release(entry)
         }
     }
 
@@ -418,11 +434,13 @@ internal class TurnManager(
         outcomeRecorder: TurnOutcomeRecorder,
         taskId: String,
         contextId: String,
-        stream: TaskEventStream,
+        entry: TaskEntry,
         ctx: ServerCallContext,
         viewShutdownHandle: DisposableHandle,
         deletesPushConfigsIfTaskAbsent: Boolean,
     ) {
+        val stream = entry.stream
+
         // Fails with a CancellationException if this monitor is cancelled, e.g. on server shutdown.
         val failure = try {
             agentJob.await()
@@ -446,12 +464,12 @@ internal class TurnManager(
             withContext(NonCancellable) {
                 try {
                     /*
-                     * The gate waits for any withTaskProcessor block still publishing through this processor. On
-                     * shutdown the agent may still be sending; its sends are rejected once the processor is closed.
-                     * The outcome is decided before the view can complete, and the turn is removed under the gate, so
-                     * a block never gets the closed processor of an ended turn.
+                     * The gate waits for any cancelTask still publishing through this processor. On shutdown the
+                     * agent may still be sending; its sends are rejected once the processor is closed. The outcome is
+                     * decided before the view can complete, and the turn is removed under the gate, so a cancelTask
+                     * never gets the closed processor of an ended turn.
                      */
-                    stream.processorGate.withLock {
+                    entry.turnGate.withLock {
                         processor.close()
 
                         try {
@@ -471,10 +489,10 @@ internal class TurnManager(
                          * stream. Accepted: a shut down server rejects requests, so a second stream is unlikely.
                          */
                         if (deletesPushConfigsIfTaskAbsent) deletePushConfigsIfTaskAbsent(taskId, ctx)
-                        release(stream)
                     } finally {
-                        // The next turn of the task may start from here on.
-                        turnSlots.unlock(taskId)
+                        // The next turn of the task may start from here on; it has pinned the entry while waiting.
+                        entry.turnSlot.unlock()
+                        release(entry)
                     }
                 }
             }
@@ -520,7 +538,8 @@ internal class TurnManager(
      * or repeated. A cold flow; [TaskEventStream.subscribe]'s errors are thrown before the first event.
      */
     fun subscribe(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> = flow {
-        val stream = acquire(request.id)
+        val entry = acquire(request.id)
+        val stream = entry.stream
 
         try {
             val (snapshot, subscriber) = stream.subscribe(streamDelivery) {
@@ -545,85 +564,74 @@ internal class TurnManager(
                 stream.unsubscribe(channel)
             }
         } finally {
-            release(stream)
+            release(entry)
         }
     }
 
     /**
-     * Runs [block] under the task's gate with the task [lookup] reads and the running turn's processor and agent job,
-     * or a new processor (closed when [block] returns) and `null`. No turn starts or ends while [block] runs, so it may
-     * cancel and join the agent job but must not wait for a turn to end or start.
-     *
-     * `publish` persists a [TaskEvent] of the server straight to the task stream with [ctx], bypassing the processor:
-     * no turn validation, and the running turn's pending user message isn't persisted.
-     *
-     * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller).
-     */
-    suspend fun <T> withTaskProcessor(
-        lookup: GetTaskRequest,
-        ctx: ServerCallContext,
-        block: suspend (
-            task: Task,
-            processor: TurnEventProcessor,
-            agentJob: Deferred<Unit>?,
-            publish: suspend (TaskEvent) -> Unit,
-        ) -> T,
-    ): T {
-        val taskId = lookup.id
-        val stream = acquire(taskId)
-
-        try {
-            return stream.processorGate.withLock {
-                val task = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
-                val turn = registryMutex.withLock { turns[taskId] }
-
-                val processor = turn?.eventProcessor ?: TurnEventProcessor(
-                    contextId = task.contextId.orEmpty(),
-                    taskId = taskId,
-                    stream = stream,
-                    callContext = ctx,
-                    // The task exists: a Message is rejected like in any turn of an existing task.
-                    taskExists = true,
-                )
-
-                var isBlockRunning = true
-                val publish: suspend (TaskEvent) -> Unit = { event ->
-                    check(isBlockRunning) { "Can't publish after the withTaskProcessor block has returned" }
-                    require(event.taskId == taskId) { "Event of task '${event.taskId}' can't be published to task '$taskId'" }
-                    stream.publish(event, ctx)
-                }
-
-                try {
-                    block(task, processor, turn?.agentJob, publish)
-                } finally {
-                    isBlockRunning = false
-                    // Nothing may publish through a standalone processor once the stream may be dropped.
-                    if (turn == null) processor.close()
-                }
-            }
-        } finally {
-            release(stream)
-        }
-    }
-
-    /**
-     * Cancels the task (CancelTask) in a [withTaskProcessor] block, so no turn ends or starts meanwhile: calls
-     * [executorCancel], then, if the task still isn't terminal, cancels and joins the agent job and publishes CANCELED
-     * directly. Doesn't take the turn slot, since a follow-up holding it may wait for the very turn being cancelled.
+     * Cancels the task (CancelTask) under its turn gate, so no turn ends or starts meanwhile: calls [executorCancel]
+     * with the task as read and the running turn's processor and agent job, or a new processor (closed when this
+     * returns) and `null`; then, if the task still isn't terminal, cancels and joins the agent job and publishes
+     * CANCELED directly. Doesn't take the turn slot: the running turn holds it, and may be the one being cancelled.
      *
      * @param lookup The task to cancel; also the projection of every read, and so of the returned stored task.
+     * @param executorCancel May cancel and join the agent job, but must not wait for a turn to end or start.
+     * @throws A2ATaskNotFoundException If the task doesn't exist (or isn't visible to the caller).
      * @throws A2ATaskNotCancelableException If the task is terminal already, or ends up terminal but not CANCELED.
      */
     suspend fun cancelTask(
         lookup: GetTaskRequest,
         ctx: ServerCallContext,
         executorCancel: suspend (task: Task, processor: TurnEventProcessor, agentJob: Deferred<Unit>?) -> Unit,
-    ): Task = withTaskProcessor(lookup, ctx) { task, eventProcessor, agentJob, publish ->
+    ): Task {
         val taskId = lookup.id
+        val entry = acquire(taskId)
 
-        if (task.status.state.terminal) {
-            throw A2ATaskNotCancelableException("Task '$taskId' is already in terminal state ${task.status.state}")
+        try {
+            return entry.turnGate.withLock {
+                val task = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+
+                if (task.status.state.terminal) {
+                    throw A2ATaskNotCancelableException(
+                        "Task '$taskId' is already in terminal state ${task.status.state}"
+                    )
+                }
+
+                val turn = registryMutex.withLock { turns[taskId] }
+                val processor = turn?.eventProcessor ?: TurnEventProcessor(
+                    contextId = task.contextId.orEmpty(),
+                    taskId = taskId,
+                    stream = entry.stream,
+                    callContext = ctx,
+                    // The task exists: a Message is rejected like in any turn of an existing task.
+                    taskExists = true,
+                )
+
+                try {
+                    cancelUnderGate(lookup, ctx, task, processor, turn?.agentJob, entry.stream, executorCancel)
+                } finally {
+                    // Nothing may publish through a standalone processor once the entry may be dropped.
+                    if (turn == null) processor.close()
+                }
+            }
+        } finally {
+            release(entry)
         }
+    }
+
+    /**
+     * The part of [cancelTask] run under the turn gate, once the task is known to be cancelable.
+     */
+    private suspend fun cancelUnderGate(
+        lookup: GetTaskRequest,
+        ctx: ServerCallContext,
+        task: Task,
+        eventProcessor: TurnEventProcessor,
+        agentJob: Deferred<Unit>?,
+        stream: TaskEventStream,
+        executorCancel: suspend (task: Task, processor: TurnEventProcessor, agentJob: Deferred<Unit>?) -> Unit,
+    ): Task {
+        val taskId = lookup.id
 
         // A running agent may end the task after it was read, closing the turn's processor: report that state below.
         val processorClosed = try {
@@ -643,7 +651,7 @@ internal class TurnManager(
                     val stored = taskStorage.get(lookup, ctx)
                     if (stored != null && !stored.status.state.terminal) {
                         val contextId = stored.contextId ?: eventProcessor.contextId
-                        publish(
+                        stream.publish(
                             TaskStatusUpdateEvent(
                                 taskId = taskId,
                                 contextId = contextId,
@@ -652,7 +660,8 @@ internal class TurnManager(
                                     message = idGenerator.genericFailureMessage(taskId, contextId),
                                     timestamp = Clock.System.now(),
                                 ),
-                            )
+                            ),
+                            ctx,
                         )
                     }
                 } catch (failure: Exception) {
@@ -684,7 +693,8 @@ internal class TurnManager(
 
             if (!current.status.state.terminal) {
                 val rejected = try {
-                    publish(
+                    // Bypasses the processor, so a running turn's pending user message isn't persisted.
+                    stream.publish(
                         TaskStatusUpdateEvent(
                             taskId = taskId,
                             contextId = current.contextId ?: eventProcessor.contextId,
@@ -692,7 +702,8 @@ internal class TurnManager(
                                 state = TaskState.TASK_STATE_CANCELED,
                                 timestamp = Clock.System.now(),
                             ),
-                        )
+                        ),
+                        ctx,
                     )
                     null
                 } catch (e: TurnNotActiveException) {
@@ -712,7 +723,7 @@ internal class TurnManager(
             throw A2ATaskNotCancelableException("Task '$taskId' was not canceled successfully, current state is ${current.status.state}")
         }
 
-        current
+        return current
     }
 
     /**
@@ -792,34 +803,45 @@ internal class TurnManager(
     }
 
     /**
-     * Returns the number of task streams currently held in memory.
+     * Returns the number of tasks whose entry, and so whose task stream, is held in memory.
      */
     internal suspend fun activeStreams(): Int = registryMutex.withLock {
-        streams.size
+        entries.size
     }
 
-    private suspend fun acquire(taskId: String): TaskEventStream = registryMutex.withLock {
-        val entry = streams.getOrPut(taskId) {
+    /**
+     * Runs [block] with the task stream of [taskId] while holding its turn gate, as a turn start, a turn end, or
+     * [cancelTask] does. Lets tests hold up the task's turns, or publish under the gate, without a cancellation.
+     */
+    @VisibleForTesting
+    internal suspend fun <T> withTurnGate(taskId: String, block: suspend (stream: TaskEventStream) -> T): T {
+        val entry = acquire(taskId)
+
+        try {
+            return entry.turnGate.withLock { block(entry.stream) }
+        } finally {
+            release(entry)
+        }
+    }
+
+    private suspend fun acquire(taskId: String): TaskEntry = registryMutex.withLock {
+        val entry = entries.getOrPut(taskId) {
             val onPersisted: (suspend (TaskEvent, ServerCallContext) -> Unit)? = pushDispatcher?.let { dispatcher ->
                 { event, callContext -> dispatcher.enqueue(taskId, event, callContext) }
             }
-            StreamEntry(TaskEventStream(taskId, taskStorage, idGenerator, onPersisted))
+            TaskEntry(TaskEventStream(taskId, taskStorage, idGenerator, onPersisted))
         }
         entry.holders++
 
-        entry.stream
+        entry
     }
 
-    private suspend fun release(stream: TaskEventStream): Unit = withContext(NonCancellable) {
+    private suspend fun release(entry: TaskEntry): Unit = withContext(NonCancellable) {
         registryMutex.withLock {
-            val entry = streams[stream.taskId]
+            entry.holders--
 
-            if (entry != null && entry.stream === stream) {
-                entry.holders--
-
-                if (entry.holders == 0) {
-                    streams -= stream.taskId
-                }
+            if (entry.holders == 0) {
+                entries -= entry.stream.taskId
             }
         }
     }
