@@ -15,7 +15,7 @@ dependencies {
     implementation(libs.reactor.netty.http)
     implementation(libs.kotlinx.coroutines.reactor)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.oshai.kotlin.logging)
+    api(libs.oshai.kotlin.logging)
 
     testImplementation(project(":http-client:http-client-test"))
     testImplementation(project(":test-utils"))

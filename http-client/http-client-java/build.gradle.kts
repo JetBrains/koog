@@ -10,7 +10,7 @@ dependencies {
     api(project(":http-client:http-client-core"))
     implementation(project(":utils"))
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.oshai.kotlin.logging)
+    api(libs.oshai.kotlin.logging)
 
     testImplementation(project(":http-client:http-client-test"))
     testImplementation(project(":test-utils"))
