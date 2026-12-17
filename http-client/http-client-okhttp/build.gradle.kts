@@ -13,7 +13,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.sse)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.oshai.kotlin.logging)
+    api(libs.oshai.kotlin.logging)
 
     testImplementation(project(":http-client:http-client-test"))
     testImplementation(project(":test-utils"))

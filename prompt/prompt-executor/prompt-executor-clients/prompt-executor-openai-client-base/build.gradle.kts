@@ -13,7 +13,7 @@ kotlin {
                 api(project(":prompt:prompt-executor:prompt-executor-clients"))
                 api(project(":prompt:prompt-structure"))
                 api(project(":http-client:http-client-core"))
-                implementation(libs.oshai.kotlin.logging)
+                api(libs.oshai.kotlin.logging)
             }
         }
 
