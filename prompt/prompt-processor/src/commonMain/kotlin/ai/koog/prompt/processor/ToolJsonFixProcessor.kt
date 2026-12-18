@@ -165,7 +165,7 @@ public abstract class ToolJsonFixProcessor(
 
         val idKeyPattern = getKeyPattern(toolCallJsonConfig.idJsonKeys)
         val idRegex = """$idKeyPattern\s*:\s*"([a-zA-Z0-9_]+)"""".toRegex()
-        val id = idRegex.find(messageContent)?.groupValues?.get(3)
+        val id = idRegex.find(messageContent)?.groupValues?.get(2)
 
         return MessagePart.Tool.Call(id = id, tool = toolName, args = fixedArgs)
     }

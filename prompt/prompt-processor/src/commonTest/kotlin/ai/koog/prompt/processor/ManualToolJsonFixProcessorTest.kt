@@ -213,6 +213,36 @@ class ManualToolJsonFixProcessorTest {
         assertEquals(expectedContentJson, toolCall.argsJson)
     }
 
+    @Test
+    fun test_shouldParseIncorrectEscapesWithId() = runTest {
+        val text1 = "Test \"quoted\" string"
+        val text2 = "hello"
+
+        val malformedJson = """
+            {
+                "id": "$ID",
+                "tool": "string_tool",
+                "args": {
+                    "text1": "$text1",
+                    "text2": "$text2"
+                }
+            }
+        """.trimIndent()
+
+        val message = Message.Assistant(malformedJson, metaInfo = testMetaInfo)
+        val result = process(message)
+
+        val toolCall = result.parts.filterIsInstance<MessagePart.Tool.Call>().single()
+        assertEquals(ID, toolCall.id)
+        assertEquals("string_tool", toolCall.tool)
+
+        val expectedContentJson = buildJsonObject {
+            put("text1", JsonPrimitive(text1))
+            put("text2", JsonPrimitive(text2))
+        }
+        assertEquals(expectedContentJson, toolCall.argsJson)
+    }
+
     private suspend fun process(response: Message.Assistant) =
         processor.process(executor, prompt, model, tools, response, serializer)
 }
