@@ -82,8 +82,7 @@ public open class JsonRpcServerTransport(
      *
      * The request goes through these steps:
      * - the JSON is parsed and the A2A method is resolved;
-     * - [ServerCallContext.tenant] is set from the `tenant` string of the request params; without one, the tenant of
-     *   [ctx] is kept;
+     * - [ServerCallContext.tenant] is set from the request params;
      * - [customizeCallContext] is applied;
      * - the requested protocol version is checked with [checkVersion];
      * - the request is dispatched to [onRequest] for non-streaming methods, or to [onRequestStreaming] for streaming
@@ -92,14 +91,13 @@ public open class JsonRpcServerTransport(
      * @param requestRaw The raw request body.
      * @param ctx The server call context of this request.
      * @param respond Responds with a single non-streaming response. Also used for a streaming method that fails before
-     * its first event.
+     * its first event, see [RequestHandler].
      * @param respondStreaming Responds with a streaming response. The flow must be collected, either within the lambda
      * or after it returns: this function returns only once the stream is consumed or its collection is cancelled.
      * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set, before the
-     * version is checked. The returned context, tenant included, is passed to the [requestHandler] as is. Not called
-     * if the request cannot be parsed. An exception thrown here is answered like an error raised by the
-     * [requestHandler]: an [A2AException] keeps its error code, any other exception becomes an internal error, and
-     * the response carries the request id. Defaults to returning [ctx] unchanged.
+     * version is checked. The returned context is passed to the [requestHandler] as is. Not called if the request
+     * cannot be parsed. An exception thrown here is answered like an error of the [requestHandler], see
+     * [ServerTransport]. Defaults to returning [ctx] unchanged.
      */
     public suspend fun handleRequest(
         requestRaw: String,
@@ -164,10 +162,9 @@ public open class JsonRpcServerTransport(
     }
 
     /**
-     * Responds to a streaming request.
+     * Responds to a streaming request, following the streaming rules of [RequestHandler].
      *
-     * An error raised before the first stream event is sent with [respond] as a plain JSON-RPC response, so no stream is
-     * opened for it. Errors raised after the first event are sent as the last stream event.
+     * Waits for the first event, so that an error raised before it is sent with [respond] and no stream is opened.
      */
     private suspend fun respondStreamingOrError(
         responses: Flow<JsonRpcResponse>,
@@ -205,7 +202,7 @@ public open class JsonRpcServerTransport(
     /**
      * Handles a non-streaming JSON-RPC request and returns the corresponding response.
      *
-     * Exceptions are converted to a [JsonRpcErrorResponse]; all non-[A2AException]s become [A2AInternalErrorException].
+     * Exceptions are converted to a [JsonRpcErrorResponse] with [toJsonRpcErrorResponse].
      */
     @OptIn(InternalA2AApi::class)
     protected open suspend fun onRequest(
@@ -254,7 +251,7 @@ public open class JsonRpcServerTransport(
     /**
      * Handles a streaming JSON-RPC request and returns the corresponding response stream.
      *
-     * The first exception is converted to a [JsonRpcErrorResponse], as in [onRequest], and terminates the flow.
+     * Exceptions are converted to a [JsonRpcErrorResponse] as in [onRequest]; the first one terminates the flow.
      */
     protected open fun onRequestStreaming(
         request: JsonRpcRequest,
@@ -354,10 +351,8 @@ public open class JsonRpcServerTransport(
     }
 
     /**
-     * Converts [e] to a [JsonRpcErrorResponse], mapping all non-[A2AException]s to [A2AInternalErrorException].
-     *
-     * An [A2AException] keeps its own message. For any other exception the client gets only the fixed message
-     * `Internal error`; the exception itself is logged, never sent.
+     * Converts [e] to a [JsonRpcErrorResponse] as [ServerTransport] requires. An exception that is not an
+     * [A2AException] is logged here, never sent.
      *
      * @param e The exception to convert.
      * @param requestId The ID of the request being answered, `null` if it is unknown.
@@ -444,7 +439,7 @@ public open class JsonRpcServerTransport(
             else -> throw A2AInvalidRequestException("The request must be a JSON object")
         }
 
-        // According to A2A TCK, need to parse id early to reply with provided id in error messages
+        // JSON-RPC 2.0: an error response carries the request id if it can be read, so parse it before anything else fails
         val id = jsonObject["id"]?.let {
             try {
                 A2AJson.decodeFromJsonElement<RequestId>(it)
@@ -489,7 +484,7 @@ public open class JsonRpcServerTransport(
             null -> JsonNull
 
             is JsonObject -> element.also {
-                // According to A2A TCK, empty parameter names are not allowed
+                // An empty name matches no request field, so reject it rather than silently ignore it
                 if (it.keys.any { name -> name.isEmpty() }) {
                     throw A2AInvalidParamsException("Empty parameter names are not allowed")
                 }

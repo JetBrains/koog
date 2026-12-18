@@ -101,10 +101,10 @@ import kotlin.time.Instant
  * streams alive for clients that rely on a read or inactivity timeout; without it a silent stream may time out on
  * their side.
  * @param customizeCallContext Called for every parsed JSON-RPC request with the current [ApplicationCall] as the
- * receiver and the default context built from the request headers, its tenant set from the request. The returned
- * context is passed to the [transport] as is, so it may also set its own tenant. It runs before the requested version
- * is checked. An [ai.koog.a2a.exceptions.A2AException] thrown here is answered as a JSON-RPC error with its code, any
- * other exception as an internal error. By default the default context is used unchanged.
+ * receiver and the default context built from the request headers, its [ServerCallContext.tenant] set from the
+ * request. The returned context is passed to the [transport] as is. It runs before the requested version is checked.
+ * An exception thrown here is answered like an error of the request handler, see
+ * [ai.koog.a2a.transport.ServerTransport]. By default the default context is used unchanged.
  */
 public fun Route.a2aJsonRpcTransportRoute(
     path: String,

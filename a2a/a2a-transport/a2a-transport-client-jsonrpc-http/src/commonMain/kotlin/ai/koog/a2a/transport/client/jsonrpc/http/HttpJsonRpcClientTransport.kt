@@ -1,6 +1,5 @@
 package ai.koog.a2a.transport.client.jsonrpc.http
 
-import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.transport.ClientCallContext
@@ -35,8 +34,7 @@ import org.jetbrains.annotations.VisibleForTesting
 /**
  * [JsonRpcClientTransport] over HTTP, sending requests to the URL of an [AgentInterface].
  *
- * The URL, the tenant and the `A2A-Version` header all come from the [agentInterface], so they cannot disagree; see
- * [JsonRpcClientTransport]. Select the interface from the agent card with [AgentCard.selectInterface].
+ * The URL, the tenant and the `A2A-Version` header come from the [AgentInterface], see [JsonRpcClientTransport].
  *
  * Unary methods are sent as a plain HTTP POST; streaming methods read the response as Server-Sent Events (SSE). A
  * plain JSON response to a streaming request (an error returned before the stream starts) is decoded as well.
