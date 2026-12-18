@@ -47,18 +47,15 @@ public interface AgentExecutor {
      *
      * ### Follow-ups
      *
-     * The next SendMessage (or SendStreamingMessage) for the task starts its turn only once this call has returned, so
-     * the agent must not send one for its own task from here, e.g. through a client of this server: it would wait for
-     * its own turn forever.
+     * The next SendMessage (or SendStreamingMessage) for the task waits for this call to return, see
+     * [ai.koog.a2a.server.A2AServer.onSendMessage]. The agent must not send one for its own task from here, e.g.
+     * through a client of this server: it would wait for its own turn forever.
      *
      * ### Events
      *
-     * - All events must have the context id [RequestContext.contextId], and task events the task id
-     *   [RequestContext.taskId].
-     * - Events are persisted when the send call returns, and are delivered to the requester of this turn as well as to
-     *   every client subscribed to the task (SubscribeToTask).
-     * - A [Task] event for an existing task is ignored (neither stored nor delivered): for a follow-up, send status and
-     *   artifact updates only.
+     * [eventProcessor] validates the events, see the rules in [TurnEventProcessor]. Events are persisted when the send
+     * call returns, and are delivered to the requester of this turn as well as to every client subscribed to the task
+     * (SubscribeToTask).
      *
      * ### History
      *
@@ -75,19 +72,27 @@ public interface AgentExecutor {
      * ### Failures
      *
      * The agent may throw if the input is invalid or it fails to execute the request:
-     * - an [ai.koog.a2a.exceptions.A2AException] thrown before sending any event in this turn (events rejected as
-     *   invalid and ignored [Task]s don't count) rejects the request with that error and leaves the task, if it exists,
-     *   unchanged;
-     * - any other exception, or any exception after the first event, fails the turn, unless the agent job was
-     *   cancelled (e.g. by CancelTask): if the task exists and is not in a terminal state, the server marks it
-     *   [TaskState.TASK_STATE_FAILED] and notifies all streams of the task. If the exception is the rejection of one
-     *   of the agent's events, the requester gets an error instead of that update.
+     * - an [ai.koog.a2a.exceptions.A2AException] thrown before any event of this turn counted as published rejects the
+     *   request with that error and leaves the task, if it exists, unchanged;
+     * - any other exception, or an [ai.koog.a2a.exceptions.A2AException] after the first published event, fails the
+     *   turn, unless the agent job was cancelled (e.g. by CancelTask): if the task exists and is not in a terminal
+     *   state, the server marks it [TaskState.TASK_STATE_FAILED] and notifies all streams of the task. If the
+     *   exception is the rejection of one of the agent's events, the requester gets an error instead of that update.
+     *
+     * An event counts as published once it has reached the storage:
+     * - It counts if it was stored, or if storing it failed, whether the storage rejected it
+     *   ([ai.koog.a2a.server.exceptions.TaskOperationException]) or failed otherwise, since the write may have been
+     *   applied, or if the task was already terminal.
+     * - It doesn't count if the processor rejected it before storing
+     *   ([ai.koog.a2a.server.exceptions.InvalidEventException], or a send to a closed processor) or ignored it (a [Task]
+     *   for an existing task).
      *
      * ### Cancellation
      *
-     * The agent is cancelled by CancelTask (see [cancel]) and by a server shutdown. A shutdown ends the turn without
-     * waiting for the agent, so events sent while it is being cancelled (e.g. from a `finally` block) may be rejected
-     * with [ai.koog.a2a.server.exceptions.TurnNotActiveException].
+     * The agent is cancelled by CancelTask (see [cancel]) and by a server shutdown, see
+     * [ai.koog.a2a.server.A2AServer.shutdown]. A shutdown ends the turn without waiting for the agent, so events sent
+     * while it is being cancelled (e.g. from a `finally` block) may be rejected with
+     * [ai.koog.a2a.server.exceptions.TurnNotActiveException].
      *
      * ### Example
      *
@@ -124,7 +129,7 @@ public interface AgentExecutor {
      * Can publish [TaskEvent]s to [eventProcessor], which is bound to the task's event stream, so the events reach
      * every stream of the task:
      * - if a turn is running, it is the turn's processor, which stays open until this method returns, even after
-     *   [agentJob] is cancelled;
+     *   [agentJob] is cancelled, so the turn can't end before the cancellation is done;
      * - otherwise, it is a new one.
      *
      * Events sent through a closed processor (e.g. one kept from an earlier call) are rejected, and the server still
@@ -133,8 +138,7 @@ public interface AgentExecutor {
      * ### Task state
      *
      * Should move the task to [TaskState.TASK_STATE_CANCELED]. If it returns normally while the task is not terminal,
-     * the server cancels [agentJob] (if any) and sets [TaskState.TASK_STATE_CANCELED] itself. If the task ends up in
-     * another terminal state, the requester gets [A2ATaskNotCancelableException].
+     * the server forces [TaskState.TASK_STATE_CANCELED], see [ai.koog.a2a.server.A2AServer.onCancelTask].
      *
      * If it throws, the exception reaches the CancelTask caller; if it cancelled [agentJob] first, the server also marks
      * the task [TaskState.TASK_STATE_FAILED] (with a generic status message) unless it is terminal.

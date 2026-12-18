@@ -26,6 +26,9 @@ public interface TaskStorage {
      * Serves `GetTask`, and the server's reads of a task for a caller: follow-ups, cancellation, subscriptions, the
      * blocking SendMessage result, referenced tasks.
      *
+     * The storage applies [GetTaskRequest.historyLength] to the returned task: its history holds at most that many of
+     * the most recent messages.
+     *
      * @return The task, or `null` if it doesn't exist or isn't visible to [callContext].
      */
     public suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task?
@@ -46,7 +49,8 @@ public interface TaskStorage {
      * Serves `ListTasks`.
      *
      * The tasks must be ordered by status timestamp, newest first, with the tasks that have none last, and
-     * `statusTimestampAfter` must filter by that timestamp, see [ai.koog.a2a.model.TaskStatus.timestamp].
+     * `statusTimestampAfter` must filter by that timestamp, see [ai.koog.a2a.model.TaskStatus.timestamp]. The storage
+     * applies [ListTasksRequest.historyLength] and [ListTasksRequest.includeArtifacts] to the returned tasks.
      *
      * @return The requested page of the tasks visible to [callContext].
      * @throws A2AInvalidParamsException If the page token is invalid.

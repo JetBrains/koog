@@ -39,7 +39,8 @@ public sealed interface StreamDeliveryConfig {
      * Cancelling the waiting publisher, e.g. a CancelTask whose client gave up, doesn't release it: an event that is
      * stored still reaches every stream.
      *
-     * A graceful shutdown then waits for it until its grace period ends. Other tasks aren't affected.
+     * A graceful shutdown ([A2AServer.shutdown]) waits for it only until its grace period ends. Other tasks aren't
+     * affected.
      *
      * With [capacity] 0, a publisher always waits for every reader.
      *

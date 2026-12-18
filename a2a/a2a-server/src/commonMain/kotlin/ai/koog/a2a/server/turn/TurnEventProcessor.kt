@@ -44,25 +44,21 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * @property contextId The context id of this turn: the incoming request's or a generated one.
  * @property taskId The task id of this turn: the incoming request's or a generated one for a new task. The task might
  * not exist yet; this id is what all [TaskEvent]s of the turn are validated against.
- * @param callContext The context the events are persisted for: that of the turn's request, or of the CancelTask a
- * processor not bound to a turn is created for.
- * @param taskExists Whether the task [taskId] already exists when the processor is created, i.e. the processor starts
- * in task mode and rejects [Message] events.
- * @param userMessage The message of the request that starts the turn, with this turn's task id and context id, added
- * to the task history, see [sendTaskEvent]; `null` when the processor isn't bound to a turn.
- * @param onRejected Called with the exception of every event the processor rejects as invalid.
- * @param onPublished Called after an event is published, and when publishing fails, since the storage may have been
- * written by then. Not called for events rejected before publishing, or for an ignored [Task].
  */
 @OptIn(ExperimentalAtomicApi::class)
 public class TurnEventProcessor internal constructor(
     public val contextId: String,
     public val taskId: String,
     private val stream: TaskEventStream,
+    // The context the events are persisted for: the turn request's, or the CancelTask's for a processor outside a turn.
     private val callContext: ServerCallContext,
+    // Whether the task exists already, so that Message events are rejected.
     private val taskExists: Boolean = false,
+    // The request's message with the turn's ids, added to the task history; `null` outside a turn.
     private val userMessage: Message? = null,
+    // Called with every event rejected by the processor's checks.
     private val onRejected: (Exception) -> Unit = {},
+    // Called after an event is published or its publishing failed (the write may have been applied).
     private val onPublished: () -> Unit = {},
 ) {
     private companion object {
@@ -136,11 +132,8 @@ public class TurnEventProcessor internal constructor(
      * Sends a [TaskEvent]. Validates it against the turn context, persists it, and delivers it to all streams of the
      * task. When this method returns, the event is persisted.
      *
-     * The server adds the request's user message to the task history, unless it has that [Message.messageId] already,
-     * so the agent needn't:
-     * - when the agent creates the task, it is appended to [Task.history];
-     * - for an existing task, it is persisted right before the first status or artifact update, and not at all if none
-     *   is sent.
+     * The server adds the request's user message to the task history itself, see "History" of
+     * [ai.koog.a2a.server.agent.AgentExecutor.execute].
      *
      * @throws InvalidEventException If the event is invalid.
      * @throws TurnNotActiveException If the processor is closed, or the task is already in a terminal state.

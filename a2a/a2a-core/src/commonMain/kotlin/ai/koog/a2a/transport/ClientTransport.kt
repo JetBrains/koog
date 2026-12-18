@@ -130,7 +130,7 @@ public interface ClientTransport : AutoCloseable {
     ): TaskPushNotificationConfig
 
     /**
-     * Calls [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#1049-listtaskpushnotificationconfigs).
+     * Calls [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#319-list-push-notification-configs).
      *
      * @throws A2AException If the server returned an error.
      */
