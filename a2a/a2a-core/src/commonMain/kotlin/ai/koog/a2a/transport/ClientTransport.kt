@@ -179,14 +179,14 @@ public interface ClientTransport : AutoCloseable {
  * // Inside a custom ClientTransport/A2AClient override
  *
  * // Extending existing client transport to add custom logic
- * class CustomClientTransport : HttpJsonRpcClientTransport(...) {
- *   override suspend fun request(
- *       request: JsonRpcRequest,
- *       ctx: ClientCallContext
- *   ): JsonRpcResponse {
+ * class CustomClientTransport(agentInterface: AgentInterface) : HttpJsonRpcClientTransport(agentInterface) {
+ *     override suspend fun request(
+ *         request: JsonRpcRequest,
+ *         ctx: ClientCallContext
+ *     ): JsonRpcResponse {
  *         val user: User = ctx.getFromState(StateKeys.USER_KEY)
- *         // Use retrieved information to construct a custom request: adding query parameters, modifying headers, etc.
- *         // ...
+ *         // Use retrieved information to customize the request: adding headers, etc.
+ *         return super.request(request, ctx.copy(headers = ctx.headers + ("X-User-Id" to listOf(user.id))))
  *     }
  * }
  * ```

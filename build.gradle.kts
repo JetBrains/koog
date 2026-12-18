@@ -242,6 +242,12 @@ tasks {
 }
 
 dependencies {
+    dokka(project(":a2a:a2a-client"))
+    dokka(project(":a2a:a2a-core"))
+    dokka(project(":a2a:a2a-server"))
+    dokka(project(":a2a:a2a-transport:a2a-transport-client-jsonrpc-http"))
+    dokka(project(":a2a:a2a-transport:a2a-transport-core-jsonrpc"))
+    dokka(project(":a2a:a2a-transport:a2a-transport-server-jsonrpc-http"))
     dokka(project(":agents:agents-core"))
     dokka(project(":agents:agents-ext"))
     dokka(project(":agents:agents-features:agents-features-event-handler"))

@@ -112,7 +112,7 @@ public interface AgentExecutor {
      *
      * @throws Exception If something goes wrong during execution. To reject invalid input, throw a specific A2A
      * exception before sending any event, e.g. [A2AContentTypeNotSupportedException] or
-     * [A2AUnsupportedOperationException]; [ai.koog.a2a.exceptions] has all of them.
+     * [A2AUnsupportedOperationException]; they all extend [ai.koog.a2a.exceptions.A2AException].
      */
     public suspend fun execute(context: RequestContext<SendMessageRequest>, eventProcessor: TurnEventProcessor)
 
@@ -148,31 +148,17 @@ public interface AgentExecutor {
      * ```kotlin
      * // Cancel agent execution job, if the agent is currently running, to terminate it.
      * agentJob?.cancelAndJoin()
-     * // Send task cancellation event with custom message to event processor
-     * eventProcessor.sendTaskEvent(
-     *     TaskStatusUpdateEvent(
-     *         taskId = context.taskId,
-     *         contextId = context.contextId,
-     *         status = TaskStatus(
-     *             state = TaskState.TASK_STATE_CANCELED,
-     *             message = Message(
-     *                 role = Role.ROLE_AGENT,
-     *                 taskId = context.taskId,
-     *                 contextId = context.contextId,
-     *                 parts = listOf(
-     *                     TextPart("Task was canceled by the user")
-     *                 )
-     *             ),
-     *             timestamp = Clock.System.now()
-     *         ),
-     *     )
+     * // Mark the task as canceled, with a custom message
+     * eventProcessor.sendStatusUpdate(
+     *     TaskState.TASK_STATE_CANCELED,
+     *     eventProcessor.agentMessage(listOf(TextPart("Task was canceled by the user"))),
      * )
      * ```
      *
      * @param agentJob The job running the agent's current turn, or `null` if no turn is running.
      * @throws Exception If something goes wrong during execution or the cancellation is impossible. Prefer specific A2A
-     * exceptions, e.g. [A2ATaskNotCancelableException] or [A2AUnsupportedOperationException]; [ai.koog.a2a.exceptions]
-     * has all of them.
+     * exceptions, e.g. [A2ATaskNotCancelableException] or [A2AUnsupportedOperationException]; they all extend
+     * [ai.koog.a2a.exceptions.A2AException].
      */
     public suspend fun cancel(
         context: RequestContext<CancelTaskRequest>,

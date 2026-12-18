@@ -78,7 +78,7 @@ import org.jetbrains.annotations.VisibleForTesting
  * Apache5.
  *
  * Install `HttpTimeout` on [baseHttpClient] with an infinite socket timeout, and a request timeout for unary calls:
- * ```
+ * ```kotlin
  * HttpClient(engine) {
  *     install(HttpTimeout) {
  *         socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
