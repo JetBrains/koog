@@ -210,7 +210,8 @@ public interface RequestHandler {
  * @property requestedExtensions URIs of the extensions the client requested to activate. Defaults to the URIs from
  * all `A2A-Extensions` header values: comma-separated, trimmed, with empty entries ignored.
  * @property tenant The tenant of the call. The JSON-RPC server transport sets it from the request's `tenant` field,
- * if present, for every method, before its call context customizer runs, and the customizer may change it.
+ * if present (otherwise it keeps the incoming value), for every method, before its call context customizer runs, and
+ * the customizer may change it.
  * The server and its storages scope data by this value, not by the requests' own `tenant` fields, which are kept
  * only as wire fields. This way the tenant is known on every storage call, including those that receive no request.
  */

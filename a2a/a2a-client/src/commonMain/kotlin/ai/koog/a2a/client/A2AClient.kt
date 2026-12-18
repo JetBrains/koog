@@ -30,8 +30,8 @@ import kotlinx.coroutines.flow.Flow
  * The client is bound to one [card], and does not change after construction: the capability checks (streaming, push
  * notifications, extended agent card) read the [card].
  *
- * The [transport] owns the connection details: the URL, the `tenant` of the requests and the `A2A-Version` header come
- * from the [ai.koog.a2a.model.AgentInterface] it was built with, see [AgentCard.selectInterface].
+ * The [transport] owns the connection details (URL, tenant, protocol version), which come from the
+ * [ai.koog.a2a.model.AgentInterface] it was built with, see [AgentCard.selectInterface].
  *
  * ### Extended agent card
  *
@@ -258,8 +258,8 @@ public open class A2AClient(
      * )
      * ```
      *
-     * The default returns [ctx] as is. The transport adds the `A2A-Version` header (from the interface) and the tenant
-     * afterwards, so they don't need to be set here.
+     * The default returns [ctx] as is. The transport adds the `A2A-Version` header and the tenant afterwards, so they
+     * don't need to be set here.
      */
     protected open fun prepareContext(ctx: ClientCallContext): ClientCallContext = ctx
 

@@ -193,7 +193,7 @@ public abstract class JsonRpcClientTransport(
     /**
      * Sends a request with [toJsonRpcRequest], and converts the response with [toResponse].
      *
-     * Failures other than [A2AException] are wrapped in [A2AClientException].
+     * Failures are reported as [ClientTransport] requires.
      */
     protected suspend inline fun <reified TRequest : Request, reified TResponse> request(
         method: A2AMethod,
@@ -209,8 +209,7 @@ public abstract class JsonRpcClientTransport(
     /**
      * Sends a streaming request with [toJsonRpcRequest], and converts each response with [toResponse].
      *
-     * Failures other than [A2AException] are wrapped in [A2AClientException]; exceptions thrown by the collector are
-     * rethrown unchanged.
+     * Failures are reported as [ClientTransport] requires; exceptions thrown by the collector are rethrown unchanged.
      */
     protected inline fun <reified TRequest : Request, reified TResponse> requestStreaming(
         method: A2AMethod,
