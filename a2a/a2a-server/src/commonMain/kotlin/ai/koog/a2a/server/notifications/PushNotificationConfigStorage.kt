@@ -22,8 +22,8 @@ import ai.koog.a2a.transport.ServerCallContext
  */
 public interface PushNotificationConfigStorage {
     /**
-     * Serves `CreateTaskPushNotificationConfig`, and saves the config sent inline in SendMessage when its turn starts.
-     * Creates the config, or replaces the task's config with the same id; the server has set the task id and the id.
+     * Serves `CreateTaskPushNotificationConfig`, and the inline config of SendMessage, see
+     * [ai.koog.a2a.server.A2AServer.onSendMessage]. Creates the config, or replaces the task's config with the same id; the server has set the task id and the id.
      *
      * @return The config as stored, which [get] and [list] return unchanged.
      * @throws PushNotificationException If the config can't be saved.

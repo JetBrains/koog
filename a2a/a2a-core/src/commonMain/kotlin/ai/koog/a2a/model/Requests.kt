@@ -34,7 +34,8 @@ public data class SendMessageRequest(
  * Configuration of a send message request.
  *
  * @property acceptedOutputModes A list of output MIME types the client is prepared to accept in the response.
- * @property historyLength The number of most recent messages from the task's history to retrieve in the response.
+ * @property historyLength The maximum number of most recent messages from the task's history to retrieve in the
+ * response, with the semantics of [GetTaskRequest.historyLength]: unset means no limit, and zero means no history.
  * @property taskPushNotificationConfig Configuration for the agent to send push notifications for updates after the initial response.
  * @property returnImmediately If `true`, the operation returns immediately after creating the task, even if processing is still in progress.
  */

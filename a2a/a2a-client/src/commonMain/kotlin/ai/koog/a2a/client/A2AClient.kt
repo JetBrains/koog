@@ -108,6 +108,9 @@ public open class A2AClient(
     /**
      * Calls [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message).
      *
+     * The stream may end before the task reaches a terminal state, e.g. when the server's turn ends in an interrupted
+     * state: follow it with [getTask] or [subscribeToTask] to learn the task's state.
+     *
      * @throws A2AUnsupportedOperationException If the agent card doesn't declare the streaming capability.
      * @throws A2AException If the server returned an error.
      */

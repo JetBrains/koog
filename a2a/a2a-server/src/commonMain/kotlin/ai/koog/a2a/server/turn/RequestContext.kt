@@ -15,8 +15,7 @@ import ai.koog.a2a.transport.ServerCallContext
  * must use if it creates a task.
  * @property task The task as stored when the request is handled, with all [Task.artifacts]; `null` unless the request
  * refers to an existing task. For SendMessage, it is the continued task, with the full [Task.history] as of the turn
- * start and without the request's user message (available in [params]): the server adds that to the history lazily,
- * when the agent sends its first status or artifact update. For CancelTask, it has no history.
+ * start and without the request's user message, which is in [params]. For CancelTask, it has no history.
  * @property referencedTasks For SendMessage, the tasks of the message's
  * [referenceTaskIds][ai.koog.a2a.model.Message.referenceTaskIds], if the server loads them (see
  * [ai.koog.a2a.server.A2AServer]'s `loadReferencedTasks`): read before the turn starts, in the order of the references,

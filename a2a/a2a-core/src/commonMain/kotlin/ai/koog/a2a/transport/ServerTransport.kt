@@ -15,14 +15,11 @@ import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.ListTasksRequest
 import ai.koog.a2a.model.ListTasksResponse
-import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.ResponseEvent
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.SubscribeToTaskRequest
 import ai.koog.a2a.model.Task
-import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskPushNotificationConfig
-import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.validation.normalizeVersion
 import kotlinx.coroutines.flow.Flow
 
@@ -34,7 +31,8 @@ import kotlinx.coroutines.flow.Flow
  * - respond with an appropriate [A2AException] for errors while processing the request (e.g., method not found or
  *   invalid method parameters);
  * - handle [A2AException] thrown by the [RequestHandler] methods;
- * - convert any other exception to [A2AInternalErrorException] with an appropriate message;
+ * - convert any other exception to [A2AInternalErrorException] with the fixed message "Internal error", never the
+ *   exception's own message, so that no internal details reach the client;
  * - convert an [A2AException] to the response data format (e.g., a JSON error object), preserving the
  *   [A2AException.errorCode] so that the [ClientTransport] can handle it.
  */
@@ -55,19 +53,15 @@ public interface ServerTransport {
  * transport sends to the client. Implementations must follow these rules:
  * - The flow is cold: calling the method starts no work, and the transport collects the flow once.
  * - Errors of the request are thrown from the call or fail the flow before its first element. The transport waits for
- *   the first element before it responds, so such an error becomes a plain error response rather than a stream.
- * - The first element is either a [Message], after which the flow completes, or a [Task]: the new task, or, for a
- *   follow-up and for SubscribeToTask, the stored task as it is right before the next event.
- * - Every later element is a [TaskStatusUpdateEvent] or [TaskArtifactUpdateEvent] of that task; a [Task] is never
- *   emitted twice.
- * - The flow completes when the stream must close: after the [Message], at a terminal task state, or, for
- *   SendStreamingMessage only, at an interrupted one (e.g. input required). The transport closes the stream then.
- * - The flow must not be empty.
- * - A failure after the first element is sent as the last event of the stream. Anything other than [A2AException]
- *   becomes [A2AInternalErrorException].
+ *   the first element before it responds, so such an error becomes a plain error response rather than a stream. The
+ *   flow must not be empty.
+ * - A failure after the first element is sent as the last event of the stream, mapped like any other error, see
+ *   [ServerTransport].
  * - The transport cancels the collection when the client disconnects. This must not cancel the task, which continues
  *   independently of any stream.
- * - Events are emitted in order, and the transport must not reorder them.
+ * - The order of the events and the completion of the flow follow the specification, see
+ *   [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message) and
+ *   [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task).
  */
 public interface RequestHandler {
     /**
@@ -92,8 +86,6 @@ public interface RequestHandler {
 
     /**
      * Handles [SendStreamingMessage](https://a2a-protocol.org/v1.0.1/specification/#312-send-streaming-message).
-     *
-     * Errors are reported as described in the streaming rules of [RequestHandler].
      */
     public fun onSendMessageStreaming(
         request: SendMessageRequest,
@@ -132,8 +124,6 @@ public interface RequestHandler {
 
     /**
      * Handles [SubscribeToTask](https://a2a-protocol.org/v1.0.1/specification/#316-subscribe-to-task).
-     *
-     * Errors are reported as described in the streaming rules of [RequestHandler].
      */
     public fun onSubscribeToTask(
         request: SubscribeToTaskRequest,
@@ -161,7 +151,7 @@ public interface RequestHandler {
     ): TaskPushNotificationConfig
 
     /**
-     * Handles [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#1049-listtaskpushnotificationconfigs).
+     * Handles [ListTaskPushNotificationConfigs](https://a2a-protocol.org/v1.0.1/specification/#319-list-push-notification-configs).
      *
      * @throws A2AException If there is an error processing the request.
      */

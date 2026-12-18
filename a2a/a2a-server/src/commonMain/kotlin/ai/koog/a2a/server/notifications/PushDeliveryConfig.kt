@@ -10,8 +10,16 @@ package ai.koog.a2a.server.notifications
  *
  * Push notifications are sent in the background: the agent and the streams of a task never wait for webhooks. Every
  * push notification config has its own queue, so a slow webhook doesn't delay the other configs of its task, and
- * every config receives the events of its task in storage order. What happens when a webhook falls behind is up to
- * the variant:
+ * every config receives the events of its task in storage order. See [PushNotificationSender] for failures and
+ * retries.
+ *
+ * The task's push notification configs are read when an event's turn in the queue comes, not when the event is
+ * persisted:
+ * - a config created during a turn may receive events persisted before it was created;
+ * - a config deleted after the task's last event was persisted may still receive that event;
+ * - once the dispatcher finds a config gone, it drops the events still pending for it.
+ *
+ * What happens when a webhook falls behind is up to the variant:
  * - [Unbounded] never drops an event, so memory grows with the backlog of a slow webhook;
  * - [Resync] bounds memory by replacing the backlog with the current task.
  */
