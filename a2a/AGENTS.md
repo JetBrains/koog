@@ -124,6 +124,8 @@ All public APIs have KDoc (`explicitApi()`).
 - Explain an implementation detail inline, at the line it concerns, not in the KDoc above.
 - Drop what a reader wouldn't get wrong without it: restatements, "see [X]" chains, invariants stated in another KDoc.
   If a short comment leaves the code unclear, prefer a clearer name or extraction over a longer comment.
+- Code examples in KDoc are not compiled. When an API or behaviour changes, update the example snippets in the affected
+  KDocs too.
 
 #### Properties and parameters
 - A public primary-constructor property: `@property` in the class KDoc, never a KDoc above the property.

@@ -93,90 +93,48 @@ import kotlin.time.Duration
  *
  * ### Production usage with authorization
  *
- * Extend this class to add authorization and custom validation. Use [ServerCallContext.state] to pass user-defined
- * data through the request pipeline to the [AgentExecutor]:
+ * Override [checkRequest] to authenticate and authorize every operation in one place, including the streaming,
+ * subscribe, cancel, list, and push notification operations. Put the authenticated user into
+ * [ServerCallContext.state] with the `customizeCallContext` of the route, so [checkRequest], the storages, and the
+ * [AgentExecutor] can read it:
  *
  * ```kotlin
- * // Define your user data and state keys
+ * // Define your user data and state key
  * data class AuthenticatedUser(val id: String, val permissions: Set<String>)
  *
- * object AuthStateKeys {
- *     val USER = StateKey<AuthenticatedUser>("authenticated_user")
- * }
+ * val UserKey = StateKey<AuthenticatedUser>("authenticated_user")
  *
  * // Extend A2AServer with authorization
  * class AuthorizedA2AServer(
  *     agentExecutor: AgentExecutor,
  *     agentCard: AgentCard,
- *     agentCardExtended: AgentCard? = null,
- *     taskStorage: TaskStorage = InMemoryTaskStorage(),
- *     private val authService: AuthService,  // Your auth service
- * ) : A2AServer(
- *     agentExecutor = agentExecutor,
- *     agentCard = agentCard,
- *     agentCardExtended = agentCardExtended,
- *     taskStorage = taskStorage,
- * ) {
- *     // Helper method for common auth pattern
- *     private suspend fun authenticateAndAuthorize(
- *         ctx: ServerCallContext,
- *         requiredPermission: String
- *     ): AuthenticatedUser {
- *         val token = ctx.headers["Authorization"]?.firstOrNull()
- *             ?: throw A2AInvalidParamsException("Missing authorization token")
+ *     taskStorage: TaskStorage,
+ * ) : A2AServer(agentExecutor = agentExecutor, agentCard = agentCard, taskStorage = taskStorage) {
+ *     override suspend fun checkRequest(method: A2AMethod, ctx: ServerCallContext) {
+ *         super.checkRequest(method, ctx) // Keeps the required extensions check
  *
- *         val user = authService.authenticate(token)
- *             ?: throw A2AInvalidParamsException("Invalid token")
- *
- *         if (!user.permissions.contains(requiredPermission)) {
- *             throw A2AUnsupportedOperationException("Insufficient permissions")
+ *         // A2A has no authentication error, so the closest one is used
+ *         val user = ctx.getFromStateOrNull(UserKey)
+ *             ?: throw A2AUnsupportedOperationException("Authentication required")
+ *         if (method.value !in user.permissions) {
+ *             throw A2AUnsupportedOperationException("Insufficient permissions for ${method.value}")
  *         }
- *
- *         return user
  *     }
+ * }
  *
- *     override suspend fun onSendMessage(
- *         request: SendMessageRequest,
- *         ctx: ServerCallContext
- *     ): ResponseEvent {
- *         val user = authenticateAndAuthorize(ctx, requiredPermission = "send_message")
- *
- *         // Pass user data to the agent executor via context state
- *         val enrichedCtx = ctx.copy(
- *             state = ctx.state + (AuthStateKeys.USER to user)
- *         )
- *
- *         // Delegate to parent implementation with enriched context
- *         return super.onSendMessage(request, enrichedCtx)
- *     }
- *
- *     override suspend fun onGetTask(
- *         request: GetTaskRequest,
- *         ctx: ServerCallContext
- *     ): Task {
- *         val user = authenticateAndAuthorize(ctx, requiredPermission = "read_task")
- *
- *         // Optionally validate task ownership, with the same caller-scoped read as GetTask
- *         val task = taskStorage.get(GetTaskRequest(id = request.id, historyLength = 0, tenant = ctx.tenant), ctx)
- *         if (task == null || !authService.canRead(user, task)) {
- *             // Reported as not found, so that the task's existence isn't revealed
- *             throw A2ATaskNotFoundException("Task '${request.id}' not found")
- *         }
- *
- *         val enrichedCtx = ctx.copy(
- *             state = ctx.state + (AuthStateKeys.USER to user)
- *         )
- *
- *         return super.onGetTask(request, enrichedCtx)
- *     }
+ * // Authenticate the request when mounting the route; authService is your own
+ * a2aJsonRpcTransportRoute("/a2a", transport) { ctx ->
+ *     val user = ctx.headers["Authorization"]?.firstOrNull()?.let { authService.authenticate(it) }
+ *     if (user == null) ctx else ctx.copy(state = ctx.state + (UserKey to user))
  * }
  * ```
  *
- * Alternatively, scope the [TaskStorage] itself by the user in the context state.
+ * This authorizes the operation, not the task. To keep users from reaching each other's tasks, scope the [TaskStorage]
+ * by the user in the context state, so that other users' tasks are reported as not found, see Storage above.
  *
  * ### Accessing user data in AgentExecutor
  *
- * The authenticated user data passed through [ServerCallContext.state] can be accessed in your [AgentExecutor]:
+ * The authenticated user passed through [ServerCallContext.state] can be read in your [AgentExecutor]:
  *
  * ```kotlin
  * class MyAgentExecutor : AgentExecutor {
@@ -184,18 +142,14 @@ import kotlin.time.Duration
  *         context: RequestContext<SendMessageRequest>,
  *         eventProcessor: TurnEventProcessor
  *     ) {
- *         // Retrieve authenticated user from the context
- *         val user = context.callContext.getFromState(AuthStateKeys.USER)
+ *         // Retrieve the authenticated user from the context
+ *         val user = context.callContext.getFromState(UserKey)
  *
  *         // Use user information for personalized agent behavior
  *         eventProcessor.sendMessage(
- *             Message(
- *                 messageId = Uuid.random().toString(),
- *                 role = Role.ROLE_AGENT,
- *                 contextId = context.contextId,
- *                 parts = listOf(
- *                     TextPart("Hello ${user.id}, how can I help you today?")
- *                 )
+ *             eventProcessor.agentMessage(
+ *                 parts = listOf(TextPart("Hello ${user.id}, how can I help you today?")),
+ *                 taskId = null,
  *             )
  *         )
  *     }
@@ -206,9 +160,9 @@ import kotlin.time.Duration
  *         agentJob: Deferred<Unit>?,
  *     ) {
  *         agentJob?.cancelAndJoin()
- *         // Access user data for audit logging
- *         val user = context.callContext.getFromStateOrNull(AuthStateKeys.USER)
- *         log.info("Task ${context.taskId} canceled by user ${user?.id}")
+ *         // Access user data for audit logging; auditLog is your own
+ *         val user = context.callContext.getFromStateOrNull(UserKey)
+ *         auditLog.info("Task ${context.taskId} canceled by user ${user?.id}")
  *     }
  * }
  * ```
@@ -224,45 +178,16 @@ import kotlin.time.Duration
  *         context: RequestContext<SendMessageRequest>,
  *         eventProcessor: TurnEventProcessor
  *     ) {
- *         val userMessage = context.params.message
- *
- *         // Process the message and create a task
- *         // Send task creation event
- *         eventProcessor.sendTaskEvent(
- *             Task(
- *                 id = context.taskId,
- *                 contextId = context.contextId,
- *                 status = TaskStatus(
- *                     state = TaskState.TASK_STATE_WORKING,
- *                     timestamp = Clock.System.now()
- *                 ),
- *                 // Optional: the server adds the user message to the task history if it is not there already
- *                 history = listOf(userMessage),
- *             )
- *         )
+ *         // Create the task; the server adds the user message to its history
+ *         eventProcessor.sendTask(TaskState.TASK_STATE_WORKING)
  *
  *         // Simulate some work
  *         delay(1000)
  *
- *         // Mark task as completed
- *         eventProcessor.sendTaskEvent(
- *             TaskStatusUpdateEvent(
- *                 taskId = context.taskId,
- *                 contextId = context.contextId,
- *                 status = TaskStatus(
- *                     state = TaskState.TASK_STATE_COMPLETED,
- *                     message = Message(
- *                         messageId = Uuid.random().toString(),
- *                         role = Role.ROLE_AGENT,
- *                         contextId = context.contextId,
- *                         taskId = context.taskId,
- *                         parts = listOf(
- *                             TextPart("Task completed successfully!")
- *                         )
- *                     ),
- *                     timestamp = Clock.System.now()
- *                 ),
- *             )
+ *         // Mark the task as completed
+ *         eventProcessor.sendStatusUpdate(
+ *             TaskState.TASK_STATE_COMPLETED,
+ *             eventProcessor.agentMessage(listOf(TextPart("Task completed successfully!"))),
  *         )
  *     }
  * }
@@ -271,7 +196,7 @@ import kotlin.time.Duration
  * val agentCard = AgentCard(...)
  *
  * // 3. Create the A2AServer instance (or your extended version)
- * val a2aServer = A2AServer(...)
+ * val a2aServer = A2AServer(agentExecutor, agentCard)
  *
  * // 4. Create the JSON-RPC transport over the server
  * val transport = JsonRpcServerTransport(a2aServer)

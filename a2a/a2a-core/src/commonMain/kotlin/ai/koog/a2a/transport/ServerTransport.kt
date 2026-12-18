@@ -180,28 +180,23 @@ public interface RequestHandler {
  * The type of a [StateKey] and of its value must match when populating [state]; otherwise the accessors throw
  * [IllegalStateException].
  *
- * Example usage:
+ * Example usage, with the JSON-RPC HTTP route, whose `customizeCallContext` is the place to populate the [state]:
  * ```kotlin
  * // User-defined data class
  * data class User(val id: String)
  *
  * // Collection of user-defined state keys
  * object StateKeys {
- *     val USER_KEY = StateKey<User>("42")
+ *     val USER_KEY = StateKey<User>("user")
  * }
  *
- * // On the handler side - copying supplied context and populating state
- * override suspend fun onSendMessage(
- *     request: SendMessageRequest,
- *     ctx: ServerCallContext
- * ): ResponseEvent {
- *    val user = ctx.headers.getValue("user-id").let { User(it) }
- *    val newCtx = ctx.copy(state = ctx.state + (StateKeys.USER_KEY to user))
- *
- *    super.onSendMessage(request, newCtx)
+ * // On the transport side - copying the supplied context and populating state
+ * a2aJsonRpcTransportRoute("/a2a", transport) { ctx ->
+ *     val user = User(ctx.headers.getValue("user-id").first())
+ *     ctx.copy(state = ctx.state + (StateKeys.USER_KEY to user))
  * }
  *
- * // On the business logic side - retrieving user data from context
+ * // On the business logic side - retrieving user data from the context
  * val user = ctx.getFromState(StateKeys.USER_KEY)
  * ```
  *
