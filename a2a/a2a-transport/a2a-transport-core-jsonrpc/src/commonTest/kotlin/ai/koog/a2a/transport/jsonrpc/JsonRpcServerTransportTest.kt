@@ -4,7 +4,9 @@ import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AErrorReasons
 import ai.koog.a2a.exceptions.A2AInternalErrorException
+import ai.koog.a2a.exceptions.A2APermissionDeniedException
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.exceptions.A2AUnauthenticatedException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.ErrorInfo
@@ -481,6 +483,48 @@ class JsonRpcServerTransportTest {
 
         assertEquals(
             errorResponse(requestId, A2AErrorCodes.TASK_NOT_FOUND, "Task not found: task-1", A2AErrorReasons.TASK_NOT_FOUND),
+            outcome.singleError()
+        )
+    }
+
+    @Test
+    fun testAuthErrorsAreSentWithCodeMessageAndReason() = runTest {
+        listOf(
+            A2AUnauthenticatedException("Authentication required") to
+                errorResponse(
+                    requestId,
+                    -31401,
+                    "Authentication required",
+                    A2AErrorReasons.UNAUTHENTICATED
+                ),
+            A2APermissionDeniedException("Insufficient permissions for GetTask") to
+                errorResponse(
+                    requestId,
+                    -31403,
+                    "Insufficient permissions for GetTask",
+                    A2AErrorReasons.PERMISSION_DENIED
+                ),
+        ).forEach { (thrown, expected) ->
+            val handler = object : RequestHandler by MockRequestHandler {
+                override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task = throw thrown
+            }
+
+            val outcome = handle(A2AMethod.GetTask, getTaskParams, handler = handler)
+
+            assertEquals(expected, outcome.singleError(), thrown::class.simpleName)
+        }
+    }
+
+    @Test
+    fun testAuthErrorFromCallContextCustomizerIsSentAsA2AError() = runTest {
+        val outcome = handle(
+            A2AMethod.GetTask,
+            getTaskParams,
+            customizeCallContext = { throw A2AUnauthenticatedException("Missing credentials") },
+        )
+
+        assertEquals(
+            errorResponse(requestId, -31401, "Missing credentials", A2AErrorReasons.UNAUTHENTICATED),
             outcome.singleError()
         )
     }

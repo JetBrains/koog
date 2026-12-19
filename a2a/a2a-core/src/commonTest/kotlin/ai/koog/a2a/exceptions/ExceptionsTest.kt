@@ -17,6 +17,8 @@ class ExceptionsTest {
             -32007 to A2AExtendedAgentCardNotConfiguredException::class,
             -32008 to A2AExtensionSupportRequiredException::class,
             -32009 to A2AVersionNotSupportedException::class,
+            -31401 to A2AUnauthenticatedException::class,
+            -31403 to A2APermissionDeniedException::class,
         )
 
         expected.forEach { (code, exceptionClass) ->
@@ -39,11 +41,44 @@ class ExceptionsTest {
             A2AExtendedAgentCardNotConfiguredException() to "EXTENDED_AGENT_CARD_NOT_CONFIGURED",
             A2AExtensionSupportRequiredException() to "EXTENSION_SUPPORT_REQUIRED",
             A2AVersionNotSupportedException() to "VERSION_NOT_SUPPORTED",
+            A2AUnauthenticatedException() to "UNAUTHENTICATED",
+            A2APermissionDeniedException() to "PERMISSION_DENIED",
         )
 
         expected.forEach { (exception, reason) ->
             assertEquals(reason, exception.reason, exception::class.simpleName)
         }
+    }
+
+    @Test
+    fun testAuthErrorsKeepCodeMessageAndDetailsThroughCreate() {
+        val details = listOf(ErrorInfo(reason = "CUSTOM", domain = "example.com"))
+
+        val unauthenticated = A2AUnauthenticatedException("No token", details)
+        val permissionDenied = A2APermissionDeniedException("No scope", details)
+
+        assertEquals(A2AErrorCodes.UNAUTHENTICATED, unauthenticated.errorCode)
+        assertEquals(A2AErrorCodes.PERMISSION_DENIED, permissionDenied.errorCode)
+        listOf(unauthenticated, permissionDenied).forEach { original ->
+            val restored = A2AException.create(original.message, original.errorCode, original.details)
+
+            assertEquals(original::class, restored::class)
+            assertEquals(original.message, restored.message)
+            assertEquals(details, restored.details)
+            assertEquals(original.reason, restored.reason)
+        }
+    }
+
+    @Test
+    fun testAuthErrorsHaveDefaultMessages() {
+        assertEquals("Authentication required", A2AUnauthenticatedException().message)
+        assertEquals("Permission denied", A2APermissionDeniedException().message)
+    }
+
+    @Test
+    fun testAuthErrorReasonsRoundTripThroughForCode() {
+        assertEquals(A2AErrorReasons.UNAUTHENTICATED, A2AErrorReasons.forCode(A2AErrorCodes.UNAUTHENTICATED))
+        assertEquals(A2AErrorReasons.PERMISSION_DENIED, A2AErrorReasons.forCode(A2AErrorCodes.PERMISSION_DENIED))
     }
 
     @Test

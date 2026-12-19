@@ -6,9 +6,11 @@ import ai.koog.a2a.exceptions.A2AExtensionSupportRequiredException
 import ai.koog.a2a.exceptions.A2AInternalErrorException
 import ai.koog.a2a.exceptions.A2AInvalidAgentResponseException
 import ai.koog.a2a.exceptions.A2AInvalidParamsException
+import ai.koog.a2a.exceptions.A2APermissionDeniedException
 import ai.koog.a2a.exceptions.A2APushNotificationNotSupportedException
 import ai.koog.a2a.exceptions.A2ATaskNotCancelableException
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.exceptions.A2AUnauthenticatedException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.CancelTaskRequest
@@ -95,16 +97,24 @@ import kotlin.time.Duration
  *
  * ### Production usage with authorization
  *
- * Override [checkRequest] to authenticate and authorize every operation in one place, including the streaming,
- * subscribe, cancel, list, and push notification operations. Put the authenticated user into
- * [ServerCallContext.state] with the `customizeCallContext` of the route, so [checkRequest], the storages, and the
- * [AgentExecutor] can read it:
+ * The server authenticates nothing itself. Authenticate in the HTTP layer, so that a request without valid
+ * credentials is answered with HTTP 401 and a `WWW-Authenticate` challenge before A2A runs, and authorize the
+ * operation in [checkRequest]:
+ *
+ * - Wrap the route in Ktor's `authenticate { }`, and put the authenticated user into [ServerCallContext.state] with
+ *   the `customizeCallContext` of the route, so that [checkRequest], the storages, and the [AgentExecutor] can read it.
+ * - Override [checkRequest] to authorize every operation in one place, including the streaming, subscribe, cancel,
+ *   list, and push notification operations. Throw [A2AUnauthenticatedException] when there is no user, e.g. if the
+ *   route is not wrapped, and [A2APermissionDeniedException] when the user may not call the method.
  *
  * ```kotlin
  * // Define your user data and state key
  * data class AuthenticatedUser(val id: String, val permissions: Set<String>)
  *
  * val UserKey = StateKey<AuthenticatedUser>("authenticated_user")
+ *
+ * // The principal that your Ktor authentication provider produces
+ * data class UserPrincipal(val user: AuthenticatedUser)
  *
  * // Extend A2AServer with authorization
  * class AuthorizedA2AServer(
@@ -115,24 +125,34 @@ import kotlin.time.Duration
  *     override suspend fun checkRequest(method: A2AMethod, ctx: ServerCallContext) {
  *         super.checkRequest(method, ctx) // Keeps the required extensions check
  *
- *         // A2A has no authentication error, so the closest one is used
  *         val user = ctx.getFromStateOrNull(UserKey)
- *             ?: throw A2AUnsupportedOperationException("Authentication required")
+ *             ?: throw A2AUnauthenticatedException("Authentication required")
  *         if (method.value !in user.permissions) {
- *             throw A2AUnsupportedOperationException("Insufficient permissions for ${method.value}")
+ *             throw A2APermissionDeniedException("Insufficient permissions for ${method.value}")
  *         }
  *     }
  * }
  *
- * // Authenticate the request when mounting the route; authService is your own
- * a2aJsonRpcTransportRoute("/a2a", transport) { ctx ->
- *     val user = ctx.headers["Authorization"]?.firstOrNull()?.let { authService.authenticate(it) }
- *     if (user == null) ctx else ctx.copy(state = ctx.state + (UserKey to user))
+ * // Authenticate in the HTTP layer and pass the user on; "auth-bearer" is your own Ktor provider
+ * authenticate("auth-bearer") {
+ *     a2aJsonRpcTransportRoute("/a2a", transport) { ctx ->
+ *         val principal = principal<UserPrincipal>()
+ *         if (principal == null) ctx else ctx.copy(state = ctx.state + (UserKey to principal.user))
+ *     }
  * }
  * ```
  *
- * This authorizes the operation, not the task. To keep users from reaching each other's tasks, scope the [TaskStorage]
- * by the user in the context state, so that other users' tasks are reported as not found, see Storage above.
+ * Ktor's default 401 response has an empty body. To send a body, e.g. a JSON error, use an authentication provider
+ * with a customizable challenge (such as `jwt { challenge { ... } }`) or a `StatusPages` handler for the 401.
+ *
+ * ### Authentication and authorization errors
+ *
+ * The A2A specification defines no error for them. [A2AUnauthenticatedException] and [A2APermissionDeniedException]
+ * use the codes of the a2a-go SDK and, like every other A2A error, are sent as a JSON-RPC error at HTTP 200.
+ *
+ * Use them to deny an operation. Don't use them for a task or push notification config of another user: the
+ * specification forbids revealing that a resource exists. Scope the [TaskStorage] by the user in the context state,
+ * so that other users' tasks are reported as not found, see Storage above.
  *
  * ### Accessing user data in AgentExecutor
  *
@@ -873,7 +893,9 @@ public open class A2AServer(
      * By default, requires every extension the [agentCard] declares as required to be in
      * [ServerCallContext.requestedExtensions], except for [A2AMethod.GetExtendedAgentCard].
      *
-     * Override to add checks, e.g. authorization. Call `super` to keep the extension check.
+     * Override to add checks, e.g. authorization. Call `super` to keep the extension check. Throw
+     * [A2AUnauthenticatedException] for a missing or invalid user and [A2APermissionDeniedException] for a user who may
+     * not call the method, see "Production usage with authorization" in the class description.
      *
      * @throws A2AExtensionSupportRequiredException If some required extensions were not requested.
      */
