@@ -215,16 +215,16 @@ import kotlin.time.Duration
  * To serve the agent in an existing Ktor application, mount the same routes into its `routing` block.
  *
  * @param agentExecutor The executor containing the core agent logic.
- * @param agentCard The agent card describing this agent's capabilities and metadata.
- * @param agentCardExtended The extended agent card for authenticated requests, if any.
- * @param taskStorage The storage for tasks.
- * @param pushConfigStorage The storage for push notification configurations. Push notifications are enabled only if
- * both it and [pushSender] are set, and are used only when the [agentCard] declares
+ * @property agentCard The agent card describing this agent's capabilities and metadata.
+ * @property agentCardExtended The extended agent card for authenticated requests, if any.
+ * @property taskStorage The storage for tasks.
+ * @property pushConfigStorage The storage for push notification configurations. Push notifications are enabled only if
+ * both it and the push notification sender are set, and are used only when the [agentCard] declares
  * [pushNotifications][ai.koog.a2a.model.AgentCapabilities.pushNotifications].
  * @param pushSender The push notification sender, see [pushConfigStorage].
  * @param pushDelivery How push notifications are queued for webhooks that fall behind, see [PushDeliveryConfig].
- * @param idGenerator The generator of the IDs of new tasks, contexts, push notification configs, and messages created
- * by the server, e.g. the status message of a failed task.
+ * @property idGenerator The generator of the IDs of new tasks, contexts, push notification configs, and messages
+ * created by the server, e.g. the status message of a failed task.
  * @param coroutineScope The scope of all turns, agent jobs, event processing, etc. They run under a child supervisor
  * job of it, so it needn't be a supervisor: a failing agent doesn't cancel it. See [shutdown] and [cancel] for
  * stopping them.
@@ -235,17 +235,17 @@ import kotlin.time.Duration
  * [RequestContext.referencedTasks].
  */
 public open class A2AServer(
-    protected val agentExecutor: AgentExecutor,
+    private val agentExecutor: AgentExecutor,
     protected val agentCard: AgentCard,
     protected val agentCardExtended: AgentCard? = null,
     protected val taskStorage: TaskStorage = InMemoryTaskStorage(),
     protected val pushConfigStorage: PushNotificationConfigStorage? = null,
-    protected val pushSender: PushNotificationSender? = null,
-    protected val pushDelivery: PushDeliveryConfig = PushDeliveryConfig.Resync(),
+    private val pushSender: PushNotificationSender? = null,
+    pushDelivery: PushDeliveryConfig = PushDeliveryConfig.Resync(),
     protected val idGenerator: IdGenerator = UuidIdGenerator,
-    protected val coroutineScope: CoroutineScope = CoroutineScope(SupervisorJob()),
-    protected val streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
-    protected val loadReferencedTasks: Boolean = false,
+    coroutineScope: CoroutineScope = CoroutineScope(SupervisorJob()),
+    private val streamDelivery: StreamDeliveryConfig = StreamDeliveryConfig.Evict(),
+    private val loadReferencedTasks: Boolean = false,
 ) : RequestHandler {
     private companion object {
         private const val MIN_LIST_TASKS_PAGE_SIZE = 1
@@ -466,7 +466,7 @@ public open class A2AServer(
      * A task result is read from [taskStorage] at that point like GetTask, with the history limited to
      * [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength] and all artifacts.
      *
-     * The agent keeps running in [coroutineScope] after the response is returned.
+     * The agent keeps running in the server's coroutine scope after the response is returned.
      *
      * ### Turn
      *
@@ -571,7 +571,7 @@ public open class A2AServer(
      * - Errors of the request are thrown before the first event.
      * - If the server is shut down before the stream ends, its last event is the error [A2AInternalErrorException]
      *   "Server is shut down".
-     * - If the client falls behind and the stream is evicted (see [streamDelivery]), its last event is an
+     * - If the client falls behind and the stream is evicted (see [StreamDeliveryConfig]), its last event is an
      *   [A2AInternalErrorException] too, while the turn goes on.
      *
      * @throws A2AUnsupportedOperationException If streaming is not supported, before the first event.
@@ -687,7 +687,7 @@ public open class A2AServer(
      *   supported or the task is in a terminal state, [A2ATaskNotFoundException] if the task doesn't exist.
      * - If the server is shut down before the task is terminal (see [shutdown]), the stream's last event is the error
      *   [A2AInternalErrorException] "Server is shut down".
-     * - If the client falls behind and the stream is evicted (see [streamDelivery]), its last event is an
+     * - If the client falls behind and the stream is evicted (see [StreamDeliveryConfig]), its last event is an
      *   [A2AInternalErrorException] too.
      */
     override fun onSubscribeToTask(
@@ -915,7 +915,7 @@ public open class A2AServer(
      *    receive the events meanwhile; they aren't waited for.
      * 3. Then, or once [gracePeriod] has passed, whichever comes first, shuts down as [cancel] does: the turns still
      *    running are cut, the remaining push notifications are dropped, and the open streams end. If everything has
-     *    finished in time, the open streams first deliver the events queued for them (see [streamDelivery]); at the
+     *    finished in time, the open streams first deliver the events queued for them (see [StreamDeliveryConfig]); at the
      *    deadline, as with [cancel], those are dropped.
      *
      * An agent that ignores cancellation may keep running after that; what the shutdown itself may still wait for is
@@ -927,7 +927,7 @@ public open class A2AServer(
      * the earliest deadline wins, so a call with a shorter [gracePeriod] shuts down sooner, while a longer one never
      * delays it.
      *
-     * [cancel] (or cancelling [coroutineScope]) shuts down at once, and the waiting calls return. If the calling
+     * [cancel] (or cancelling the coroutine scope the server was created with) shuts down at once, and the waiting calls return. If the calling
      * coroutine is cancelled while waiting, the server shuts down at once, as by [cancel], before the
      * [CancellationException] is rethrown.
      *
@@ -954,7 +954,7 @@ public open class A2AServer(
      * - The running agents are cancelled and their tasks keep their last persisted state.
      * - Pending push notifications are dropped.
      *
-     * Cancels only the server's own jobs, not [coroutineScope]. Idempotent; a waiting [shutdown] returns.
+     * Cancels only the server's own jobs, not the coroutine scope the server was created with. Idempotent; a waiting [shutdown] returns.
      *
      * ### What may still run
      *
