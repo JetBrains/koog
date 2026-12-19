@@ -640,8 +640,8 @@ internal class TurnManager(
         } catch (e: TurnNotActiveException) {
             e
         } catch (e: Exception) {
-            // Unless the caller is cancelled, a CancellationException (e.g. from the cancelled agent job) is a failure.
-            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            // The caller's cancellation propagates; any other exception, even a CancellationException, is a failure.
+            currentCoroutineContext().ensureActive()
             val error = if (e is CancellationException) AgentCancellationFailure(e) else e
 
             /*
