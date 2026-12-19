@@ -16,6 +16,7 @@ import ai.koog.a2a.transport.ServerCallContext
  * - Scoping: storages may scope every method that takes a [ServerCallContext] by it, e.g. by an owner in
  *   [ServerCallContext.state] and by [ServerCallContext.tenant]. A task not visible to the caller is reported as not
  *   found.
+ * - Tenant: read it from the [ServerCallContext], not from a request's `tenant`.
  * - Visibility: a task stays visible to the context that created or updated it, at least for the rest of that turn
  *   or cancellation.
  *

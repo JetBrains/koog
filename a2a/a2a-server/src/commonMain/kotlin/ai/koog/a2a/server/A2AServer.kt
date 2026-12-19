@@ -602,7 +602,7 @@ public open class A2AServer(
         checkRequest(A2AMethod.GetTask, ctx)
         validateHistoryLength(request.historyLength)
 
-        return taskStorage.get(request, ctx)
+        return taskStorage.get(request.copy(tenant = ctx.tenant), ctx)
             ?: throw A2ATaskNotFoundException("Task '${request.id}' not found")
     }
 
@@ -622,7 +622,7 @@ public open class A2AServer(
         }
         validateHistoryLength(request.historyLength)
 
-        return taskStorage.list(request, ctx)
+        return taskStorage.list(request.copy(tenant = ctx.tenant), ctx)
     }
 
     private fun validateHistoryLength(historyLength: Int?) {
@@ -744,7 +744,7 @@ public open class A2AServer(
         val pushStorage = storageIfPushNotificationSupported()
         checkTaskExists(request.taskId, ctx)
 
-        return pushStorage.get(request, ctx)
+        return pushStorage.get(request.copy(tenant = ctx.tenant), ctx)
             ?: throw A2ATaskNotFoundException(
                 "Push notification config '${request.id}' not found for task '${request.taskId}'"
             )
@@ -760,7 +760,7 @@ public open class A2AServer(
         val pushStorage = storageIfPushNotificationSupported()
         checkTaskExists(request.taskId, ctx)
 
-        return pushStorage.list(request, ctx)
+        return pushStorage.list(request.copy(tenant = ctx.tenant), ctx)
     }
 
     override suspend fun onDeleteTaskPushNotificationConfig(
@@ -773,7 +773,7 @@ public open class A2AServer(
         val pushStorage = storageIfPushNotificationSupported()
         checkTaskExists(request.taskId, ctx)
 
-        pushStorage.delete(request, ctx)
+        pushStorage.delete(request.copy(tenant = ctx.tenant), ctx)
     }
 
     /**
