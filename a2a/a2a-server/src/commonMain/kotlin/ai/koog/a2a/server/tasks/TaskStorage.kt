@@ -20,7 +20,21 @@ import ai.koog.a2a.transport.ServerCallContext
  * - Visibility: a task stays visible to the context that created or updated it, at least for the rest of that turn
  *   or cancellation.
  *
- * Implementations must ensure concurrency safety.
+ * ### Server guarantees
+ *
+ * - Writes of one task are serialized: the server calls [update] and [appendHistory] for a task one at a time.
+ * - The server calls them under the task's lock, and [update] isn't cancellable, so a slow storage stalls that task's
+ *   publishing, subscriptions and turn ends.
+ * - A read with the context of a write returns that write.
+ *
+ * Reads, e.g. GetTask, and operations on other tasks still run concurrently with a write: implementations must ensure
+ * concurrency safety.
+ *
+ * ### Errors
+ *
+ * - [TaskOperationException]: only for an event that can't be applied. The server reports the event as an invalid agent
+ *   response.
+ * - Any other exception reaches the agent, and fails the turn as an internal error unless the agent handles it.
  *
  * Let a [kotlinx.coroutines.CancellationException] escape only for the caller's own cancellation; wrap an internal
  * timeout, e.g. of [kotlinx.coroutines.withTimeout], in an ordinary exception.
@@ -64,7 +78,8 @@ public interface TaskStorage {
     /**
      * Persists an event of a turn, or the cancellation forced by CancelTask. A [Task] for a missing task creates it.
      * An event for a stored task must have the effect of [Task.apply]: a later read returns what `task.apply(event)`
-     * returns for the stored task, up to the trimming allowed below.
+     * returns for the stored task, up to the trimming allowed below. Its metadata merges are shallow: the event's
+     * top-level keys replace those of the stored metadata.
      *
      * A storage may trim or redact what it keeps, provided reads still return the id, contextId and status state as
      * last written, and kept messages keep their messageId.
@@ -81,8 +96,9 @@ public interface TaskStorage {
      * A storage that can tell whether a failed write committed, e.g. by reading it back, should resolve it and return
      * normally if it did.
      *
-     * @param callContext The context of the turn or the CancelTask; an owner-aware storage may record the owner from
-     * it.
+     * @param callContext The context of the turn or the CancelTask. An owner-aware storage records the owner only when
+     * a [Task] event creates the task: later events and the cancellation may carry the context of another authorized
+     * caller.
      * @throws TaskOperationException If the event can't be applied: a non-[Task] event for a missing task, an event
      * that [Task.apply] rejects, or a [Task] event that would create a task whose id is held under another scope.
      */
