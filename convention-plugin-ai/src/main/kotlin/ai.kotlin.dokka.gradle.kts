@@ -1,3 +1,5 @@
+import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
+
 plugins {
     id("org.jetbrains.dokka")
 }
@@ -6,6 +8,8 @@ dokka {
     dokkaSourceSets {
         configureEach {
             includes.from("Module.md")
+
+            documentedVisibilities(VisibilityModifier.Public, VisibilityModifier.Protected)
 
             pluginsConfiguration.html {
                 footerMessage = "Copyright © 2000-2025 JetBrains s.r.o."
