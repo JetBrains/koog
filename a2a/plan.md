@@ -272,6 +272,37 @@ fixes. Public API breaks in `a2a/` were accepted for them.
 | 4.3 | Re-enable CI: remove `if: false` at `.github/workflows/a2a-tck-test.yml:22`. Optionally pass `--transport jsonrpc`. The TCK pin is already v1, and the rest of the workflow still fits. | 🟡      | Workflow updated, still disabled (`if: false` kept on purpose until 1.0 is done): full run with `--transport jsonrpc -v`, `timeout-minutes: 20`, the SUT started through `run_sut.sh` with its output in `server.log` and awaited by polling `/.well-known/agent-card.json`, and the TCK `reports/**` plus `server.log` uploaded with `if: always()`. The local run of the same steps ended with pytest exit 1 (4 card caching failures) until the card route got its caching headers; the full run now exits 0 (100 passed, 165 skipped, 0 failed). Removing `if: false` is left. |
 | 4.4 | Gate: all MUST tests green. (SHOULD tests xfail only inside the requirement runner; the card caching tests fail hard.) | ✅      | The gate is the pytest exit code of the full run (`--transport jsonrpc`): 0, 100 passed, 165 skipped, 0 failed. It was red only because of the 4 card caching tests (CARD-CACHE-001..003); the card route now sends the caching headers by default. |
 
+### Phase 5A: Keep the 0.3 SDK as a deprecated `v0_3` copy
+
+Goal (user, 2026-12-19): existing users of the 0.3 A2A SDK can keep using it for a while. The 1.0 SDK changes public
+API and behaviour, so making it backwards compatible isn't worth it. Instead, ship a frozen copy of the whole 0.3 SDK
+from `develop`, relocated so it doesn't clash with 1.0: new module/artifact names and a `v0_3` package segment. For
+users it is still a breaking change, but only an import (and dependency) change. All public 0.3 API is deprecated.
+
+Scope of the copy (from `origin/develop`, not from this branch):
+- the `a2a/*` library modules: `a2a-core`, `a2a-client`, `a2a-server`, the three `a2a-transport-*` modules, and the
+  test utilities (`a2a-test`) the copied tests need;
+- the feature modules `agents-features-a2a-{core,client,server}`;
+- the A2A examples (`examples/simple-examples/.../example/a2a/`);
+- the A2A docs (`docs/docs/a2a/*.md`).
+
+| #    | Item | Status |
+|------|------|--------|
+| 5A.0 | Research (running): (1) can the whole 0.3 API be deprecated in a couple of places (build config, one file, compiler option) so users still get warnings at use sites, instead of `@Deprecated` on every public symbol; (2) inventory of the 0.3 modules, packages, artifact ids, dependents and clashes with 1.0; (3) naming options, risks, effort. Report: `.agents/research/V0_3-PRESERVATION.md`. | 🔄 |
+| 5A.1 | Decide the names (user): Gradle module paths, artifact ids, packages (where the `v0_3` segment goes, e.g. `ai.koog.a2a.v0_3.*` and `ai.koog.agents.a2a.v0_3.*`), directory layout, docs and example locations. | ❌ |
+| 5A.2 | Copy the 0.3 modules from `develop` under the new names and packages. Update every cross-reference in the copied code (imports, KDoc links, Gradle project dependencies, `Module.md`, resources) so it compiles and its tests pass where they are. Wire format must not change (`@SerialName`s, discriminators, JSON-RPC method names). | ❌ |
+| 5A.3 | Deprecate all public 0.3 API with the approach chosen from 5A.0 (message pointing to the 1.0 SDK and a migration guide). | ❌ |
+| 5A.4 | Copy the 0.3 feature modules and examples the same way, pointing at the relocated 0.3 SDK. | ❌ |
+| 5A.5 | Copy the 0.3 docs to a separate, clearly marked deprecated section, with a link to the 1.0 docs and the migration guide. | ❌ |
+| 5A.6 | Build integration: register the modules in `settings.gradle.kts`, publishing, aggregate modules (`koog-agents`, `koog-agents-additions`) if they should include 0.3, Dokka, CI. Decide which 0.3 tests keep running (unit tests; Docker tests against the 0.3 Python test server; the 0.3 TCK SUT). | ❌ |
+
+Open questions (to settle in 5A.1/5A.6, after the research):
+- Do the aggregate artifacts (`koog-agents`, `koog-agents-additions`) ship 0.3, 1.0, or both?
+- Which 0.3 tests and test servers are kept (and run in CI)?
+- How long 0.3 stays, and the deprecation level over time (WARNING now, ERROR later, then removal).
+- Do the 1.0 feature modules (Phase 5) and examples keep the current module names, with the 0.3 copies taking new
+  names? (Assumed yes.)
+
 ### Phase 5: Dependents outside `a2a/`
 
 These modules block the root `./gradlew build`.
