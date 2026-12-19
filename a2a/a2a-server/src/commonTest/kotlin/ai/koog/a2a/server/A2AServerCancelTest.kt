@@ -25,6 +25,7 @@ import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.turn.TurnEventProcessor
 import ai.koog.a2a.server.turn.genericFailureMessage
 import ai.koog.a2a.transport.ServerCallContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -568,6 +569,36 @@ class A2AServerCancelTest {
         val failure = assertFailsWith<IllegalStateException> { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
 
         assertSame(cancelFailure, failure)
+        val stored = assertNotNull(taskStorage.read(TASK_ID))
+        // The timestamp is taken by the server's clock.
+        assertNotNull(stored.status.timestamp)
+        val failedStatus = TaskStatus(
+            state = TaskState.TASK_STATE_FAILED,
+            message = FixedIdGenerator(messageId = "generated-message-id").genericFailureMessage(TASK_ID, CONTEXT_ID),
+            timestamp = stored.status.timestamp,
+        )
+        assertEquals(working.copy(status = failedStatus), stored)
+        // The requester's blocking call ends with the failed task.
+        assertEquals<Event>(stored, response.await())
+    }
+
+    @Test
+    fun testExecutorCancelThatAwaitsCancelledAgentJobMarksTaskFailed() = runTest(timeout = TEST_TIMEOUT) {
+        val running = RunningTask()
+        // Rethrows the agent job's CancellationException while the caller itself is not cancelled.
+        val awaitingCancel = CancelHandler { _, agentJob ->
+            assertNotNull(agentJob).cancel()
+            agentJob.await()
+        }
+        val server = createServer(mapOf("run" to running.script), awaitingCancel)
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        running.started.await()
+        val working = assertNotNull(taskStorage.read(TASK_ID))
+
+        val failure = assertFailsWith<Exception> { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+
+        assertIs<CancellationException>(failure.cause)
+        assertFalse(failure is CancellationException)
         val stored = assertNotNull(taskStorage.read(TASK_ID))
         // The timestamp is taken by the server's clock.
         assertNotNull(stored.status.timestamp)
