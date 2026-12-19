@@ -37,11 +37,16 @@ import ai.koog.a2a.transport.jsonrpc.model.JsonRpcRequest
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcResponse
 import ai.koog.a2a.transport.jsonrpc.model.JsonRpcSuccessResponse
 import ai.koog.a2a.transport.jsonrpc.model.RequestId
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -52,6 +57,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class JsonRpcServerTransportTest {
     private val json = A2AJson
@@ -560,6 +567,136 @@ class JsonRpcServerTransportTest {
             json.decodeFromJsonElement<Event>(assertIs<JsonRpcSuccessResponse>(first).result)
         )
         assertEquals(A2AErrorCodes.INTERNAL_ERROR, assertIs<JsonRpcErrorResponse>(second).error.code)
+    }
+
+    @Test
+    fun testCancellationExceptionWhileCallerIsActiveIsInternalError() = runTest {
+        val handler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task =
+                withTimeout(1.milliseconds) { awaitCancellation() }
+        }
+
+        val outcome = handle(A2AMethod.GetTask, getTaskParams, handler = handler)
+
+        assertEquals(plainError(requestId, A2AErrorCodes.INTERNAL_ERROR, "Internal error"), outcome.singleError())
+    }
+
+    @Test
+    fun testCancellationExceptionInCallContextCustomizerWhileCallerIsActiveIsInternalError() = runTest {
+        val outcome = handle(
+            A2AMethod.GetTask,
+            getTaskParams,
+            customizeCallContext = { withTimeout(1.milliseconds) { awaitCancellation() } },
+        )
+
+        assertEquals(plainError(requestId, A2AErrorCodes.INTERNAL_ERROR, "Internal error"), outcome.singleError())
+    }
+
+    @Test
+    fun testStreamingCancellationExceptionBeforeFirstEventWhileCallerIsActiveIsPlainResponse() = runTest {
+        val handler = object : RequestHandler by MockRequestHandler {
+            override fun onSubscribeToTask(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> =
+                flow { withTimeout(1.milliseconds) { awaitCancellation() } }
+        }
+
+        val outcome = handle(A2AMethod.SubscribeToTask, subscribeParams, handler = handler)
+
+        assertEquals(plainError(requestId, A2AErrorCodes.INTERNAL_ERROR, "Internal error"), outcome.singleError())
+    }
+
+    @Test
+    fun testStreamingCancellationExceptionAfterFirstEventWhileCallerIsActiveIsLastStreamEvent() = runTest {
+        val handler = object : RequestHandler by MockRequestHandler {
+            override fun onSubscribeToTask(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> =
+                flow {
+                    emit(MockRequestHandler.taskGet)
+                    withTimeout(1.milliseconds) { awaitCancellation() }
+                }
+        }
+
+        val outcome = handle(A2AMethod.SubscribeToTask, subscribeParams, handler = handler)
+
+        assertEquals(emptyList(), outcome.responses)
+        assertEquals(
+            listOf(
+                JsonRpcSuccessResponse(
+                    id = requestId,
+                    result = json.encodeToJsonElement<Event>(MockRequestHandler.taskGet),
+                    jsonrpc = JSONRPC_VERSION,
+                ),
+                plainError(requestId, A2AErrorCodes.INTERNAL_ERROR, "Internal error"),
+            ),
+            outcome.streamed
+        )
+    }
+
+    @Test
+    fun testCallerCancellationPropagatesWithoutResponse() = runTest {
+        val handlerStarted = CompletableDeferred<Unit>()
+        val handler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task {
+                handlerStarted.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val responses = mutableListOf<JsonRpcResponse>()
+
+        val call = launch {
+            JsonRpcServerTransport(handler).handleRequest(
+                requestRaw = rawRequest(A2AMethod.GetTask.value, getTaskParams),
+                ctx = v1Ctx,
+                respond = { responses += it },
+                respondStreaming = { error("Unexpected stream") },
+            )
+        }
+        handlerStarted.await()
+        call.cancelAndJoin()
+
+        assertTrue(call.isCancelled)
+        assertEquals(emptyList(), responses)
+    }
+
+    @Test
+    fun testCallerCancellationEndsStreamWithoutErrorEvent() = runTest {
+        val handler = object : RequestHandler by MockRequestHandler {
+            override fun onSubscribeToTask(request: SubscribeToTaskRequest, ctx: ServerCallContext): Flow<Event> =
+                flow {
+                    emit(MockRequestHandler.taskGet)
+                    awaitCancellation()
+                }
+        }
+        val responses = mutableListOf<JsonRpcResponse>()
+        val streamed = mutableListOf<JsonRpcResponse>()
+        val firstEventStreamed = CompletableDeferred<Unit>()
+
+        val call = launch {
+            JsonRpcServerTransport(handler).handleRequest(
+                requestRaw = rawRequest(A2AMethod.SubscribeToTask.value, subscribeParams),
+                ctx = v1Ctx,
+                respond = { responses += it },
+                respondStreaming = { stream ->
+                    stream.collect {
+                        streamed += it
+                        firstEventStreamed.complete(Unit)
+                    }
+                },
+            )
+        }
+        firstEventStreamed.await()
+        call.cancelAndJoin()
+
+        assertTrue(call.isCancelled)
+        assertEquals(emptyList(), responses)
+        assertEquals(
+            listOf<JsonRpcResponse>(
+                JsonRpcSuccessResponse(
+                    id = requestId,
+                    result = json.encodeToJsonElement<Event>(MockRequestHandler.taskGet),
+                    jsonrpc = JSONRPC_VERSION,
+                ),
+            ),
+            streamed
+        )
     }
 
     @Test

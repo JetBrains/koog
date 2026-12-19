@@ -19,6 +19,9 @@ import ai.koog.a2a.transport.ServerCallContext
  *   storages only report absence (`null`, empty list, no-op).
  *
  * Implementations must ensure concurrency safety.
+ *
+ * Let a [kotlinx.coroutines.CancellationException] escape only for the caller's own cancellation; wrap an internal
+ * timeout, e.g. of [kotlinx.coroutines.withTimeout], in an ordinary exception.
  */
 public interface PushNotificationConfigStorage {
     /**

@@ -13,6 +13,9 @@ import ai.koog.a2a.transport.ServerCallContext
  *
  * Implementations must ensure concurrency safety. The server serializes turns per task, not per context, so
  * concurrent turns of one context may interleave writes, and a read followed by a replace can lose updates.
+ *
+ * Let a [kotlinx.coroutines.CancellationException] escape only for the caller's own cancellation; wrap an internal
+ * timeout, e.g. of [kotlinx.coroutines.withTimeout], in an ordinary exception.
  */
 public interface MessageStorage {
     /**

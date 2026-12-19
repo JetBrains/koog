@@ -30,6 +30,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.catch
@@ -109,9 +111,8 @@ public open class JsonRpcServerTransport(
         // First step - parse the JSON request
         val jsonRequest = try {
             parseJsonRequest(requestRaw)
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             respond(toJsonRpcErrorResponse(e))
             return
         }
@@ -119,9 +120,8 @@ public open class JsonRpcServerTransport(
         // Second step - parse the JSON-RPC request from JSON
         val jsonRpcRequest = try {
             parseJsonRpcRequest(jsonRequest)
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
             return
         }
@@ -137,9 +137,8 @@ public open class JsonRpcServerTransport(
             } else {
                 respond(onRequest(jsonRpcRequest.request, callCtx))
             }
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
         }
     }
@@ -241,9 +240,8 @@ public open class JsonRpcServerTransport(
                 else ->
                     throw A2AMethodNotFoundException("Non-streaming method not found: ${request.method}")
             }
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             toJsonRpcErrorResponse(e, request.id)
         }
     }
@@ -269,11 +267,10 @@ public open class JsonRpcServerTransport(
         }
             .map { it as JsonRpcResponse }
             .catch { thr ->
-                when (thr) {
-                    is CancellationException -> throw thr
-                    is Exception -> emit(toJsonRpcErrorResponse(thr, request.id))
-                    else -> throw thr
-                }
+                if (thr !is Exception) throw thr
+
+                currentCoroutineContext().ensureActive()
+                emit(toJsonRpcErrorResponse(thr, request.id))
             }
     }
 
@@ -354,9 +351,11 @@ public open class JsonRpcServerTransport(
      * Converts [e] to a [JsonRpcErrorResponse] as [ServerTransport] requires. An exception that is not an
      * [A2AException] is logged here, never sent.
      *
+     * A [CancellationException] is converted like any other exception; the caller checks first that the current
+     * coroutine is not cancelled, and lets its cancellation propagate.
+     *
      * @param e The exception to convert.
      * @param requestId The ID of the request being answered, `null` if it is unknown.
-     * @throws CancellationException If [e] is one.
      */
     protected open fun toJsonRpcErrorResponse(
         e: Exception,
@@ -364,8 +363,6 @@ public open class JsonRpcServerTransport(
     ): JsonRpcErrorResponse {
         val a2aException: A2AException = when (e) {
             is A2AException -> e
-
-            is CancellationException -> throw e
 
             else -> {
                 logger.warn(e) { "Non-A2A exception was detected when responding to request [requestId=$requestId]" }
