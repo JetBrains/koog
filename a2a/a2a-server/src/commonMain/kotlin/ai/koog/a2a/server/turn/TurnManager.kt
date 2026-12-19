@@ -640,12 +640,16 @@ internal class TurnManager(
         } catch (e: TurnNotActiveException) {
             e
         } catch (e: Exception) {
+            // Unless the caller is cancelled, a CancellationException (e.g. from the cancelled agent job) is a failure.
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            val error = if (e is CancellationException) AgentCancellationFailure(e) else e
+
             /*
              * A cancelled agent job counts as completed, so nothing else would end a task the executor left running.
              * Joined first, so the agent can't publish after the FAILED update. The generic message, since the
              * failureMessage hook must run under no lock.
              */
-            if (e !is CancellationException && agentJob?.isCancelled == true) {
+            if (agentJob?.isCancelled == true) {
                 try {
                     agentJob.join()
                     val stored = taskStorage.get(lookup, ctx)
@@ -667,10 +671,10 @@ internal class TurnManager(
                 } catch (failure: Exception) {
                     if (failure is CancellationException) throw failure
                     // E.g. the task became terminal after the read: the caller still gets the executor's exception.
-                    e.addSuppressed(failure)
+                    error.addSuppressed(failure)
                 }
             }
-            throw e
+            throw error
         }
 
         var current = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
@@ -880,8 +884,9 @@ internal fun shutdownError(message: String, taskId: String?): A2AInternalErrorEx
 )
 
 /**
- * The agent's own [CancellationException], rethrown from the agent job as a failure. It keeps the message of the
- * original exception, so the requester gets the same error as for any other agent crash.
+ * A [CancellationException] of the agent or of the executor's cancel that isn't a cancellation of the caller, rethrown
+ * as a failure. It keeps the message of the original exception, so the caller gets the same error as for any other
+ * crash.
  */
 internal class AgentCancellationFailure(cause: CancellationException) : IllegalStateException(cause.message, cause)
 
