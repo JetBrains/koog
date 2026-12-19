@@ -51,6 +51,19 @@ class GlobPatternTest {
     }
 
     @Test
+    fun testNegatedCharacterSetMatching() {
+        val pattern = GlobPattern("file-[!a].txt")
+        assertFalse(pattern.matches("file-a.txt"))
+        assertFalse(pattern.matches("file-!.txt"))
+        assertTrue(pattern.matches("file-b.txt"))
+        assertTrue(pattern.matches("file-d.txt"))
+
+        val rangePattern = GlobPattern("file-[!a-z].txt")
+        assertTrue(rangePattern.matches("file-1.txt"))
+        assertFalse(rangePattern.matches("file-m.txt"))
+    }
+
+    @Test
     fun testMultiplePatterns() {
         val pattern = GlobPattern("src/**/*.[jk]t")
         assertTrue(pattern.matches("src/main/kotlin/File.kt"))
