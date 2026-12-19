@@ -3,6 +3,7 @@ package ai.koog.agents.ext.agent
 import ai.koog.agents.core.agent.AIAgent
 import ai.koog.agents.core.agent.GraphAIAgent.FeatureContext
 import ai.koog.agents.core.agent.config.AIAgentConfig
+import ai.koog.agents.core.agent.entity.createStorageKey
 import ai.koog.agents.core.agent.entity.ToolSelectionStrategy
 import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.core.tools.Tool
@@ -919,6 +920,45 @@ class SubgraphWithTaskTest {
     }
 
     //endregion
+
+    @Test
+    @JsName("testSubgraphWithTaskFinalizesWhenSavedToolsMissingFromStorage")
+    fun `test subgraphWithTask finalizes when saved tools are missing from storage`() = runTest {
+        // Regression test for #2367: checkpoints drop the non-serializable
+        // List<ToolDescriptor> saved by setupTask, so a resumed agent reaches
+        // finalizeTask without it and used to throw a NullPointerException.
+        // Removing both saved entries mid-run simulates that resumed state.
+        val blankTool = TestBlankTool()
+        val finishTool = TestFinishTool
+        val toolRegistry = ToolRegistry { tool(blankTool) }
+        val inputRequest = "Test input"
+        val blankToolResult = "I'm done"
+        val mockExecutor = getMockExecutor(serializer) {
+            mockLLMToolCall(blankTool, TestBlankTool.Args(blankToolResult)) onRequestEquals inputRequest
+            mockLLMToolCall(finishTool, TestFinishTool.Args()) onRequestContains blankToolResult
+        }
+        createAgent(
+            model = OpenAIModels.Chat.GPT4o,
+            parallelTools = false,
+            toolRegistry = toolRegistry,
+            executor = mockExecutor,
+            finishTool = finishTool,
+            installFeatures = {
+                install(EventHandler) {
+                    onToolCallStarting { eventContext ->
+                        eventContext.context.storage.remove(
+                            createStorageKey<List<ToolDescriptor>>("all-available-tools")
+                        )
+                        eventContext.context.storage.remove(
+                            createStorageKey<List<String>>("all-available-tool-names")
+                        )
+                    }
+                }
+            }
+        ).use { agent ->
+            agent.run(inputRequest, null)
+        }
+    }
 
     //region Private Methods
 

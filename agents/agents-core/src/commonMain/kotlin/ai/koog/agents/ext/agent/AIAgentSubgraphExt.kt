@@ -646,6 +646,10 @@ public fun <Input, Output, OutputTransformed> AIAgentSubgraphBuilderBase<Input, 
     defineTask: suspend AIAgentGraphContextBase.(Input) -> String
 ) {
     val originalToolsKey = createStorageKey<List<ToolDescriptor>>("all-available-tools")
+    // ToolDescriptor is not serializable, so the list above is dropped from checkpoints.
+    // Keep the names as well: they survive serialization and let a resumed agent
+    // reconstruct the original tool set from the tools it still has.
+    val originalToolNamesKey = createStorageKey<List<String>>("all-available-tool-names")
     val askAssistantToFinishCounterKey = createStorageKey<Int>("ask-assistant-to-finish-counter")
 
     val maxAssistantResponses = assistantResponseRepeatMax ?: SubgraphWithTaskUtils.ASSISTANT_RESPONSE_REPEAT_MAX
@@ -654,6 +658,7 @@ public fun <Input, Output, OutputTransformed> AIAgentSubgraphBuilderBase<Input, 
         llm.writeSession {
             // Save tools to restore after the subgraph is finished
             storage.set(originalToolsKey, tools)
+            storage.set(originalToolNamesKey, tools.map { it.name })
 
             // Append finish tool to tools if it's not present yet
             if (finishTool.descriptor !in tools) {
@@ -682,8 +687,14 @@ public fun <Input, Output, OutputTransformed> AIAgentSubgraphBuilderBase<Input, 
                     }
                 }
             }
-            // Restore original tools
-            tools = storage.get(originalToolsKey)!!
+            // Restore original tools. After a checkpoint resume the descriptor list
+            // is gone (it cannot be serialized), so fall back to the saved names,
+            // and finally to simply dropping the finish tool added by setupTask.
+            tools = storage.get(originalToolsKey)
+                ?: storage.get(originalToolNamesKey)?.let { originalNames ->
+                    tools.filter { it.name in originalNames }
+                }
+                ?: tools.filterNot { it == finishTool.descriptor }
         }
 
         // Take the first finish tool and return as a result
