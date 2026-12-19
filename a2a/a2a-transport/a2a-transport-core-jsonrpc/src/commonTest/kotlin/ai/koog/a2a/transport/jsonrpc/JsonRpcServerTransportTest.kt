@@ -452,15 +452,6 @@ class JsonRpcServerTransportTest {
     }
 
     @Test
-    fun testEmptyParamNameIsInvalidParams() = runTest {
-        assertErrorResponse(
-            //language=JSON
-            """{"jsonrpc":"2.0","id":"test-1","method":"$getTask","params":{"":"x"}}""",
-            plainError(requestId, A2AErrorCodes.INVALID_PARAMS, "Empty parameter names are not allowed"),
-        )
-    }
-
-    @Test
     fun testRequestWithoutParams() = runTest {
         val outcome = JsonRpcServerTransport(MockRequestHandler).handle(
             //language=JSON

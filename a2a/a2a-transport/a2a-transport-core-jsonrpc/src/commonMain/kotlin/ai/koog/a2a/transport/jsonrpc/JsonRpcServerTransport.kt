@@ -460,7 +460,7 @@ public open class JsonRpcServerTransport(
      * @throws A2AInvalidRequestException If `jsonrpc` is not the string `2.0`, the `id` is missing, the `method` is not
      * a string, or the `params` are a scalar.
      * @throws A2AMethodNotFoundException If the method is unknown.
-     * @throws A2AInvalidParamsException If the params are `null` or an array, or an object with an empty parameter name.
+     * @throws A2AInvalidParamsException If the params are `null` or an array.
      */
     protected fun parseJsonRpcRequest(jsonRequest: ParsedJsonRequest): ParsedJsonRpcRequest {
         val body = jsonRequest.body
@@ -483,12 +483,7 @@ public open class JsonRpcServerTransport(
         val params = when (val element = body["params"]) {
             null -> JsonNull
 
-            is JsonObject -> element.also {
-                // An empty name matches no request field, so reject it rather than silently ignore it
-                if (it.keys.any { name -> name.isEmpty() }) {
-                    throw A2AInvalidParamsException("Empty parameter names are not allowed")
-                }
-            }
+            is JsonObject -> element
 
             // JSON-RPC requires structured params; A2A uses named ones, so an array or null is invalid params
             is JsonArray, is JsonNull -> throw A2AInvalidParamsException("The request params must be a JSON object")
