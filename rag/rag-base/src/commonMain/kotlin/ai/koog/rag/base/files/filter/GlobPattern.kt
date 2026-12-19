@@ -49,6 +49,9 @@ public class GlobPattern(pattern: String, caseSensitive: Boolean = true) {
                 .replace("*", "[^/]*")
                 .replace("\$DOUBLE_STAR$", ".*")
                 .replace("?", ".")
+                // Glob negates a character set with [!...], regex with [^...];
+                // keep '!' itself excluded, as in [!a] not matching "!".
+                .replace("[!", "[^!")
 
             // Handle leading **/ pattern
             val finalRegexPattern = if (glob.startsWith("**/")) {
