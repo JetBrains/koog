@@ -22,6 +22,10 @@ public object A2AErrorCodes {
     public const val EXTENDED_AGENT_CARD_NOT_CONFIGURED: Int = -32007
     public const val EXTENSION_SUPPORT_REQUIRED: Int = -32008
     public const val VERSION_NOT_SUPPORTED: Int = -32009
+
+    // Authentication and authorization: not defined by the A2A specification, see A2AUnauthenticatedException
+    public const val UNAUTHENTICATED: Int = -31401
+    public const val PERMISSION_DENIED: Int = -31403
 }
 
 /**
@@ -39,6 +43,8 @@ public object A2AErrorReasons {
     public const val EXTENDED_AGENT_CARD_NOT_CONFIGURED: String = "EXTENDED_AGENT_CARD_NOT_CONFIGURED"
     public const val EXTENSION_SUPPORT_REQUIRED: String = "EXTENSION_SUPPORT_REQUIRED"
     public const val VERSION_NOT_SUPPORTED: String = "VERSION_NOT_SUPPORTED"
+    public const val UNAUTHENTICATED: String = "UNAUTHENTICATED"
+    public const val PERMISSION_DENIED: String = "PERMISSION_DENIED"
 
     /**
      * Returns the [ErrorInfo.reason] for the given A2A error [errorCode], or `null` if the protocol defines none
@@ -54,6 +60,8 @@ public object A2AErrorReasons {
         A2AErrorCodes.EXTENDED_AGENT_CARD_NOT_CONFIGURED -> EXTENDED_AGENT_CARD_NOT_CONFIGURED
         A2AErrorCodes.EXTENSION_SUPPORT_REQUIRED -> EXTENSION_SUPPORT_REQUIRED
         A2AErrorCodes.VERSION_NOT_SUPPORTED -> VERSION_NOT_SUPPORTED
+        A2AErrorCodes.UNAUTHENTICATED -> UNAUTHENTICATED
+        A2AErrorCodes.PERMISSION_DENIED -> PERMISSION_DENIED
         else -> null
     }
 }
@@ -70,8 +78,8 @@ public sealed class A2AException(
     public val details: List<ErrorData>,
 ) : Exception(message) {
     /**
-     * The `google.rpc.ErrorInfo.reason` value for this error as defined by the A2A protocol
-     * (e.g. `TASK_NOT_FOUND`), or `null` if the protocol defines none for this error.
+     * The `google.rpc.ErrorInfo.reason` value for this error (e.g. `TASK_NOT_FOUND`), or `null` if there is none
+     * for its code, as for the standard JSON-RPC errors.
      */
     public val reason: String? get() = A2AErrorReasons.forCode(errorCode)
 
@@ -102,6 +110,8 @@ public sealed class A2AException(
                 A2AErrorCodes.EXTENDED_AGENT_CARD_NOT_CONFIGURED -> A2AExtendedAgentCardNotConfiguredException(message, details)
                 A2AErrorCodes.EXTENSION_SUPPORT_REQUIRED -> A2AExtensionSupportRequiredException(message, details)
                 A2AErrorCodes.VERSION_NOT_SUPPORTED -> A2AVersionNotSupportedException(message, details)
+                A2AErrorCodes.UNAUTHENTICATED -> A2AUnauthenticatedException(message, details)
+                A2AErrorCodes.PERMISSION_DENIED -> A2APermissionDeniedException(message, details)
                 else -> A2AUnknownException(message, errorCode, details)
             }
         }
@@ -239,6 +249,52 @@ public class A2AVersionNotSupportedException(
     message: String = "Version not supported",
     details: List<ErrorData> = emptyList(),
 ) : A2AServerException(message, A2AErrorCodes.VERSION_NOT_SUPPORTED, details)
+
+/**
+ * The request has missing or invalid credentials (an authentication error, A2A specification §3.3.2).
+ *
+ * Throw it from a server hook such as `A2AServer.checkRequest` when no authenticated user is present. The request is
+ * not run.
+ *
+ * ### Wire format
+ *
+ * The A2A specification defines no code or `ErrorInfo.reason` for authentication errors, only "JSON-RPC custom error".
+ * The code [A2AErrorCodes.UNAUTHENTICATED] (`-31401`) and the reason `UNAUTHENTICATED` are aligned with the a2a-go SDK
+ * (`ErrUnauthenticated`). Like every other A2A error, it is sent as a JSON-RPC error at HTTP 200. To answer with
+ * HTTP 401 and a `WWW-Authenticate` challenge, authenticate in the HTTP layer before A2A runs.
+ *
+ * ### Hiding resources
+ *
+ * It is not for resources the caller may not see: the specification requires not revealing that they exist. Report
+ * those as [A2ATaskNotFoundException] by scoping the storage to the user, see `A2AServer` (Storage).
+ */
+public class A2AUnauthenticatedException(
+    message: String = "Authentication required",
+    details: List<ErrorData> = emptyList(),
+) : A2AException(message, A2AErrorCodes.UNAUTHENTICATED, details)
+
+/**
+ * The authenticated caller lacks the permission for the operation (an authorization error, A2A specification §3.3.2).
+ *
+ * Throw it from a server hook such as `A2AServer.checkRequest` to deny a method to a known user. The request is not
+ * run.
+ *
+ * ### Wire format
+ *
+ * The A2A specification defines no code or `ErrorInfo.reason` for authorization errors, only "JSON-RPC custom error".
+ * The code [A2AErrorCodes.PERMISSION_DENIED] (`-31403`) and the reason `PERMISSION_DENIED` are aligned with the a2a-go
+ * SDK (`ErrUnauthorized`). Like every other A2A error, it is sent as a JSON-RPC error at HTTP 200.
+ *
+ * ### Hiding resources
+ *
+ * It is not for a task or push notification config of another user: the specification requires not revealing that
+ * a resource exists, so report those as [A2ATaskNotFoundException] by scoping the storage to the user, see
+ * `A2AServer` (Storage).
+ */
+public class A2APermissionDeniedException(
+    message: String = "Permission denied",
+    details: List<ErrorData> = emptyList(),
+) : A2AException(message, A2AErrorCodes.PERMISSION_DENIED, details)
 
 /**
  * Server returned an unknown error code.

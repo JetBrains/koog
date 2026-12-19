@@ -6,7 +6,9 @@ import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.A2AInvalidParamsException
 import ai.koog.a2a.exceptions.A2AMethodNotFoundException
+import ai.koog.a2a.exceptions.A2APermissionDeniedException
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
+import ai.koog.a2a.exceptions.A2AUnauthenticatedException
 import ai.koog.a2a.exceptions.BadRequest
 import ai.koog.a2a.exceptions.ErrorInfo
 import ai.koog.a2a.exceptions.GenericErrorData
@@ -138,6 +140,33 @@ class JsonRpcClientTransportTest {
 
         assertEquals("Invalid params", exception.message)
         assertEquals(emptyList(), exception.details)
+    }
+
+    @Test
+    fun testAuthErrorCodesRestoreTypedExceptions() {
+        fun authError(code: Int, message: String, reason: String) = """
+            {
+              "jsonrpc": "2.0",
+              "id": "1",
+              "error": {
+                "code": $code,
+                "message": "$message",
+                "data": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "$reason", "domain": "a2a-protocol.org"}]
+              }
+            }
+        """.trimIndent()
+
+        val unauthenticated = assertA2AError<A2AUnauthenticatedException>(
+            authError(-31401, "Authentication required", "UNAUTHENTICATED")
+        )
+        val permissionDenied = assertA2AError<A2APermissionDeniedException>(
+            authError(-31403, "Permission denied", "PERMISSION_DENIED")
+        )
+
+        assertEquals("Authentication required", unauthenticated.message)
+        assertEquals(listOf(ErrorInfo(reason = "UNAUTHENTICATED")), unauthenticated.details)
+        assertEquals("Permission denied", permissionDenied.message)
+        assertEquals(listOf(ErrorInfo(reason = "PERMISSION_DENIED")), permissionDenied.details)
     }
 
     @Test
