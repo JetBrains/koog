@@ -175,6 +175,27 @@ abstract class BaseHelloWorldInteropTest {
         }
     }
 
+    open fun `test send message streaming applies history length`() = runTest(timeout = testTimeout) {
+        val request = SendMessageRequest(
+            message = Message(
+                messageId = Uuid.random().toString(),
+                role = Role.ROLE_USER,
+                parts = listOf(
+                    TextPart("do task"),
+                ),
+                contextId = "test-context"
+            ),
+            configuration = SendMessageConfiguration(historyLength = 0),
+        )
+
+        val events: List<Event> = client.sendMessageStreaming(request).toList()
+
+        // The server MUST NOT return more messages than `historyLength`, the streamed Task included (spec 3.2.4).
+        events.first().shouldBeInstanceOf<Task> {
+            it.history.orEmpty().shouldBeEmpty()
+        }
+    }
+
     open fun `test get task`() = runTest(timeout = testTimeout) {
         val createTaskRequest = SendMessageRequest(
             message = Message(

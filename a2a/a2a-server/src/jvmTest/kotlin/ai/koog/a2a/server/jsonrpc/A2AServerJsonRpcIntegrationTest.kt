@@ -93,6 +93,10 @@ class A2AServerJsonRpcIntegrationTest : BaseA2AServerJsonRpcTest() {
         super.`test send message streaming`()
 
     @Test
+    override fun `test send message streaming applies history length`() =
+        super.`test send message streaming applies history length`()
+
+    @Test
     override fun `test get task`() =
         super.`test get task`()
 
