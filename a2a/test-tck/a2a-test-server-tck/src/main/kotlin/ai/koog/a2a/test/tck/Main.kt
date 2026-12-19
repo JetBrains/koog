@@ -55,6 +55,10 @@ fun main() {
         ),
     )
 
+    /*
+     * Spec 13.3 requires authentication for the extended card, but the TCK cannot send credentials (it treats
+     * HTTP 401/403 as a skip), so this test server serves it openly.
+     */
     val agentCardExtended = agentCard.copy(
         name = "TCK A2A Agent - Extended",
         description = "The extended agent card of the TCK A2A agent",
