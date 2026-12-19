@@ -6,6 +6,7 @@ import ai.koog.a2a.model.GetTaskPushNotificationConfigRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.TaskPushNotificationConfig
+import ai.koog.a2a.server.exceptions.PushNotificationException
 import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.agents.lock.RWLock
 
@@ -25,8 +26,10 @@ public class InMemoryPushNotificationConfigStorage : PushNotificationConfigStora
         config: TaskPushNotificationConfig,
         callContext: ServerCallContext
     ): TaskPushNotificationConfig = rwLock.withWriteLock {
-        val taskId = requireNotNull(config.taskId) { "Task id is required to save a push notification config" }
-        val configId = requireNotNull(config.id) { "Config id is required to save a push notification config" }
+        val taskId = config.taskId
+            ?: throw PushNotificationException("Task id is required to save a push notification config")
+        val configId = config.id
+            ?: throw PushNotificationException("Config id is required to save a push notification config")
 
         configs[Key(taskId, configId)] = config
         config

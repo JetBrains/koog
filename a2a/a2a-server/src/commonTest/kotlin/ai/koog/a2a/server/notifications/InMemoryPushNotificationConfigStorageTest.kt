@@ -6,10 +6,12 @@ import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
 import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
 import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.server.ctx
+import ai.koog.a2a.server.exceptions.PushNotificationException
 import kotlinx.coroutines.test.runTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class InMemoryPushNotificationConfigStorageTest {
@@ -42,6 +44,12 @@ class InMemoryPushNotificationConfigStorageTest {
         assertEquals(config1, storage.get(getRequest("task-1", "config-1"), ctx))
         assertNull(storage.get(getRequest("task-1", "missing"), ctx))
         assertNull(storage.get(getRequest("other-task", "config-1"), ctx))
+    }
+
+    @Test
+    fun testSaveWithoutTaskIdOrConfigIdThrowsPushNotificationException() = runTest {
+        assertFailsWith<PushNotificationException> { storage.save(config1.copy(taskId = null), ctx) }
+        assertFailsWith<PushNotificationException> { storage.save(config1.copy(id = null), ctx) }
     }
 
     @Test
