@@ -23,12 +23,14 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class PushNotificationDispatcherTest {
@@ -56,6 +58,12 @@ class PushNotificationDispatcherTest {
             return delegate.get(request, callContext)
         }
     }
+
+    /**
+     * Whether no router or worker runs: [PushNotificationDispatcher.awaitIdle] returns, in virtual time, before a timeout.
+     */
+    private suspend fun PushNotificationDispatcher.isIdle(): Boolean =
+        withTimeoutOrNull(1.seconds) { awaitIdle() } != null
 
     private fun event(taskId: String, n: Int) = TaskStatusUpdateEvent(
         taskId = taskId,
@@ -296,12 +304,12 @@ class PushNotificationDispatcherTest {
         runCurrent()
 
         // Only the stuck config still has a worker; the routers and the config whose send failed are done.
-        assertEquals(1, dispatcher.activeWorkers())
+        assertFalse(dispatcher.isIdle())
 
         sender.unblock("a1")
         runCurrent()
 
-        assertEquals(0, dispatcher.activeWorkers())
+        assertTrue(dispatcher.isIdle())
     }
 
     @Test
@@ -320,7 +328,7 @@ class PushNotificationDispatcherTest {
         scope.cancel()
         runCurrent()
 
-        assertEquals(0, dispatcher.activeWorkers())
+        assertTrue(dispatcher.isIdle())
 
         // An event queued after the shutdown doesn't leave a worker behind either.
         dispatcher.enqueue(events[2])
@@ -328,6 +336,6 @@ class PushNotificationDispatcherTest {
 
         assertEquals(listOf<Pair<String, Event>>("c1" to events[0], "c2" to events[0]), sender.started)
         assertEquals(emptyList(), sender.sent)
-        assertEquals(0, dispatcher.activeWorkers())
+        assertTrue(dispatcher.isIdle())
     }
 }

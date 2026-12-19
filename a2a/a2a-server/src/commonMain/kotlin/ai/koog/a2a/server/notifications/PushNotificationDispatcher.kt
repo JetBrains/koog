@@ -119,11 +119,6 @@ internal class PushNotificationDispatcher(
         }
 
     /**
-     * Returns the number of running routers and workers.
-     */
-    internal fun activeWorkers(): Int = workers.value
-
-    /**
      * Suspends until no router or worker runs, also waiting for events queued meanwhile.
      */
     suspend fun awaitIdle() {
