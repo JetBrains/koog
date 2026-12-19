@@ -33,9 +33,9 @@ import kotlin.time.Duration.Companion.seconds
  *   binding, whose `Content-Type` SHOULD be `application/a2a+json`. The sender uses `application/json`, like the
  *   Python A2A SDK, because receivers commonly accept only that.
  * - For another content type or any other request customization, implement [PushNotificationSender].
- * - If [TaskPushNotificationConfig.authentication] has credentials, the `Authorization: <scheme> <credentials>`
- *   header is set.
- * - If [TaskPushNotificationConfig.token] is set, it is sent in the [A2AHeaders.X_A2A_NOTIFICATION_TOKEN] header.
+ * - If [TaskPushNotificationConfig.authentication] has non-empty credentials, the
+ *   `Authorization: <scheme> <credentials>` header is set.
+ * - If [TaskPushNotificationConfig.token] is non-empty, it is sent in the [A2AHeaders.X_A2A_NOTIFICATION_TOKEN] header.
  *   This is a convention of the Python A2A SDK, not a part of the specification.
  * - The request is bound by [timeout]. The specification recommends 10-30 seconds.
  * - A failure is thrown:
@@ -102,14 +102,12 @@ public class SimplePushNotificationSender(
 
         httpClient.post(config.url) {
             config.authentication?.let { auth ->
-                val credentials = auth.credentials
-
-                if (credentials != null) {
+                auth.credentials?.takeIf { it.isNotEmpty() }?.let { credentials ->
                     headers[HttpHeaders.Authorization] = "${auth.scheme} $credentials"
                 }
             }
 
-            config.token?.let { token ->
+            config.token?.takeIf { it.isNotEmpty() }?.let { token ->
                 headers[A2AHeaders.X_A2A_NOTIFICATION_TOKEN] = token
             }
 

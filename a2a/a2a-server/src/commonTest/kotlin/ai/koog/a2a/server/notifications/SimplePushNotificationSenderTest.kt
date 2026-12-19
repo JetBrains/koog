@@ -127,6 +127,20 @@ class SimplePushNotificationSenderTest {
     }
 
     @Test
+    fun testEmptyCredentialsAndTokenSendNoHeaders() = runTest {
+        val recorder = Recorder()
+        val empty = config.copy(
+            authentication = AuthenticationInfo(scheme = "Bearer", credentials = ""),
+            token = "",
+        )
+
+        senderWith(recorder).send(empty, task)
+
+        val request = recorder.requests.single()
+        assertEquals(null to null, request.headers[HttpHeaders.Authorization] to request.headers[A2AHeaders.X_A2A_NOTIFICATION_TOKEN])
+    }
+
+    @Test
     fun testNonSuccessStatusThrowsServerResponseException() = runTest {
         val sender = senderWith(Recorder(), status = HttpStatusCode.InternalServerError)
 
