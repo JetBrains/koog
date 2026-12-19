@@ -288,20 +288,28 @@ Scope of the copy (from `origin/develop`, not from this branch):
 
 | #    | Item | Status |
 |------|------|--------|
-| 5A.0 | Research (running): (1) can the whole 0.3 API be deprecated in a couple of places (build config, one file, compiler option) so users still get warnings at use sites, instead of `@Deprecated` on every public symbol; (2) inventory of the 0.3 modules, packages, artifact ids, dependents and clashes with 1.0; (3) naming options, risks, effort. Report: `.agents/research/V0_3-PRESERVATION.md`. Done: no package/module/build-level deprecation exists in Kotlin or Gradle; recommended: a script adds `@Deprecated` to the ~160 top-level public declarations, plus `-Xwarning-level=DEPRECATION:disabled` in each 0.3 module. | ✅ |
-| 5A.1 | Decide the names (user): Gradle module paths, artifact ids, packages (where the `v0_3` segment goes, e.g. `ai.koog.a2a.v0_3.*` and `ai.koog.agents.a2a.v0_3.*`), directory layout, docs and example locations. | ❌ |
-| 5A.2 | Copy the 0.3 modules from `develop` under the new names and packages. Update every cross-reference in the copied code (imports, KDoc links, Gradle project dependencies, `Module.md`, resources) so it compiles and its tests pass where they are. Wire format must not change (`@SerialName`s, discriminators, JSON-RPC method names). | ❌ |
-| 5A.3 | Deprecate all public 0.3 API with the approach chosen from 5A.0 (message pointing to the 1.0 SDK and a migration guide). | ❌ |
-| 5A.4 | Copy the 0.3 feature modules and examples the same way, pointing at the relocated 0.3 SDK. | ❌ |
-| 5A.5 | Copy the 0.3 docs to a separate, clearly marked deprecated section, with a link to the 1.0 docs and the migration guide. | ❌ |
-| 5A.6 | Build integration: register the modules in `settings.gradle.kts`, publishing, aggregate modules (`koog-agents`, `koog-agents-additions`) if they should include 0.3, Dokka, CI. Decide which 0.3 tests keep running (unit tests; Docker tests against the 0.3 Python test server; the 0.3 TCK SUT). | ❌ |
+| 5A.0 | Research: (1) can the whole 0.3 API be deprecated in a couple of places (build config, one file, compiler option) so users still get warnings at use sites, instead of `@Deprecated` on every public symbol; (2) inventory of the 0.3 modules, packages, artifact ids, dependents and clashes with 1.0; (3) naming options, risks, effort. Report: `.agents/research/V0_3-PRESERVATION.md`. Done: no package/module/build-level deprecation exists in Kotlin or Gradle; recommended: a script adds `@Deprecated` to the ~160 top-level public declarations, plus `-Xwarning-level=DEPRECATION:disabled` in each 0.3 module. | ✅ |
+| 5A.1 | Decisions (user, 2026-12-19), see below. | ✅ |
+| 5A.2 | Copy the 0.3 library modules from `origin/develop` (`a2a-core`, `a2a-client`, `a2a-server`, the three `a2a-transport-*`, `a2a-test`, `test-tck` SUT, `test-python-a2a-server`) into `a2a-v0_3/` under the new names and packages. Update every cross-reference (imports, KDoc links, Gradle project dependencies, `Module.md`, resources, scripts, `mainClass`, Docker paths) so it compiles and its tests pass. Register in `settings.gradle.kts`; add to the `excluded` lists of `koog-agents` and `koog-agents-additions`; restore `ktor-server-cors` in the catalog; drop the unused `mokksy-a2a` test dependency; ktlint `.editorconfig` override for `a2a-v0_3/**`. Wire format must not change (`@SerialName`s, discriminators, JSON-RPC method names). | ❌ |
+| 5A.3 | Deprecate all public 0.3 API: script adds `@Deprecated(WARNING)` to top-level public declarations (skip `InternalA2AApi`), message pointing to the 1.0 SDK and the migration guide; `-Xwarning-level=DEPRECATION:disabled` in each 0.3 module. | ❌ |
+| 5A.4 | Copy the 0.3 feature modules (`:a2a-v0_3:agents-features-a2a-v0_3-{core,client,server}`, storage keys `agents-features-a2a-v0_3-client/server`) and examples (`ai.koog.agents.example.a2a.v0_3.*`) the same way, pointing at the relocated 0.3 SDK. | ❌ |
+| 5A.5 | Copy the 0.3 docs to `docs/docs/a2a/v0_3/` under a "deprecated" admonition, with a link to the 1.0 docs and the migration guide. | ❌ |
+| 5A.6 | Build integration: publishing, Dokka, CI. 0.3 unit tests and the Docker tests against the 0.3 Python server stay in the normal `jvmTest`. 0.3 TCK: own checkout `a2a-v0_3/test-tck/a2a-tck` pinned at `b03fefc`, own workflow `a2a-v0_3-tck-test.yml` triggered by `a2a-v0_3/**` changes (+ `workflow_dispatch`); acceptance: TCK result on the relocated copy equals the `develop` baseline. | ❌ |
 
-Open questions (to settle in 5A.1/5A.6, after the research):
-- Do the aggregate artifacts (`koog-agents`, `koog-agents-additions`) ship 0.3, 1.0, or both?
-- Which 0.3 tests and test servers are kept (and run in CI)?
-- How long 0.3 stays, and the deprecation level over time (WARNING now, ERROR later, then removal).
-- Do the 1.0 feature modules (Phase 5) and examples keep the current module names, with the 0.3 copies taking new
-  names? (Assumed yes.)
+Decisions (5A.1, user 2026-12-19):
+- Deprecation: `@Deprecated(WARNING)` on top-level public declarations via a script (not a `@RequiresOptIn` marker).
+- Names: top-level directory `a2a-v0_3/`; Gradle paths `:a2a-v0_3:a2a-v0_3-core`, `-client`, `-server`, `-test`,
+  `:a2a-v0_3:a2a-v0_3-transport:a2a-v0_3-transport-{core-jsonrpc,server-jsonrpc-http,client-jsonrpc-http}`,
+  `:a2a-v0_3:test-tck:a2a-v0_3-test-server-tck`, `:a2a-v0_3:agents-features-a2a-v0_3-{core,client,server}`; artifact
+  ids = project names; packages `ai.koog.a2a.v0_3.*` and `ai.koog.agents.a2a.v0_3.*`.
+- Keep the underscore (`v0_3`), with a ktlint `.editorconfig` override.
+- Python test server: `a2a-v0_3/test-python-a2a-server-v0_3` (image of the same name).
+- Aggregates: neither `koog-agents` nor `koog-agents-additions` ships any A2A (current behaviour); the 0.3 modules go
+  into both `excluded` lists.
+- Mokksy: removed. No 0.3 test uses it (`mokksy-a2a` was an unused `jvmTest` dependency); `HttpJSONRPCClientTransportTest`
+  (Ktor `MockEngine`) stays.
+- Timeline: none; 0.3 stays for now at WARNING.
+- The 1.0 feature modules and examples keep their current names (Phase 5); the 0.3 copies take the new names.
 
 ### Phase 5: Dependents outside `a2a/`
 
