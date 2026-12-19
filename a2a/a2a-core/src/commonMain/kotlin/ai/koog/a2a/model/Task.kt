@@ -27,6 +27,7 @@ public data class Task(
 ) : ResponseEvent, TaskEvent {
     override val taskId: String get() = id
 
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "task"
     }
@@ -48,6 +49,7 @@ public data class TaskStatusUpdateEvent(
     public val status: TaskStatus,
     public val metadata: JsonObject? = null,
 ) : TaskEvent {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "statusUpdate"
     }
@@ -73,6 +75,7 @@ public data class TaskArtifactUpdateEvent(
     public val lastChunk: Boolean? = null,
     public val metadata: JsonObject? = null,
 ) : TaskEvent {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "artifactUpdate"
     }

@@ -50,6 +50,8 @@ public class ExplicitAgentCardResolver(public val agentCard: AgentCard) : AgentC
  * The base client's `ContentNegotiation` is not used to decode the card. The card is decoded with [A2AJson], and
  * snake_case field names are accepted. A card with the same field in both spellings is rejected.
  *
+ * @property baseUrl The base URL of the agent, to which [path] is appended.
+ * @property path The path of the agent card relative to [baseUrl]; the well-known path by default.
  * @param baseHttpClient The client to derive the resolver's client from, or `null` to create and own one.
  */
 public class UrlAgentCardResolver(

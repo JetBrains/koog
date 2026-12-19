@@ -144,6 +144,12 @@ public abstract class PropertyWrappingPolymorphicSerializer<T : Any>(
     }
 }
 
+/**
+ * Serializes a [ByteArray] as a base64 string, as ProtoJSON does for `bytes`.
+ *
+ * Encodes with the standard alphabet and padding. Decodes both the standard and the URL-safe alphabet, with or without
+ * padding.
+ */
 @OptIn(ExperimentalEncodingApi::class)
 public object ByteArrayAsBase64Serializer : KSerializer<ByteArray> {
     private val base64 = Base64.Default
@@ -171,6 +177,9 @@ public object ByteArrayAsBase64Serializer : KSerializer<ByteArray> {
     }
 }
 
+/**
+ * Deserializes a [Part] by the presence of one of the `text`, `raw`, `url` or `data` properties.
+ */
 public object PartSerializer : PropertyPresencePolymorphicSerializer<Part>(
     baseClass = Part::class,
     variants = mapOf(
@@ -181,6 +190,10 @@ public object PartSerializer : PropertyPresencePolymorphicSerializer<Part>(
     )
 )
 
+/**
+ * Serializes an [Event] as a single-property object named `task`, `message`, `statusUpdate` or `artifactUpdate`,
+ * as the A2A `StreamResponse` does.
+ */
 public object EventSerializer : PropertyWrappingPolymorphicSerializer<Event>(
     baseClass = Event::class,
     variants = mapOf(
@@ -191,6 +204,10 @@ public object EventSerializer : PropertyWrappingPolymorphicSerializer<Event>(
     )
 )
 
+/**
+ * Serializes a [ResponseEvent] as a single-property object named `task` or `message`, as the A2A
+ * `SendMessageResponse` does.
+ */
 public object ResponseEventSerializer : PropertyWrappingPolymorphicSerializer<ResponseEvent>(
     baseClass = ResponseEvent::class,
     variants = mapOf(
@@ -199,6 +216,9 @@ public object ResponseEventSerializer : PropertyWrappingPolymorphicSerializer<Re
     )
 )
 
+/**
+ * Serializes a [TaskEvent] as a single-property object named `task`, `statusUpdate` or `artifactUpdate`.
+ */
 public object TaskEventSerializer : PropertyWrappingPolymorphicSerializer<TaskEvent>(
     baseClass = TaskEvent::class,
     variants = mapOf(
@@ -208,6 +228,9 @@ public object TaskEventSerializer : PropertyWrappingPolymorphicSerializer<TaskEv
     )
 )
 
+/**
+ * Serializes a [SecurityScheme] as a single-property object named after its variant, e.g. `apiKeySecurityScheme`.
+ */
 public object SecuritySchemeSerializer : PropertyWrappingPolymorphicSerializer<SecurityScheme>(
     baseClass = SecurityScheme::class,
     variants = mapOf(
@@ -219,6 +242,9 @@ public object SecuritySchemeSerializer : PropertyWrappingPolymorphicSerializer<S
     )
 )
 
+/**
+ * Serializes an [OAuthFlow] as a single-property object named after its variant, e.g. `authorizationCode`.
+ */
 @Suppress("DEPRECATION")
 public object OAuthFlowSerializer : PropertyWrappingPolymorphicSerializer<OAuthFlow>(
     baseClass = OAuthFlow::class,
@@ -231,6 +257,9 @@ public object OAuthFlowSerializer : PropertyWrappingPolymorphicSerializer<OAuthF
     )
 )
 
+/**
+ * Serializes a [GenericErrorData] as its [GenericErrorData.raw] JSON object, which carries the `@type` key.
+ */
 public object GenericErrorDataSerializer : KSerializer<GenericErrorData> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("GenericErrorData")
 
@@ -266,6 +295,9 @@ public object GenericErrorDataSerializer : KSerializer<GenericErrorData> {
     }
 }
 
+/**
+ * Deserializes an [ErrorData] by its `@type` key: [ErrorInfo], [BadRequest], or [GenericErrorData] for any other type.
+ */
 public object ErrorDataSerializer : JsonContentPolymorphicSerializer<ErrorData>(ErrorData::class) {
     override fun selectDeserializer(element: JsonElement): KSerializer<out ErrorData> {
         val jsonObject = element as? JsonObject

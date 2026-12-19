@@ -402,6 +402,9 @@ public open class JsonRpcServerTransport(
 
     /**
      * The result of the first parsing step: the JSON body and the request ID.
+     *
+     * @property body The request body.
+     * @property requestId The request `id`, or `null` if the body has none.
      */
     protected class ParsedJsonRequest(
         public val body: JsonObject,
@@ -410,6 +413,9 @@ public open class JsonRpcServerTransport(
 
     /**
      * The result of the second parsing step: the JSON-RPC request and the A2A method.
+     *
+     * @property request The validated JSON-RPC request.
+     * @property a2aMethod The A2A method that [JsonRpcRequest.method] names.
      */
     protected class ParsedJsonRpcRequest(
         public val request: JsonRpcRequest,

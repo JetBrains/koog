@@ -28,6 +28,7 @@ public object A2AErrorCodes {
  * `google.rpc.ErrorInfo.reason` values for A2A errors: the UPPER_SNAKE_CASE error name without the `Error` suffix.
  * They are used together with the [ErrorInfo.A2A_DOMAIN] domain.
  */
+@Suppress("MissingKDocForPublicAPI")
 public object A2AErrorReasons {
     public const val TASK_NOT_FOUND: String = "TASK_NOT_FOUND"
     public const val TASK_NOT_CANCELABLE: String = "TASK_NOT_CANCELABLE"
@@ -59,6 +60,9 @@ public object A2AErrorReasons {
 
 /**
  * Base class for all A2A exceptions.
+ *
+ * @property errorCode The error code, one of [A2AErrorCodes] for the errors the protocol defines.
+ * @property details Structured error details that are sent to the peer along with the [message].
  */
 public sealed class A2AException(
     public override val message: String,
@@ -71,6 +75,7 @@ public sealed class A2AException(
      */
     public val reason: String? get() = A2AErrorReasons.forCode(errorCode)
 
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         /**
          * Creates the [A2AException] subclass matching [errorCode], or [A2AUnknownException] for an unrecognized code.

@@ -48,6 +48,7 @@ public data class Message(
     override val contextId: String? = null,
     public val metadata: JsonObject? = null,
 ) : ResponseEvent {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "message"
     }
