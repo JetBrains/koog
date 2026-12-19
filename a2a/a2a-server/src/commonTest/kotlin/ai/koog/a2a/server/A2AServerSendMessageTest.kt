@@ -700,6 +700,18 @@ class A2AServerSendMessageTest {
     }
 
     @Test
+    fun testNewTaskStreamAppliesHistoryLengthToTheAgentsTask() = runTest(timeout = TEST_TIMEOUT) {
+        val server = createServer(mapOf("ask" to askScript))
+
+        val events = server.onSendMessageStreaming(request("ask", historyLength = 0), ctx).toList()
+
+        assertEquals(
+            listOf<Event>(task(TaskState.TASK_STATE_SUBMITTED), statusUpdate(TaskState.TASK_STATE_INPUT_REQUIRED)),
+            events
+        )
+    }
+
+    @Test
     fun testMessageOnlyStreamHasExactlyOneMessage() = runTest(timeout = TEST_TIMEOUT) {
         val server = createServer(mapOf("hello" to gated { _, processor -> processor.sendMessage(reply) }))
 

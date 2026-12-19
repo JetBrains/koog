@@ -37,8 +37,10 @@ import ai.koog.a2a.server.notifications.PushNotificationConfigStorage
 import ai.koog.a2a.server.notifications.PushNotificationSender
 import ai.koog.a2a.server.tasks.InMemoryTaskStorage
 import ai.koog.a2a.server.tasks.STATUS_ONLY
+import ai.koog.a2a.server.tasks.TaskProjection
 import ai.koog.a2a.server.tasks.TaskStorage
 import ai.koog.a2a.server.tasks.isTerminal
+import ai.koog.a2a.server.tasks.project
 import ai.koog.a2a.server.turn.IdGenerator
 import ai.koog.a2a.server.turn.LifecycleState
 import ai.koog.a2a.server.turn.RequestContext
@@ -345,7 +347,14 @@ public open class A2AServer(
 
         // The view must not outlive this flow: an uncollected view holds up every delivery to the task.
         try {
-            failOnShutdown(taskId) { emitTurnEvents(turn, includeTaskSnapshot, isNewTask = message.taskId == null) }
+            failOnShutdown(taskId) {
+                emitTurnEvents(
+                    turn,
+                    includeTaskSnapshot,
+                    isNewTask = message.taskId == null,
+                    historyLength = request.configuration?.historyLength,
+                )
+            }
         } finally {
             turn.cancelEvents()
         }
@@ -366,10 +375,15 @@ public open class A2AServer(
     }
 
     /**
-     * Emits the events of [turn] for [onSendMessageCommon] until the agent's [Message] or a terminal state. If neither
-     * arrives, responds by the turn's outcome.
+     * Emits the events of [turn] for [onSendMessageCommon] until the agent's [Message] or a terminal state, limiting
+     * the history of every [Task] to [historyLength]. If neither arrives, responds by the turn's outcome.
      */
-    private suspend fun FlowCollector<Event>.emitTurnEvents(turn: Turn, includeTaskSnapshot: Boolean, isNewTask: Boolean) {
+    private suspend fun FlowCollector<Event>.emitTurnEvents(
+        turn: Turn,
+        includeTaskSnapshot: Boolean,
+        isNewTask: Boolean,
+        historyLength: Int?,
+    ) {
         val snapshot = if (includeTaskSnapshot) turn.taskSnapshot else null
         var isFirstEvent = true
         var isResponseComplete = false
@@ -384,7 +398,7 @@ public open class A2AServer(
                     }
                 }
 
-                emit(event)
+                emit(if (event is Task) event.project(TaskProjection(historyLength = historyLength)) else event)
 
                 isResponseComplete = event is Message || event.isTerminal()
                 !isResponseComplete
@@ -551,7 +565,8 @@ public open class A2AServer(
      *
      * A stream of a task begins with the [Task]: for a message to an existing task, the task as stored before the
      * turn's first event is emitted first, with the history limited to
-     * [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength].
+     * [historyLength][ai.koog.a2a.model.SendMessageConfiguration.historyLength]. The history of every [Task] the stream
+     * carries is limited the same way.
      *
      * The stream ends at the first of:
      * - the agent's [Message];
