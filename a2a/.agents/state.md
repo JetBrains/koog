@@ -4,7 +4,11 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-19, deferred findings done)
+### RESUME HERE (2026-12-19, Phase 5A decided, 5A.2 dispatched)
+HEAD `11e9fa91a` (+ plan/state commits). Phase 5A (0.3 preservation) decisions recorded in plan.md 5A.1 (deprecation via script @Deprecated(WARNING); names per V0_3-PRESERVATION.md; keep `v0_3` + ktlint override; Python server dir `a2a-v0_3/test-python-a2a-server-v0_3`; aggregates exclude 0.3 (no A2A in koog-agents/-additions, current behaviour); mokksy removed: no 0.3 .kt uses it, HttpJSONRPCClientTransportTest uses Ktor MockEngine and stays; 0.3 TCK own checkout b03fefc + own workflow gated on `a2a-v0_3/**`, acceptance = develop baseline; no timeline).
+5A.2 DISPATCHED (Sonnet programmer): copy + relocate the 0.3 library modules (no features/examples/docs/deprecation/CI yet), register in settings, aggregates excluded, ktor-server-cors restored, editorconfig override; UNCOMMITTED for user review. Next: verify (0.3 module jvmTest + ktlint, 1.0 a2a modules unaffected), present, then 5A.3 → 5A.4 → 5A.5 → 5A.6. Phase 5 (5.1-5.5): still not started, user has more points to discuss.
+
+### (older) RESUME HERE (2026-12-19, deferred findings done)
 HEAD `13a1f1e48` (+ chore). Tree clean except the user's `../gradle.properties`.
 Done since 2026-12-17 (all user go-ahead, pushed): turn-concurrency refactor `ef76cd102`; KDoc consolidation K1-K4 (`8b410736e`, `9a41f0aa3`, `258620909`, `4219bbb20`); KeyedMutexTest `1cb34bfc6`; a2a-core agents-utils dep `331b6eac0`; plan rows 5.5/7.2 `cf3963ca4`; deferred findings (`FINDINGS-LATER-verify.md`): #9 `46644d7d5`, #10 `905b7faee`, #5 `b029116d0` (unconditional ensureActive in catches, user request), #7 `8b8256bc8`, #8 `13a1f1e48` (+ companion-object suppression rule in AGENTS.md, user request); Dokka PROTECTED repo-wide `9d3f08570` (user adjusted: no comment line). #1-#4 closed (already fixed), #6 closed (multi-instance out of scope, user).
 Test counts at HEAD: core 62, server 321/3, core-jsonrpc 90, server-jsonrpc-http 16, client-jsonrpc-http 61/5, client 21/0 (Docker); TCK 100/165/0.
