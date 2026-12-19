@@ -122,6 +122,10 @@ All public APIs have KDoc (`explicitApi()`).
   `[Type.member]`; add an example only for complex APIs.
 - Internal and private declarations get a few short sentences: why it exists and what it does.
 - Explain an implementation detail inline, at the line it concerns, not in the KDoc above.
+- A self-evident declaration (a wire constant, an enum entry whose name is its value) gets
+  `@Suppress("MissingKDocForPublicAPI")` instead of a KDoc that restates the name. Put it on the declaration, or on the
+  enclosing object or class when all its members are such declarations.
+  A public companion object without KDoc gets the suppression on the companion object itself, not on its members.
 - Drop what a reader wouldn't get wrong without it: restatements, "see [X]" chains, invariants stated in another KDoc.
   If a short comment leaves the code unclear, prefer a clearer name or extraction over a longer comment.
 - Code examples in KDoc are not compiled. When an API or behaviour changes, update the example snippets in the affected

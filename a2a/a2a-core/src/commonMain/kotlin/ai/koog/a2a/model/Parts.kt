@@ -39,6 +39,7 @@ public data class TextPart(
     override val mediaType: String? = null,
     override val metadata: JsonObject? = null,
 ) : Part {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val DISCRIMINATOR: String = "text"
     }
@@ -77,6 +78,7 @@ public data class FileBytesPart(
         return result
     }
 
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val DISCRIMINATOR: String = "raw"
     }
@@ -94,6 +96,7 @@ public data class FileUrlPart(
     override val mediaType: String? = null,
     override val metadata: JsonObject? = null,
 ) : Part {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val DISCRIMINATOR: String = "url"
     }
@@ -111,6 +114,7 @@ public data class DataPart(
     override val mediaType: String? = null,
     override val metadata: JsonObject? = null,
 ) : Part {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val DISCRIMINATOR: String = "data"
     }

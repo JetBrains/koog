@@ -21,6 +21,7 @@ public sealed interface ErrorData {
     @SerialName(TYPE_KEY)
     public val type: String
 
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val TYPE_KEY: String = "@type"
     }
@@ -46,6 +47,7 @@ public data class ErrorInfo(
     @SerialName(ErrorData.TYPE_KEY)
     override val type: String = TYPE
 
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val TYPE: String = "type.googleapis.com/google.rpc.ErrorInfo"
 
@@ -59,6 +61,8 @@ public data class ErrorInfo(
 /**
  * Representation of Google's [BadRequest](https://github.com/googleapis/googleapis/blob/591ae025072c1608bd7b38039feeb296f640605a/google/rpc/error_details.proto#L236)
  * gRPC object, according to the A2A protocol.
+ *
+ * @property fieldViolations The violations of the request fields that made the request invalid.
  */
 @Serializable
 public data class BadRequest(
@@ -68,10 +72,18 @@ public data class BadRequest(
     @SerialName(ErrorData.TYPE_KEY)
     override val type: String = TYPE
 
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val TYPE: String = "type.googleapis.com/google.rpc.BadRequest"
     }
 
+    /**
+     * A violation of a single request field.
+     *
+     * @property field The path of the invalid field within the request.
+     * @property description What is wrong with the field value.
+     * @property reason A machine-readable reason for the violation, unique within the domain of the error.
+     */
     @Serializable
     public data class FieldViolation(
         public val field: String,

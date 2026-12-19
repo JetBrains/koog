@@ -113,6 +113,8 @@ public value class TransportProtocol(public val value: String) {
  * @property url The URL where this interface is available. Must be a valid absolute HTTPS URL in production.
  * Examples: ["https://api.example.com/a2a/v1", "https://grpc.example.com/a2a", "https://rest.example.com/v1"].
  * @property protocolBinding The transport protocol supported at this URL. Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
+ * @property protocolVersion The version of the A2A protocol this interface exposes: the latest supported minor version
+ * per major version. Examples: ["0.3", "1.0"].
  * @property tenant An opaque string used for routing requests to a specific agent or tenant when multiple agents are
  * served behind a single A2A endpoint. When set, clients MUST include this value in the `tenant` field of all request
  * messages sent to this interface. The server is responsible for interpreting the value and routing requests
@@ -220,6 +222,7 @@ public data class APIKeySecurityScheme(
     public val name: String,
     public val description: String? = null,
 ) : SecurityScheme {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "apiKeySecurityScheme"
     }
@@ -228,6 +231,7 @@ public data class APIKeySecurityScheme(
 /**
  * The location of the API key.
  */
+@Suppress("MissingKDocForPublicAPI")
 @Serializable
 public enum class In {
     @SerialName("cookie")
@@ -255,6 +259,7 @@ public data class HTTPAuthSecurityScheme(
     public val bearerFormat: String? = null,
     public val description: String? = null,
 ) : SecurityScheme {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "httpAuthSecurityScheme"
     }
@@ -274,6 +279,7 @@ public data class OAuth2SecurityScheme(
     public val oauth2MetadataUrl: String? = null,
     public val description: String? = null,
 ) : SecurityScheme {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "oauth2SecurityScheme"
     }
@@ -313,6 +319,7 @@ public data class AuthorizationCodeOAuthFlow(
     override val refreshUrl: String? = null,
     public val pkceRequired: Boolean? = null,
 ) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "authorizationCode"
     }
@@ -332,6 +339,7 @@ public data class ClientCredentialsOAuthFlow(
     override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
 ) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "clientCredentials"
     }
@@ -349,6 +357,7 @@ public data class ImplicitOAuthFlow(
     override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
 ) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "implicit"
     }
@@ -366,6 +375,7 @@ public data class PasswordOAuthFlow(
     override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
 ) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "password"
     }
@@ -389,6 +399,7 @@ public data class DeviceCodeOAuthFlow(
     override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null,
 ) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "deviceCode"
     }
@@ -405,6 +416,7 @@ public data class OpenIdConnectSecurityScheme(
     public val openIdConnectUrl: String,
     public val description: String? = null,
 ) : SecurityScheme {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "openIdConnectSecurityScheme"
     }
@@ -419,6 +431,7 @@ public data class OpenIdConnectSecurityScheme(
 public data class MutualTlsSecurityScheme(
     public val description: String? = null,
 ) : SecurityScheme {
+    @Suppress("MissingKDocForPublicAPI")
     public companion object {
         public const val KIND: String = "mtlsSecurityScheme"
     }
