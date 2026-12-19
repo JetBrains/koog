@@ -17,6 +17,8 @@ import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttpTransport
 import io.modelcontextprotocol.kotlin.sdk.shared.Transport
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.LATEST_PROTOCOL_VERSION
+import io.modelcontextprotocol.kotlin.sdk.types.ListToolsRequest
+import io.modelcontextprotocol.kotlin.sdk.types.PaginatedRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 
 /**
@@ -147,8 +149,19 @@ public object McpToolRegistryProvider {
         serverInfo: McpServerInfo,
         mcpToolParser: McpToolDescriptorParser = DefaultMcpToolDescriptorParser,
     ): ToolRegistry {
-        val sdkTools = mcpClient.listTools().tools
-        return buildToolRegistry(sdkTools, mcpToolParser, serverInfo, mcpClient)
+        return buildToolRegistry(mcpClient.listAllTools(), mcpToolParser, serverInfo, mcpClient)
+    }
+
+    // tools/list is paginated: follow nextCursor, otherwise tools beyond the first page are silently dropped
+    private suspend fun Client.listAllTools(): List<Tool> {
+        val tools = mutableListOf<Tool>()
+        var cursor: String? = null
+        do {
+            val page = listTools(ListToolsRequest(PaginatedRequestParams(cursor = cursor)))
+            tools += page.tools
+            cursor = page.nextCursor
+        } while (cursor != null)
+        return tools
     }
 
     @OptIn(InternalAgentsApi::class)
