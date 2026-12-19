@@ -4,7 +4,18 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-18, K1-K4 done)
+### RESUME HERE (2026-12-19, deferred findings done)
+HEAD `13a1f1e48` (+ chore). Tree clean except the user's `../gradle.properties`.
+Done since 2026-12-17 (all user go-ahead, pushed): turn-concurrency refactor `ef76cd102`; KDoc consolidation K1-K4 (`8b410736e`, `9a41f0aa3`, `258620909`, `4219bbb20`); KeyedMutexTest `1cb34bfc6`; a2a-core agents-utils dep `331b6eac0`; plan rows 5.5/7.2 `cf3963ca4`; deferred findings (`FINDINGS-LATER-verify.md`): #9 `46644d7d5`, #10 `905b7faee`, #5 `b029116d0` (unconditional ensureActive in catches, user request), #7 `8b8256bc8`, #8 `13a1f1e48` (+ companion-object suppression rule in AGENTS.md, user request); Dokka PROTECTED repo-wide `9d3f08570` (user adjusted: no comment line). #1-#4 closed (already fixed), #6 closed (multi-instance out of scope, user).
+Test counts at HEAD: core 62, server 315/3, core-jsonrpc 90, server-jsonrpc-http 16, client-jsonrpc-http 61/5, client 20/0 (Docker).
+Decisions this session: KDoc examples stay in KDoc AND go into docs (plan 7.2); agents-features-a2a-* into root Dokka = plan 5.5; KeyedMutex class stays in agents-utils; auth example keeps A2AUnsupportedOperationException.
+NEXT (offered to user 2026-12-19, awaiting choice):
+1. Bucket A (no user review, one commit per fix, pushed): top issue #4 `request.copy(tenant = ctx.tenant)` on 5 read paths + storage KDoc line; #7 streamed Task of a new task projected by historyLength (+ BaseHelloWorldInteropTest streamed historyLength=0 assertion); push Lows SRV-PUSH-12 (drop test-only activeWorkers), -11 (in-memory save throws PushNotificationException), -10 (skip empty credentials/token headers) + dispatcher KDoc nits; TaskStorage doc-only (owner only on create; server guarantees: per-process serialization per task, non-cancellable update, read-your-writes, exception mapping; metadata merge = shallow, event wins). Re-verify each at HEAD before fixing.
+2. Auth errors (c): researcher checks Python SDK + TCK for authentication/permission errors → maybe new exceptions (API decision).
+3. Root `:dokkaGenerate` fails compiling agents-features-a2a-core (Phase 5 breakage; find what pulls it in; ties to plan 5.5).
+4. Phase 5 (plan 5.1-5.5).
+
+### (older) RESUME HERE (2026-12-18, K1-K4 done)
 Done this session (all user go-ahead, pushed): turn-concurrency refactor `ef76cd102` (withTaskProcessor inlined into cancelTask, slot+gate in one per-task TaskEntry, KeyedMutex out of a2a, test hook `@VisibleForTesting withTurnGate`); KeyedMutexTest deleted from a2a-core `1cb34bfc6`; K2 server KDoc dedup `9a41f0aa3`; K3 KDoc examples fixed + a2a/AGENTS.md rule + `:a2a:*` in root Dokka `258620909`; plan.md rows 5.5 + 7.2 extension `cf3963ca4`; a2a-core agents-utils dep dropped `331b6eac0`.
 - K4 COMMITTED `4219bbb20` (docs, user go-ahead, pushed). KDoc consolidation K1-K4 DONE. (Was: K4 IMPLEMENTED, UNCOMMITTED, awaiting user review: 7 files (A2AClient, ErrorData, ServerTransport, HttpJsonRpcClientTransport (-1 unused AgentCard import), JsonRpcClientTransport, JsonRpcServerTransport, Routes). Orchestrator verified: code identical except that import; core 62/0, client 20/0 (Docker, 8 integration ran), core-jsonrpc 85/0, server-jsonrpc-http 16/0, client-jsonrpc-http 61/5 (known Ktor Java-engine/CIO assumptions), ktlint green; programmer: server 314/3/0, root :dokkaGenerate no unresolved links. Commit as `docs:` after go-ahead.
 - OPEN for user (from K4): the empty-JSON-RPC-param-name check in JsonRpcServerTransport has no protocol/TCK basis (dates from `8436b1522`; TR-JSONRPC.md suggests dropping it); comment now states what it does. Drop the check (code change, small `fix:`/`refactor:`)?
