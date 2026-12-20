@@ -4,7 +4,10 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-20, PHASE 5 DONE)
+### RESUME HERE (2026-12-20, PHASE 7 S1)
+Phase 7 structure + D1–D15 APPROVED as recommended (user "Let's go"); recorded in plan.md Phase 7 (slices S1–S9). Dispatched S1 (Sonnet writer): skeleton, 0.3 relocation from origin/develop (merge-base 16d83270f) to docs/docs/a2a/v0_3/, nav, redirects, overview, module-versioning rows. Leave uncommitted for user review. Then S2..S9 one at a time.
+
+### (older) RESUME HERE (2026-12-20, PHASE 5 DONE)
 5.5 COMMITTED (user go-ahead, incl. 0.3 feature Dokka hunk). Phase 5 complete. Next: Phase 7 docs overhaul (7.1, 7.2, + 5A.5 0.3 docs with common page); Phase 6 only optional item left. Small open items DISREGARDED (user 2026-12-20). PHASE 7 STARTED (user "start writing docs now"): Opus researcher → `.agents/research/PHASE7-DOCS-STRUCTURE.md` (inventory, IA for 1.0 + 0.3 (common page + v0_3/), contract placement, KDoc examples, Knit strategy, slicing, decisions). Next: present structure decisions, then writer slices (docs changes uncommitted for review).
 
 ### (older) RESUME HERE (2026-12-20, Phase 5.1-5.4 committed, 5.5 running)
