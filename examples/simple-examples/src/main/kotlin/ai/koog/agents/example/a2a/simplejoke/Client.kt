@@ -8,7 +8,6 @@ import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.TextPart
-import ai.koog.a2a.transport.Request
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import ai.koog.agents.a2a.core.toKoogMessage
 import ai.koog.prompt.message.MessagePart
@@ -64,11 +63,9 @@ suspend fun main() {
             contextId = contextId
         )
 
-        val response = client.sendMessage(
-            Request(SendMessageRequest(message = message))
-        )
+        val response = client.sendMessage(SendMessageRequest(message = message))
 
-        val reply = (response.data as Message).toKoogMessage().parts
+        val reply = (response as Message).toKoogMessage().parts
             .filterIsInstance<MessagePart.Text>()
             .joinToString("\n") { it.text }
         println("${BRIGHT_MAGENTA}Agent response:${RESET}\n$reply\n")
@@ -76,6 +73,6 @@ suspend fun main() {
 
     println("${RED}Conversation complete!$RESET")
 
-    // Clean up
-    transport.close()
+    // Clean up: the client owns the transport and closes it
+    client.close()
 }

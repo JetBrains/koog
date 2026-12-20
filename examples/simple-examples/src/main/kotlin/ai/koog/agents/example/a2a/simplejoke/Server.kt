@@ -26,25 +26,23 @@ fun main() {
 
     // Create agent card with capabilities
     val agentCard = AgentCard(
-        protocolVersion = "0.3.0",
         name = "Joke Generator 3000",
         description = "A helpful AI agent that generates jokes based on user requests",
         version = "1.0.0",
-        url = "http://localhost:9998$JOKE_GENERATOR_AGENT_PATH",
-        preferredTransport = TransportProtocol.JSONRPC,
         supportedInterfaces = listOf(
             AgentInterface(
                 url = "http://localhost:9998$JOKE_GENERATOR_AGENT_PATH",
                 protocolBinding = TransportProtocol.JSONRPC,
+                protocolVersion = "1.0",
             )
         ),
         capabilities = AgentCapabilities(
             streaming = false,
             pushNotifications = false,
-            stateTransitionHistory = false,
+            extendedAgentCard = false,
         ),
-        defaultInputModes = listOf("text"),
-        defaultOutputModes = listOf("text"),
+        defaultInputModes = listOf("text/plain"),
+        defaultOutputModes = listOf("text/plain"),
         skills = listOf(
             AgentSkill(
                 id = "joke_generation",
@@ -58,7 +56,6 @@ fun main() {
                 tags = listOf("humor", "jokes", "entertainment")
             )
         ),
-        supportsAuthenticatedExtendedCard = false
     )
 
     // Create agent executor

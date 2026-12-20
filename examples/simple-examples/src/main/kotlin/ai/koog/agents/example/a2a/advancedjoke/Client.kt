@@ -13,7 +13,6 @@ import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
-import ai.koog.a2a.transport.Request
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
 import kotlinx.serialization.json.Json
 import kotlin.uuid.ExperimentalUuidApi
@@ -44,7 +43,7 @@ suspend fun main() {
 
     if (agentCard.capabilities.streaming != true) {
         println("${RED}Error: Streaming not supported$RESET")
-        transport.close()
+        client.close()
         return
     }
 
@@ -71,9 +70,8 @@ suspend fun main() {
         )
 
         try {
-            client.sendMessageStreaming(Request(SendMessageRequest(message = message))).collect { response ->
-                val event = response.data
-                println("${BLUE}[${event.kind}]$RESET")
+            client.sendMessageStreaming(SendMessageRequest(message = message)).collect { event ->
+                println("${BLUE}[${event::class.simpleName}]$RESET")
                 println("${json.encodeToString(event)}\n")
 
                 when (event) {
@@ -111,20 +109,16 @@ suspend fun main() {
                                         }
                                     }
                                 }
-                                if (event.final) {
-                                    currentTaskId = null
-                                    artifacts.clear()
-                                }
-                            }
-
-                            TaskState.TASK_STATE_FAILED, TaskState.TASK_STATE_CANCELED, TaskState.TASK_STATE_REJECTED -> {
-                                if (event.final) {
-                                    currentTaskId = null
-                                    artifacts.clear()
-                                }
                             }
 
                             else -> {}
+                        }
+
+                        // A finished task can't be continued: the next request starts a new one.
+                        // At INPUT_REQUIRED the task is kept, so the next message answers the agent's question.
+                        if (event.status.state.terminal) {
+                            currentTaskId = null
+                            artifacts.clear()
                         }
                     }
 
@@ -150,5 +144,5 @@ suspend fun main() {
     }
 
     println("${YELLOW}Done$RESET")
-    transport.close()
+    client.close()
 }
