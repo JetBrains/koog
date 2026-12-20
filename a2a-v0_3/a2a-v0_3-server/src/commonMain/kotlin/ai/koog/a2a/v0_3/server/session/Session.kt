@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.collect
  * @property eventProcessor The session event processor
  * @property agentJob The execution process associated with this session's execution
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class Session(
     public val eventProcessor: SessionEventProcessor,
     public val agentJob: Deferred<Unit>
@@ -76,6 +77,7 @@ public class Session(
  * @param block The block to be executed
  */
 @Suppress("ktlint:standard:function-naming", "FunctionName")
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public fun LazySession(
     coroutineScope: CoroutineScope,
     eventProcessor: SessionEventProcessor,

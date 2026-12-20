@@ -12,6 +12,7 @@ import kotlin.uuid.Uuid
  * are enforced when agents reply in newly created contexts or create tasks based on
  * incoming messages without existing task IDs.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface IdGenerator {
     /**
      * Generates a unique context ID based on the given message.
@@ -38,6 +39,7 @@ public interface IdGenerator {
  * (contextId or taskId) is null in the incoming message.
  */
 @OptIn(ExperimentalUuidApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public object UuidIdGenerator : IdGenerator {
     override suspend fun generateContextId(message: Message): String {
         require(message.contextId == null) {

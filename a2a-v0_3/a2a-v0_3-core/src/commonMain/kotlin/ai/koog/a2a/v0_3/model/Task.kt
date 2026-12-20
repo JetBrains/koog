@@ -18,6 +18,7 @@ import kotlin.time.Instant
  * @property metadata Optional metadata for extensions. The key is an extension-specific identifier.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class Task(
     public val id: String,
     override val contextId: String,
@@ -40,6 +41,7 @@ public data class Task(
  * @property timestamp Timestamp indicating when this status was recorded.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskStatus(
     public val state: TaskState,
     public val message: Message? = null,
@@ -52,6 +54,7 @@ public data class TaskStatus(
  * @property terminal Indicates whether this is a terminal state.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public enum class TaskState(public val terminal: Boolean) {
     /**
      * The task has been submitted and is awaiting execution.

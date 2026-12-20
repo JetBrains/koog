@@ -45,6 +45,9 @@ kotlin {
     }
 
     explicitApi()
+    compilerOptions {
+        freeCompilerArgs.add("-Xwarning-level=DEPRECATION:disabled")
+    }
 }
 
 publishToMaven()

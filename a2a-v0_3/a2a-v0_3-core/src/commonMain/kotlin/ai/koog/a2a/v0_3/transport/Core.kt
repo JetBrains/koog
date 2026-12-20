@@ -8,6 +8,7 @@ import kotlin.uuid.Uuid
  * A uniquely identifying ID for a request.
  */
 @Serializable(with = RequestIdSerializer::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed interface RequestId {
     /**
      * A string representation of the ID.
@@ -29,6 +30,7 @@ public sealed interface RequestId {
  * @property data The data payload of the request.
  */
 @OptIn(ExperimentalUuidApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class Request<T>(
     public val data: T,
     public val id: RequestId = RequestId.StringId(Uuid.random().toString()),
@@ -41,6 +43,7 @@ public class Request<T>(
  * @property data The response data payload.
  */
 @OptIn(ExperimentalUuidApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class Response<T>(
     public val data: T,
     public val id: RequestId = RequestId.StringId(Uuid.random().toString()),

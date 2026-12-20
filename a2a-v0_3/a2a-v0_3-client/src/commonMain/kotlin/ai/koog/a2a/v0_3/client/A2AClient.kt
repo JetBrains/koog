@@ -22,6 +22,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * A2A client responsible for sending requests to A2A server.
  */
 @OptIn(ExperimentalAtomicApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public open class A2AClient(
     private val transport: ClientTransport,
     private val agentCardResolver: AgentCardResolver,

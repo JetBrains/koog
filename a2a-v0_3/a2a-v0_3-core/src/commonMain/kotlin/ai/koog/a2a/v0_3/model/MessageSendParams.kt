@@ -13,6 +13,7 @@ import kotlin.jvm.JvmOverloads
  * @property metadata Optional metadata for extensions.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class MessageSendParams @JvmOverloads constructor(
     public val message: Message,
     public val configuration: MessageSendConfiguration? = null,
@@ -28,6 +29,7 @@ public data class MessageSendParams @JvmOverloads constructor(
  * @property blocking If true, the client will wait for the task to complete. The server may reject this if the task is long-running.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class MessageSendConfiguration @JvmOverloads constructor(
     public val blocking: Boolean? = null,
     public val acceptedOutputModes: List<String>? = null,

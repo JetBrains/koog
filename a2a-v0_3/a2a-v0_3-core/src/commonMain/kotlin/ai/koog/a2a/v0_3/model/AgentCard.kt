@@ -73,6 +73,7 @@ import kotlin.jvm.JvmInline
  * @property signatures JSON Web Signatures computed for this [AgentCard].
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentCard(
     @EncodeDefault
     public val protocolVersion: String = "0.3.0",
@@ -109,6 +110,7 @@ public data class AgentCard(
  */
 @JvmInline
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public value class TransportProtocol(public val value: String) {
     /**
      * List of known transport protocols.
@@ -144,6 +146,7 @@ public value class TransportProtocol(public val value: String) {
  *   Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentInterface(
     public val url: String,
     public val transport: TransportProtocol
@@ -156,6 +159,7 @@ public data class AgentInterface(
  * @property url A URL for the agent provider's website or relevant documentation.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentProvider(
     public val organization: String,
     public val url: String
@@ -178,6 +182,7 @@ public data class AgentProvider(
  * @property extensions A list of protocol extensions supported by the agent.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentCapabilities(
     public val streaming: Boolean? = null,
     public val pushNotifications: Boolean? = null,
@@ -194,6 +199,7 @@ public data class AgentCapabilities(
  * @property params Optional, extension-specific configuration parameters.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentExtension(
     public val uri: String,
     public val description: String? = null,
@@ -205,6 +211,7 @@ public data class AgentExtension(
  * A declaration of the security schemes available to authorize requests. The key is the scheme name. The value is the
  * declaration of the security scheme object, which follows the OpenAPI 3.0 Security Scheme Object.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public typealias SecuritySchemes = Map<String, SecurityScheme>
 
 /**
@@ -216,6 +223,7 @@ public typealias SecuritySchemes = Map<String, SecurityScheme>
  *
  * @see [https://swagger.io/specification/#security-requirement-object]
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public typealias Security = List<SecurityRequirement>
 
 /**
@@ -226,6 +234,7 @@ public typealias Security = List<SecurityRequirement>
  *
  * @see [https://swagger.io/specification/#security-requirement-object]
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public typealias SecurityRequirement = Map<String, List<String>>
 
 /**
@@ -235,6 +244,7 @@ public typealias SecurityRequirement = Map<String, List<String>>
  * @see [https://swagger.io/specification/#security-scheme-object]
  */
 @Serializable(with = SecuritySchemeSerializer::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed interface SecurityScheme {
     /**
      * The type of the security scheme, used as discriminator.
@@ -250,6 +260,7 @@ public sealed interface SecurityScheme {
  * @property name The name of the header, query, or cookie parameter to be used.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class APIKeySecurityScheme(
     @SerialName("in")
     public val `in`: In,
@@ -264,6 +275,7 @@ public data class APIKeySecurityScheme(
  * The location of the API key.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public enum class In {
     @SerialName("cookie")
     Cookie,
@@ -285,6 +297,7 @@ public enum class In {
  * @property description An optional description for the security scheme.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class HTTPAuthSecurityScheme(
     public val scheme: String,
     public val bearerFormat: String? = null,
@@ -303,6 +316,7 @@ public data class HTTPAuthSecurityScheme(
  * @property description An optional description for the security scheme.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class OAuth2SecurityScheme(
     public val flows: OAuthFlows,
     public val oauth2MetadataUrl: String? = null,
@@ -321,6 +335,7 @@ public data class OAuth2SecurityScheme(
  * @property password Configuration for the OAuth Resource Owner Password flow.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class OAuthFlows(
     public val authorizationCode: AuthorizationCodeOAuthFlow? = null,
     public val clientCredentials: ClientCredentialsOAuthFlow? = null,
@@ -332,6 +347,7 @@ public data class OAuthFlows(
  * Common interface for OAuth 2.0 flows.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed interface OAuthFlow {
     /**
      * The available scopes for the OAuth2 security scheme. A map between the scope name and a short description for it.
@@ -351,6 +367,7 @@ public sealed interface OAuthFlow {
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL and use TLS.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AuthorizationCodeOAuthFlow(
     public val authorizationUrl: String,
     public val tokenUrl: String,
@@ -364,6 +381,7 @@ public data class AuthorizationCodeOAuthFlow(
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class ClientCredentialsOAuthFlow(
     public val tokenUrl: String,
     override val scopes: Map<String, String>,
@@ -376,6 +394,7 @@ public data class ClientCredentialsOAuthFlow(
  * @property authorizationUrl The authorization URL to be used for this flow. This MUST be a URL.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class ImplicitOAuthFlow(
     public val authorizationUrl: String,
     override val scopes: Map<String, String>,
@@ -388,6 +407,7 @@ public data class ImplicitOAuthFlow(
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class PasswordOAuthFlow(
     public val tokenUrl: String,
     override val scopes: Map<String, String>,
@@ -401,6 +421,7 @@ public data class PasswordOAuthFlow(
  * @property description An optional description for the security scheme.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class OpenIdConnectSecurityScheme(
     public val openIdConnectUrl: String,
     public val description: String? = null,
@@ -415,6 +436,7 @@ public data class OpenIdConnectSecurityScheme(
  * @property description An optional description for the security scheme.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class MutualTLSSecurityScheme(
     public val description: String? = null,
 ) : SecurityScheme {
@@ -450,6 +472,7 @@ public data class MutualTLSSecurityScheme(
  *   Examples: [{"google": ["oidc"]}].
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentSkill(
     public val id: String,
     public val name: String,
@@ -470,6 +493,7 @@ public data class AgentSkill(
  * @property header The unprotected JWS header values.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class AgentCardSignature(
     @SerialName("protected")
     public val `protected`: String,

@@ -6,6 +6,12 @@ plugins {
 
 val isBeta by extra(true)
 
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.add("-Xwarning-level=DEPRECATION:disabled")
+    }
+}
+
 application {
     mainClass = "ai.koog.a2a.v0_3.test.tck.MainKt"
 }

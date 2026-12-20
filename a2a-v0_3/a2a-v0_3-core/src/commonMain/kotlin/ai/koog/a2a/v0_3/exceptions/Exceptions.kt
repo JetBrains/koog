@@ -6,6 +6,7 @@ import ai.koog.a2a.v0_3.transport.RequestId
  * Object containing all A2A error codes.
  */
 @Suppress("MissingKDocForPublicAPI")
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public object A2AErrorCodes {
     public const val PARSE_ERROR: Int = -32700
     public const val INVALID_REQUEST: Int = -32600
@@ -24,6 +25,7 @@ public object A2AErrorCodes {
 /**
  * Base class for all A2A exceptions.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed class A2AException(
     public override val message: String,
     public val errorCode: Int,
@@ -33,6 +35,7 @@ public sealed class A2AException(
 /**
  * Server received JSON that was not well-formed.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AParseException(
     message: String = "Invalid JSON payload",
     requestId: RequestId? = null,
@@ -41,6 +44,7 @@ public class A2AParseException(
 /**
  * The JSON payload was valid JSON, but not a valid JSON-RPC Request object.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AInvalidRequestException(
     message: String = "Invalid JSON-RPC Request",
     requestId: RequestId? = null,
@@ -49,6 +53,7 @@ public class A2AInvalidRequestException(
 /**
  * The requested A2A RPC method does not exist or is not supported.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AMethodNotFoundException(
     message: String = "Method not found",
     requestId: RequestId? = null,
@@ -57,6 +62,7 @@ public class A2AMethodNotFoundException(
 /**
  * The params provided for the method are invalid.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AInvalidParamsException(
     message: String = "Invalid method parameters",
     requestId: RequestId? = null,
@@ -65,6 +71,7 @@ public class A2AInvalidParamsException(
 /**
  * An unexpected error occurred on the server during processing.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AInternalErrorException(
     message: String = "Internal server error",
     requestId: RequestId? = null,
@@ -73,6 +80,7 @@ public class A2AInternalErrorException(
 /**
  * Reserved for implementation-defined server exceptions. A2A-specific exceptions use this range.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed class A2AServerException(
     message: String,
     errorCode: Int,
@@ -87,6 +95,7 @@ public sealed class A2AServerException(
  * The specified task id does not correspond to an existing or active task.
  * It might be invalid, expired, or already completed and purged.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2ATaskNotFoundException(
     message: String = "Task not found",
     requestId: RequestId? = null,
@@ -96,6 +105,7 @@ public class A2ATaskNotFoundException(
  * An attempt was made to cancel a task that is not in a cancelable state.
  * The task has already reached a terminal state like completed, failed, or canceled.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2ATaskNotCancelableException(
     message: String = "Task cannot be canceled",
     requestId: RequestId? = null,
@@ -105,6 +115,7 @@ public class A2ATaskNotCancelableException(
  * Client attempted to use push notification features but the server agent does not support them.
  * The server's AgentCard.capabilities.pushNotifications is false.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2APushNotificationNotSupportedException(
     message: String = "Push Notification is not supported",
     requestId: RequestId? = null,
@@ -114,6 +125,7 @@ public class A2APushNotificationNotSupportedException(
  * The requested operation or a specific aspect of it is not supported by this server agent implementation.
  * This is broader than just method not found.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AUnsupportedOperationException(
     message: String = "This operation is not supported",
     requestId: RequestId? = null,
@@ -123,6 +135,7 @@ public class A2AUnsupportedOperationException(
  * A Media Type provided in the request's message.parts or implied for an artifact is not supported
  * by the agent or the specific skill being invoked.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AContentTypeNotSupportedException(
     message: String = "Incompatible content types",
     requestId: RequestId? = null,
@@ -131,6 +144,7 @@ public class A2AContentTypeNotSupportedException(
 /**
  * Agent generated an invalid response for the requested method.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AInvalidAgentResponseException(
     message: String = "Invalid agent response type",
     requestId: RequestId? = null,
@@ -139,6 +153,7 @@ public class A2AInvalidAgentResponseException(
 /**
  * The agent does not have an Authenticated Extended Card configured.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AAuthenticatedExtendedCardNotConfiguredException(
     message: String = "Authenticated Extended Card not configured",
     requestId: RequestId? = null,
@@ -147,6 +162,7 @@ public class A2AAuthenticatedExtendedCardNotConfiguredException(
 /**
  * Server returned some unknown error code.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class A2AUnknownException(
     message: String,
     errorCode: Int,
@@ -156,6 +172,7 @@ public class A2AUnknownException(
 /**
  * Create appropriate [A2AException] based on the provided errorCode.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public fun createA2AException(
     message: String,
     errorCode: Int,

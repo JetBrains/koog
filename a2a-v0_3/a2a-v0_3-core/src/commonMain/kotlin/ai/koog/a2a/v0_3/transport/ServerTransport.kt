@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
  * Server transport must convert [A2AException] to appropriate response data format (e.g. JSON error object),
  * preserving the [A2AException.errorCode] so that it can be properly handled by the [ClientTransport].
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface ServerTransport {
     /**
      * Handler responsible for processing parsed A2A requests.
@@ -35,6 +36,7 @@ public interface ServerTransport {
  * Handler responsible for processing parsed A2A requests, implementing
  * [A2A protocol methods](https://a2a-protocol.org/latest/specification/#7-protocol-rpc-methods).
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface RequestHandler {
     /**
      * Handles [agent/getAuthenticatedExtendedCard](https://a2a-protocol.org/latest/specification/#710-agentgetauthenticatedextendedcard)
@@ -177,6 +179,7 @@ public interface RequestHandler {
  * @property state State associated with the call, allows storing arbitrary values. To get typed value from the state,
  * use [getFromState] or [getFromStateOrNull] with appropriate [StateKey].
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class ServerCallContext(
     public val headers: Map<String, List<String>> = emptyMap(),
     public val state: Map<StateKey<*>, Any> = emptyMap()
@@ -222,6 +225,7 @@ public class ServerCallContext(
  *
  * @see ServerCallContext
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class StateKey<@Suppress("unused") T>(public val name: String) {
     override fun toString(): String = "${super.toString()}(name=$name)"
 }

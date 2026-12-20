@@ -314,6 +314,7 @@ import kotlinx.coroutines.launch
  * @see PushNotificationSender for sending push notifications
  * @see ServerCallContext for passing custom state through the request pipeline
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public open class A2AServer(
     protected val agentExecutor: AgentExecutor,
     protected val agentCard: AgentCard,

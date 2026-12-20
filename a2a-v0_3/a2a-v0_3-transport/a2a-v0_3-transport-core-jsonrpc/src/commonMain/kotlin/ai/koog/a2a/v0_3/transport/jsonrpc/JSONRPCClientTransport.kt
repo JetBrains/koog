@@ -33,6 +33,7 @@ import kotlinx.serialization.json.encodeToJsonElement
  * Abstract transport implementation for JSON-RPC-based client communication.
  * Handles sending JSON-RPC requests, processing responses, and mapping them to expected types.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public abstract class JSONRPCClientTransport : ClientTransport {
     /**
      * Sends a JSON-RPC request and returns the corresponding response.

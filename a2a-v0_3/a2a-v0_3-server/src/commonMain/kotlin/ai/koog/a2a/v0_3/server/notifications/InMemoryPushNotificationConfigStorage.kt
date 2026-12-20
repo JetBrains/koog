@@ -11,6 +11,7 @@ import ai.koog.agents.lock.RWLock
  * and provides concurrency safety through read-write locks.
  */
 @OptIn(InternalA2AApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class InMemoryPushNotificationConfigStorage : PushNotificationConfigStorage {
     private val configsByTaskId = mutableMapOf<String, MutableMap<String?, PushNotificationConfig>>()
     private val rwLock = RWLock()

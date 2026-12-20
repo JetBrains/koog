@@ -8,6 +8,7 @@ import ai.koog.a2a.v0_3.server.exceptions.PushNotificationException
  *
  * Implementations must ensure concurrency safety.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface PushNotificationConfigStorage {
     /**
      * Saves a push notification configuration for a specified task ID.

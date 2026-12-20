@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
  * @param pushSender The push notification sender.
  */
 @OptIn(InternalA2AApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class SessionManager(
     private val coroutineScope: CoroutineScope,
     private val tasksMutex: KeyedMutex<String>,

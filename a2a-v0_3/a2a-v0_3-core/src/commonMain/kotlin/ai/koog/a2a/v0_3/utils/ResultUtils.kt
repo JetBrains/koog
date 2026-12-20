@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
  * Same as [runCatching], but does not catch [CancellationException], throwing it instead, making it safe to use with coroutines.
  */
 @InternalA2AApi
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public inline fun <R> runCatchingCancellable(block: () -> R): Result<R> {
     return try {
         Result.success(block())

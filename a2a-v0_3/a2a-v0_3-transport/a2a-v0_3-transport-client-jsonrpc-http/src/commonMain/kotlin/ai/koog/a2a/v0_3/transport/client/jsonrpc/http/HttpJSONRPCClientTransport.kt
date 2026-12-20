@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.map
  * @param url The URL of the JSON-RPC server endpoint.
  * @param baseHttpClient The base [HttpClient] instance, which will be configured internally.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class HttpJSONRPCClientTransport(
     url: String,
     baseHttpClient: HttpClient = HttpClient()

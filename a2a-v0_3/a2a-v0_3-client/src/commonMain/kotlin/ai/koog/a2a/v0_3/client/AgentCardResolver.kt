@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
  * Implementations of this interface are responsible for providing the mechanism to retrieve
  * the [AgentCard], which may include network requests, local lookups, or other means of resolution.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface AgentCardResolver {
     /**
      * Resolves and retrieves an [AgentCard].
@@ -28,6 +29,7 @@ public interface AgentCardResolver {
 /**
  * An [AgentCardResolver] that always returns the provided [agentCard].
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class ExplicitAgentCardResolver(public val agentCard: AgentCard) : AgentCardResolver {
     override suspend fun resolve(): AgentCard = agentCard
 }
@@ -35,6 +37,7 @@ public class ExplicitAgentCardResolver(public val agentCard: AgentCard) : AgentC
 /**
  * An [AgentCardResolver] that fetches the [AgentCard] from the provided [baseUrl] at [path].
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class UrlAgentCardResolver(
     public val baseUrl: String,
     public val path: String = A2AConsts.AGENT_CARD_WELL_KNOWN_PATH,

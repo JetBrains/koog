@@ -43,6 +43,7 @@ import kotlin.jvm.JvmInline
  * identifier that will be validated against all [TaskEvent] in this session.
  */
 @OptIn(ExperimentalAtomicApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class SessionEventProcessor(
     public val contextId: String,
     public val taskId: String,

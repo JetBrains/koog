@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonObject
  * @property metadata Optional metadata for extensions.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskStatusUpdateEvent(
     override val taskId: String,
     override val contextId: String,
@@ -38,6 +39,7 @@ public data class TaskStatusUpdateEvent(
  * @property metadata Optional metadata for extensions.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskArtifactUpdateEvent(
     override val taskId: String,
     override val contextId: String,

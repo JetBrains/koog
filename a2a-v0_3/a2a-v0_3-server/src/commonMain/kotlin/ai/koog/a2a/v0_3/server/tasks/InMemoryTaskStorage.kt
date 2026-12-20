@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
  * Tasks are indexed by both ID and context ID for efficient retrieval.
  */
 @OptIn(InternalA2AApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class InMemoryTaskStorage : TaskStorage {
     private val tasks = mutableMapOf<String, Task>()
     private val tasksByContext = mutableMapOf<String, MutableSet<String>>()

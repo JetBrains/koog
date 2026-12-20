@@ -25,6 +25,7 @@ import kotlinx.serialization.SerializationException
  * Client transport may throw exceptions other than [A2AException] for any transport-level errors (e.g. network failures, invalid responses, timeout),
  * e.g. [SerializationException]
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface ClientTransport : AutoCloseable {
     /**
      * Calls [agent/getAuthenticatedExtendedCard](https://a2a-protocol.org/latest/specification/#710-agentgetauthenticatedextendedcard)
@@ -133,6 +134,7 @@ public interface ClientTransport : AutoCloseable {
  * @property additionalHeaders Additional call-specific headers associated with the call.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class ClientCallContext(
     public val additionalHeaders: Map<String, List<String>> = emptyMap(),
 ) {

@@ -81,6 +81,7 @@ import kotlinx.coroutines.sync.withLock
  * @property requestHandler The handler responsible for processing A2A requests received by the transport.
  */
 @OptIn(InternalA2AApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class HttpJSONRPCServerTransport(
     override val requestHandler: RequestHandler,
 ) : JSONRPCServerTransport() {

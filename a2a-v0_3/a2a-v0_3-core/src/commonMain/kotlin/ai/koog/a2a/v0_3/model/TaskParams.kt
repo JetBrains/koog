@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
  * @property metadata Optional metadata associated with this request.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskIdParams(
     public val id: String,
     public val metadata: JsonObject? = null,
@@ -23,6 +24,7 @@ public data class TaskIdParams(
  * @property metadata Optional metadata associated with this request.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskQueryParams(
     public val id: String,
     public val historyLength: Int? = null,
@@ -37,6 +39,7 @@ public data class TaskQueryParams(
  * @property metadata Optional metadata associated with this request.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskPushNotificationConfigParams(
     public val id: String,
     public val pushNotificationConfigId: String? = null,

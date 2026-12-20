@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
  * Message role.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public enum class Role {
     @SerialName("user")
     User,
@@ -31,6 +32,7 @@ public enum class Role {
  * @property metadata Optional metadata for extensions. The key is an extension-specific identifier.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class Message(
     public val messageId: String,
     public val role: Role,

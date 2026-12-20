@@ -9,6 +9,7 @@ import ai.koog.a2a.v0_3.server.exceptions.MessageOperationException
  *
  * Implementations must ensure concurrency safety.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface MessageStorage {
     /**
      * Saves a message to the storage.
@@ -49,6 +50,7 @@ public interface MessageStorage {
  * @param contextId the context identifier
  * @param messageStorage the underlying [MessageStorage] implementation
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class ContextMessageStorage(
     private val contextId: String,
     private val messageStorage: MessageStorage,

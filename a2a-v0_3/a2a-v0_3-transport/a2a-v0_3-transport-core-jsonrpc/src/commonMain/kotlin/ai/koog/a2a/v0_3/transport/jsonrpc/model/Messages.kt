@@ -10,17 +10,21 @@ import kotlinx.serialization.json.JsonNull
 /**
  * Default JSON-RPC version.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public const val JSONRPC_VERSION: String = "2.0"
 
 @Serializable(with = JSONRPCMessageSerializer::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed interface JSONRPCMessage {
     public val jsonrpc: String
 }
 
 @Serializable(with = JSONRPCResponseSerializer::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public sealed interface JSONRPCResponse : JSONRPCMessage
 
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class JSONRPCRequest(
     public val id: RequestId,
     val method: String,
@@ -29,6 +33,7 @@ public data class JSONRPCRequest(
 ) : JSONRPCMessage
 
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class JSONRPCNotification(
     val method: String,
     val params: JsonElement = JsonNull,
@@ -36,6 +41,7 @@ public data class JSONRPCNotification(
 ) : JSONRPCMessage
 
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class JSONRPCSuccessResponse(
     public val id: RequestId,
     public val result: JsonElement = JsonNull,
@@ -43,6 +49,7 @@ public data class JSONRPCSuccessResponse(
 ) : JSONRPCResponse
 
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class JSONRPCError(
     val code: Int,
     val message: String,
@@ -50,6 +57,7 @@ public data class JSONRPCError(
 )
 
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class JSONRPCErrorResponse(
     public val id: RequestId?,
     public val error: JSONRPCError,

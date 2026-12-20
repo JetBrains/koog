@@ -12,6 +12,7 @@ import ai.koog.agents.lock.RWLock
  * concurrency safety through mutex locks.
  */
 @OptIn(InternalA2AApi::class)
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class InMemoryMessageStorage : MessageStorage {
     private val messagesByContext = mutableMapOf<String, MutableList<Message>>()
     private val rwLock = RWLock()

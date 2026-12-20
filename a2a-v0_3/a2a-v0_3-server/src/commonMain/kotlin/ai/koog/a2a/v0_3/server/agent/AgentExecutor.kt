@@ -16,6 +16,7 @@ import kotlinx.coroutines.Deferred
  * Implementations of this interface contain the core logic of the agent,
  * executing actions based on requests and publishing updates to an event processor.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface AgentExecutor {
     /**
      * Execute the agent's logic for a given request context.

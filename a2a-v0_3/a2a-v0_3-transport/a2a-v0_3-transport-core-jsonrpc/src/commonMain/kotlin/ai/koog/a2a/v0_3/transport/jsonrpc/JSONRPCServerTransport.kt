@@ -38,6 +38,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * Abstract transport implementation for JSON-RPC-based server communication.
  * Handles receiving JSON-RPC requests, processing them, and sending responses.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public abstract class JSONRPCServerTransport : ServerTransport {
     private companion object {
         private val logger = KotlinLogging.logger {}

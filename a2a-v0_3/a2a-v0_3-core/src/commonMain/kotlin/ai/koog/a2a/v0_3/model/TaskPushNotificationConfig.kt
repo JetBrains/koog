@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
  * @property pushNotificationConfig The push notification configuration for this task.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class TaskPushNotificationConfig(
     public val taskId: String,
     public val pushNotificationConfig: PushNotificationConfig,
@@ -23,6 +24,7 @@ public data class TaskPushNotificationConfig(
  * @property authentication Optional authentication details for the agent to use when calling the notification URL.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class PushNotificationConfig(
     public val id: String? = null,
     public val url: String,
@@ -37,6 +39,7 @@ public data class PushNotificationConfig(
  * @property credentials Optional credentials required by the push notification endpoint.
  */
 @Serializable
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public data class PushNotificationAuthenticationInfo(
     public val schemes: List<String>,
     public val credentials: String? = null,

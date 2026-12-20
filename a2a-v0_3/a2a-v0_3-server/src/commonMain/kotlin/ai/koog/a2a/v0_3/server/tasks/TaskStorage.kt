@@ -9,6 +9,7 @@ import ai.koog.a2a.v0_3.server.exceptions.TaskOperationException
  *
  * Implementations must ensure concurrency safety.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public interface TaskStorage {
     /**
      * Retrieves a task by ID.
@@ -93,6 +94,7 @@ public interface TaskStorage {
  * @param taskStorage the underlying task storage implementation
  * @see [TaskStorage]
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class ContextTaskStorage(
     private val contextId: String,
     private val taskStorage: TaskStorage,

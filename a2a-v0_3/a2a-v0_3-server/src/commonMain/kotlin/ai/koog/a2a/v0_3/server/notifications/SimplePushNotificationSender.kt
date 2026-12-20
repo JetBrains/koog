@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
  * Doesn't perform any configuration validation.
  * Always takes the first authentication scheme provided in [PushNotificationConfig.authentication]
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class SimplePushNotificationSender(
     baseHttpClient: HttpClient,
     json: Json = Json,

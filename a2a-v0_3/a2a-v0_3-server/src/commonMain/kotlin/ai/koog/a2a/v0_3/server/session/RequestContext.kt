@@ -22,6 +22,7 @@ import ai.koog.a2a.v0_3.transport.ServerCallContext
  * was associated with an existing task. For detailed task information or referenced tasks,
  * query [taskStorage] directly.
  */
+@Deprecated("The Koog A2A 0.3 SDK is deprecated. Migrate to the A2A 1.0 SDK in ai.koog.a2a.")
 public class RequestContext<T>(
     public val callContext: ServerCallContext,
     public val params: T,
