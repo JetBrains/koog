@@ -343,6 +343,25 @@ then, code slices don't touch `docs/`.
 | 7.1 | Overhaul `docs/docs/a2a/*.md` (`a2a-client.md`, `a2a-server.md`, `a2a-koog-integration.md`, `index.md:34` "v0.3.0") against the final v1 API. Rewrite the snippets; they are not Knit-compiled, so nothing catches regressions. Already on v1: the `a2a-server.md` sections on `AgentExecutor`, error handling, the failure message and `customizeCallContext`; still v0.3: the AgentCard snippets, the client doc and the integration doc. Also document what the migration added, e.g. agent card caching (`Cache-Control`/`ETag`/`Last-Modified` and 304, `agentCardCacheMaxAge`/`agentCardLastModified` on `start`, routes installing no `ContentNegotiation`). Also mention `MessageStorage` / `ContextMessageStorage` / `InMemoryMessageStorage` (a2a-server `messages`) as an optional, pre-made message-storage helper the agent binds itself (`ContextMessageStorage(context.contextId, context.callContext, storage)`); the server no longer owns or passes one (D-A2). (Was 5.5.) | ❌      |
 | 7.2 | Its own slice: consolidate and document the main contracts, approaches and behaviours of the A2A SDK in `docs/`, in an organized way. Keep pages relatively short, split them into several pages, and cross-reference them. Cover at least the contracts whose normative KDoc owners were fixed in the KDoc consolidation (streaming, agent contract, event validation, stream delivery and back-pressure, persistence and storage scoping, push delivery and failures, historyLength, tenant source, error mapping, cancellation, shutdown, turn serialization), plus the client (interface selection, tenant, version header, timeouts). The KDoc stays the normative API reference; the docs explain and link to it. Also put the KDoc examples into the docs (they stay in the KDoc too): the A2AServer complete setup, user data in the executor and authorization (`checkRequest` + `customizeCallContext` + storage scoping) examples, `AgentExecutor.execute`/`cancel`, `ServerCallContext`/`ClientCallContext`, the routes and the client timeouts. | ❌      |
 
+Structure and decisions D1–D15 approved as recommended (user 2026-12-20); see
+`.agents/research/PHASE7-DOCS-STRUCTURE.md` §2 (page tree, redirects, llms.txt, contract placement) and §5 (decisions).
+In short: 1.0 pages under `a2a/` (`server/`, `client/`, getting started, errors, Koog integration, migration guide);
+0.3 pages are a frozen copy of `develop`'s pages under `a2a/v0_3/` with `status: deprecated`; old URLs redirect to 1.0;
+1.0 snippets are Knit-compiled (digit-free prefix `example-agent-to-agent-`), 0.3 snippets are not; `api:` links now.
+Writer slices (one at a time, each left uncommitted for review):
+
+| #  | Slice                                                                                   | Status |
+|----|-----------------------------------------------------------------------------------------|--------|
+| S1 | Page skeleton, 0.3 relocation (5A.5), nav, redirects, version-neutral overview          | ❌      |
+| S2 | Knit setup + Getting started                                                            | ❌      |
+| S3 | Server index (setup, agent card, parameters) + transport                                | ❌      |
+| S4 | Agent executor                                                                          | ❌      |
+| S5 | Streaming, storage (incl. tenants), push notifications                                  | ❌      |
+| S6 | Security, shutdown, errors                                                              | ❌      |
+| S7 | Client pages (index, calls)                                                             | ❌      |
+| S8 | Koog integration                                                                        | ❌      |
+| S9 | Migration guide, llms.txt, final cross-link pass                                        | ❌      |
+
 ---
 
 ## 4. Decisions needed from you
