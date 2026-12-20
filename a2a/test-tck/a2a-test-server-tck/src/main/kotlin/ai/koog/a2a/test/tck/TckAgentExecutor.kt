@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
  * Agent of the TCK system under test. The TCK selects the behavior by the prefix of the message id
  * (`tck-<scenario>-<session>`), see [Scenario].
  *
- * For a new task the first event is the [Task]; for an existing task only status and artifact updates are sent.
+ * For a new task the first event is the [ai.koog.a2a.model.Task]; for an existing task only status and artifact updates are sent.
  * Every scenario reaches a terminal or an interrupted state, so that no stream stays open.
  */
 class TckAgentExecutor : AgentExecutor {
