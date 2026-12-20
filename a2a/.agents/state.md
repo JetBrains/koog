@@ -5,7 +5,7 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
 ### RESUME HERE (2026-12-20, PHASE 5 DONE)
-5.5 COMMITTED (user go-ahead, incl. 0.3 feature Dokka hunk). Phase 5 complete. Next: Phase 7 docs overhaul (7.1, 7.2, + 5A.5 0.3 docs with common page); Phase 6 only optional item left. Low-priority open: add `:a2a:` to checkSplitPackages?; OpenAI+sealed structured output `$ref` error; Anthropic key invalid / quotes in env.properties.
+5.5 COMMITTED (user go-ahead, incl. 0.3 feature Dokka hunk). Phase 5 complete. Next: Phase 7 docs overhaul (7.1, 7.2, + 5A.5 0.3 docs with common page); Phase 6 only optional item left. Small open items DISREGARDED (user 2026-12-20). PHASE 7 STARTED (user "start writing docs now"): Opus researcher → `.agents/research/PHASE7-DOCS-STRUCTURE.md` (inventory, IA for 1.0 + 0.3 (common page + v0_3/), contract placement, KDoc examples, Knit strategy, slicing, decisions). Next: present structure decisions, then writer slices (docs changes uncommitted for review).
 
 ### (older) RESUME HERE (2026-12-20, Phase 5.1-5.4 committed, 5.5 running)
 COMMITTED + pushed (user go-ahead): 5.1 `26d782679`, 5.2/5.3 `1f80ebf6b` (refactor!: nodes dropped), 5.4 `9e37d1263`; plan `3cc1bce6d`. 5.5 IMPLEMENTED, UNCOMMITTED, awaiting user: build.gradle.kts +3 1.0 feature dokka lines + separate droppable hunk +3 0.3 feature lines; TckAgentExecutor.kt:29 [Task] → [ai.koog.a2a.model.Task]; root dokkaGenerate BUILD SUCCESSFUL; A2A 1.0 modules 0 warnings; 0.3 copies 4 unresolved links (left frozen); ~1200 warnings in unrelated modules. After 5.5: Phase 6 (housekeeping) / Phase 7 (docs incl. 5A.5) — check plan.md.
