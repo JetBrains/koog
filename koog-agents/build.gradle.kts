@@ -39,6 +39,9 @@ val excluded = setOf(
     ":a2a-v0_3:a2a-v0_3-transport:a2a-v0_3-transport-client-jsonrpc-http",
     ":a2a-v0_3:a2a-v0_3-test",
     ":a2a-v0_3:test-tck:a2a-v0_3-test-server-tck",
+    ":a2a-v0_3:agents-features-a2a-v0_3-core",
+    ":a2a-v0_3:agents-features-a2a-v0_3-server",
+    ":a2a-v0_3:agents-features-a2a-v0_3-client",
 
     ":agents:agents-features:agents-features-a2a-core",
     ":agents:agents-features:agents-features-a2a-server",
