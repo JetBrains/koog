@@ -6,6 +6,7 @@ import ai.koog.prompt.executor.clients.ConnectionTimeoutConfig
 import ai.koog.prompt.executor.clients.dashscope.DashscopeClientSettings
 import ai.koog.prompt.executor.clients.dashscope.DashscopeLLMClient
 import ai.koog.prompt.executor.clients.dashscope.DashscopeModels
+import ai.koog.prompt.executor.clients.dashscope.DashscopeParams
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.params.LLMParams
 import ai.koog.utils.time.KoogClock
@@ -21,6 +22,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
@@ -198,6 +200,37 @@ class DashscopeLLMClientTest {
         assertEquals(1, responses.parts.size)
         val textPart = assertIs<MessagePart.Text>(responses.parts.first())
         assertEquals(content, textPart.text)
+    }
+
+    @Test
+    fun testAdditionalPropertiesAreSentInRequest() = runTest {
+        var capturedBody: String? = null
+        val engine = MockEngine { req ->
+            val content = req.body as TextContent
+            capturedBody = content.text
+
+            respond(
+                content = body,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, Json.toString())
+            )
+        }
+        val http = HttpClient(engine) {}
+        val client = DashscopeLLMClient(httpClientFactory = KtorKoogHttpClient.Factory(http), apiKey = key, clock = FixedClock)
+
+        val prompt = Prompt.build(
+            id = "p-additional",
+            clock = FixedClock,
+            params = DashscopeParams(additionalProperties = mapOf("custom_flag" to JsonPrimitive(true)))
+        ) {
+            user("Hello")
+        }
+
+        client.execute(prompt, DashscopeModels.QWEN_PLUS)
+
+        assertNotNull(capturedBody, "Captured body should not be null")
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(capturedBody).jsonObject
+        assertEquals(JsonPrimitive(true), json["custom_flag"], "custom_flag should be a top level field")
     }
 
     @Test
