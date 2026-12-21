@@ -8,7 +8,9 @@ import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
+import ai.koog.a2a.validation.hasMajorVersion
 import ai.koog.agents.a2a.core.toKoogMessage
 import ai.koog.prompt.message.MessagePart
 import kotlin.uuid.ExperimentalUuidApi
@@ -31,10 +33,13 @@ suspend fun main() {
         path = JOKE_GENERATOR_AGENT_CARD_PATH
     ).use { it.resolve() }
 
-    // Set up the HTTP JSON-RPC transport for the JSON-RPC interface selected from the card
-    val transport = HttpJsonRpcClientTransport(
-        agentInterface = agentCard.selectInterface() ?: error("The agent card has no supported JSON-RPC interface")
-    )
+    // Pick the first JSON-RPC interface with protocol version 1.x: the card may also list other versions
+    val agentInterface = agentCard.supportedInterfaces.first {
+        it.protocolBinding == TransportProtocol.JSONRPC && hasMajorVersion(it.protocolVersion, major = 1)
+    }
+
+    // Set up the HTTP JSON-RPC transport for the selected interface
+    val transport = HttpJsonRpcClientTransport(agentInterface)
 
     // Create the A2A client
     val client = A2AClient(card = agentCard, transport = transport)

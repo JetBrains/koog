@@ -66,7 +66,8 @@ import kotlin.uuid.Uuid
  * - the [A2AHeaders.A2A_VERSION] header is set to [AgentInterface.protocolVersion] unless the call context already has
  *   it (header names are case-insensitive).
  *
- * Pick the interface with [AgentCard.selectInterface].
+ * Pick the interface from [AgentCard.supportedInterfaces]: the first one with the [TransportProtocol.JSONRPC] binding
+ * and protocol version 1.x.
  *
  * The [A2AHeaders.A2A_EXTENSIONS] header is not managed by the transport. To activate extensions for a call, pass the
  * header in [ClientCallContext.headers]; it is forwarded as is.

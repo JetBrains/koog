@@ -13,7 +13,9 @@ import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
+import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
+import ai.koog.a2a.validation.hasMajorVersion
 import kotlinx.serialization.json.Json
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -34,9 +36,11 @@ suspend fun main() {
 
     val agentCard = UrlAgentCardResolver(baseUrl = "http://localhost:9999", path = ADVANCED_JOKE_AGENT_CARD_PATH)
         .use { it.resolve() }
-    val transport = HttpJsonRpcClientTransport(
-        agentInterface = agentCard.selectInterface() ?: error("The agent card has no supported JSON-RPC interface")
-    )
+    // Pick the first JSON-RPC interface with protocol version 1.x: the card may also list other versions
+    val agentInterface = agentCard.supportedInterfaces.first {
+        it.protocolBinding == TransportProtocol.JSONRPC && hasMajorVersion(it.protocolVersion, major = 1)
+    }
+    val transport = HttpJsonRpcClientTransport(agentInterface)
     val client = A2AClient(card = agentCard, transport = transport)
 
     println("${YELLOW}Connected: ${agentCard.name}$RESET\n")

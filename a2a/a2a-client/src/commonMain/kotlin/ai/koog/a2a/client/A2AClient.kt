@@ -31,18 +31,19 @@ import kotlinx.coroutines.flow.Flow
  * notifications, extended agent card) read the [card].
  *
  * The [transport] owns the connection details (URL, tenant, protocol version), which come from the
- * [ai.koog.a2a.model.AgentInterface] it was built with, see [AgentCard.selectInterface].
+ * [ai.koog.a2a.model.AgentInterface] it was built with. Pick it from [AgentCard.supportedInterfaces], which lists the
+ * interfaces in the agent's order of preference.
  *
  * ### Extended agent card
  *
  * [getExtendedAgentCard] returns the extended card without replacing the [card]. To use the extended card for an
- * authenticated session, create a client with it and select the interface from it again:
+ * authenticated session, create a client with it and pick the interface from it again:
  * ```kotlin
  * val extended = client.getExtendedAgentCard(GetExtendedAgentCardRequest(), ctx)
- * val sessionClient = A2AClient(
- *     extended,
- *     HttpJsonRpcClientTransport(extended.selectInterface() ?: error("No supported interface"), sharedHttpClient)
- * )
+ * val agentInterface = extended.supportedInterfaces.first {
+ *     it.protocolBinding == TransportProtocol.JSONRPC && hasMajorVersion(it.protocolVersion, major = 1)
+ * }
+ * val sessionClient = A2AClient(extended, HttpJsonRpcClientTransport(agentInterface, sharedHttpClient))
  * ```
  * Sharing one [io.ktor.client.HttpClient] between the transports keeps per-session clients cheap.
  *
