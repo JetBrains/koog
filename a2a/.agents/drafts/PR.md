@@ -4,6 +4,8 @@ Migrates Koog's A2A SDK (`a2a/*` and `agents-features-a2a-*`) from A2A protocol 
 
 User-facing migration guide: `docs/docs/a2a/migration-from-v0_3.md` (artifact/package tables, API mapping for client, server and Koog features, wire compatibility, running 0.3 and 1.0 side by side).
 
+**Before merge:** this branch is meant to be squash-merged. It still contains the agent notes used during the migration (`a2a/.agents/` and `a2a/plan.md`); they will be removed before merging, so they don't need review.
+
 ## What changed
 
 **Protocol 1.0 (`a2a/`)**
@@ -70,4 +72,4 @@ BREAKING:
 DEPRECATED:
 * The whole A2A 0.3 SDK: modules `a2a-v0_3-core`, `a2a-v0_3-client`, `a2a-v0_3-server`, `a2a-v0_3-test`, `a2a-v0_3-transport-{core-jsonrpc,client-jsonrpc-http,server-jsonrpc-http}`, `agents-features-a2a-v0_3-{core,client,server}`; every public declaration in `ai.koog.a2a.v0_3` and `ai.koog.agents.a2a.v0_3` is `@Deprecated(WARNING)`. Migrate to the 1.0 SDK in `ai.koog.a2a` (see the migration guide).
 
-closes <TODO: ask user>
+closes #2088
