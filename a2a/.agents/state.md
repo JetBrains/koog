@@ -4,7 +4,7 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-21, PHASE 7 S9 RUNNING)
+### RESUME HERE (2026-12-21, PHASE 7 S1-S9 WRITTEN, AWAITING USER REVIEW)
 User 2026-12-21: write ALL slices S1–S9 without per-slice reviews; user checks the final result. Everything stays UNCOMMITTED (docs/, docs/build.gradle.kts, gradle/libs.versions.toml) until the user reviews. STOP AND ASK the user for any decision affecting the public shape, content or setup of the docs; describing behaviours/examples already discussed = autonomous. Writers report such questions instead of guessing.
 - S1 DONE (0.3 pages, overview, nav, module-versioning). 0.3 H1 titles "A2A 0.3 …" (user decision, applied in S3+S4).
 - S2 DONE (Knit wired: docs deps + ktor-server-auth catalog entry; getting-started.md; CIO engine; knit prefix `example-agent-to-agent-<page>-NN`).
@@ -15,7 +15,11 @@ User 2026-12-21: write ALL slices S1–S9 without per-slice reviews; user checks
 - DECIDED (user 2026-12-21): stream/shutdown error reasons SLOW_CONSUMER / SERVER_SHUTDOWN / STREAM_INTERRUPTED stay internal; docs match ErrorInfo details on string literals.
 - S7 DONE (client/{index,calls}.md; old a2a-client.md deleted; redirects a2a-client.md + a2a/a2a-client.md → a2a/client/index.md).
 - S8 DONE (a2a-koog-integration.md rewritten in place, ~590 lines; 4 knit files; no migration link yet).
-- S9 TODO also: tighten errors.md sentence on `A2AException.reason` (null for non-A2A codes like -32603; stream-cut reasons only in ErrorInfo details).
+- S9 DONE (migration-from-v0_3.md, llms, cross-link pass, errors.md reason fix). Verified by me: knitAssemble green; mkdocs build exit 0, 0 a2a WARNINGs (31 pre-existing non-a2a). All docs UNCOMMITTED; plan.md rows not yet updated (do after user review).
+- S9 findings: side-by-side 0.3+1.0 servers in one Ktor app work (ran it; ContentNegotiation must be installed in routing{} because 0.3 transportRoutes use a RouteScopedPlugin; only one card at well-known path). Old `a2a_metadata` JSON decodes in 1.0 converters; 0.3 features read only `a2a_0_3_metadata`.
+- OPEN Q (SDK behaviour, spec v1.0.1 specification.md:712,737): a 0.3 client (no A2A-Version header → 0.3 assumed) calling `message/send` gets -32601 from our 1.0 JSON-RPC transport, because parseJsonRpcRequest resolves the method before checkVersion (JsonRpcServerTransport.kt:121 vs :133). Spec: MUST return VersionNotSupportedError. Docs currently describe -32601 behaviour.
+- Note: flaky 0.3 server (frozen develop code): ~1/3 starts first sendMessage with message-only executor fails 'event stream is empty' (a2a-v0_3-server A2AServer.onSendMessage firstOrNull). Not investigated.
+- S9 TODO also (done): tighten errors.md sentence on `A2AException.reason` (null for non-A2A codes like -32603; stream-cut reasons only in ErrorInfo details).
 - SDK note (not docs): `JsonRpcServerTransport.supportedVersions` documented as @param but `protected val`.
 
 ### (older) RESUME HERE (2026-12-20, PHASE 5 DONE)
