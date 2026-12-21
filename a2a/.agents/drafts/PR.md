@@ -72,4 +72,4 @@ BREAKING:
 DEPRECATED:
 * The whole A2A 0.3 SDK: modules `a2a-v0_3-core`, `a2a-v0_3-client`, `a2a-v0_3-server`, `a2a-v0_3-test`, `a2a-v0_3-transport-{core-jsonrpc,client-jsonrpc-http,server-jsonrpc-http}`, `agents-features-a2a-v0_3-{core,client,server}`; every public declaration in `ai.koog.a2a.v0_3` and `ai.koog.agents.a2a.v0_3` is `@Deprecated(WARNING)`. Migrate to the 1.0 SDK in `ai.koog.a2a` (see the migration guide).
 
-closes #2088
+closes #2088, closes #931
