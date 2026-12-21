@@ -1,8 +1,10 @@
 ---
-status: beta
+status: deprecated
 ---
 
-# A2A Client
+# A2A 0.3 client
+
+--8<-- "a2a-snippets.md:v0_3-deprecated"
 
 --8<-- "versioning-snippets.md:beta"
 
@@ -18,15 +20,17 @@ To use the A2A client in your project, add the following dependencies to your `b
 ```kotlin
 dependencies {
     // Core A2A client library
-    implementation("ai.koog:a2a-client:$koogVersion")
+    implementation("ai.koog:a2a-v0_3-client:$koogVersion")
 
     // HTTP JSON-RPC transport (most common)
-    implementation("ai.koog:a2a-transport-client-jsonrpc-http:$koogVersion")
+    implementation("ai.koog:a2a-v0_3-transport-client-jsonrpc-http:$koogVersion")
 
     // Ktor client engine (choose one that fits your needs)
     implementation("io.ktor:ktor-client-cio:$ktorVersion")
 }
 ```
+
+<!--- CLEAR -->
 
 ## Overview
 
@@ -73,10 +77,19 @@ It abstracts away transport-specific details, allowing you to use different prot
 
 The most common transport for A2A agents:
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
+
+-->
 ```kotlin
 val transport = HttpJSONRPCClientTransport(
     url = "https://agent.example.com/a2a",        // Agent endpoint URL
-    httpClient = HttpClient(CIO) {                // Optional: custom HTTP client
+    baseHttpClient = HttpClient(CIO) {            // Optional: custom HTTP client
         install(ContentNegotiation) {
             json()
         }
@@ -86,6 +99,7 @@ val transport = HttpJSONRPCClientTransport(
     }
 )
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-01.kt -->
 
 ### AgentCardResolver
 
@@ -96,13 +110,20 @@ It enables agent discovery from various sources and supports caching strategies 
 
 Fetch agent cards from HTTP endpoints following A2A conventions:
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.client.UrlAgentCardResolver
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+
+-->
 ```kotlin
 val agentCardResolver = UrlAgentCardResolver(
     baseUrl = "https://agent.example.com",           // Base URL of the agent service
     path = "/.well-known/agent-card.json",           // Standard agent card location
-    httpClient = HttpClient(CIO),                    // Optional: custom HTTP client
+    baseHttpClient = HttpClient(CIO),                // Optional: custom HTTP client
 )
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-02.kt -->
 
 ## Quickstart
 
@@ -110,6 +131,12 @@ val agentCardResolver = UrlAgentCardResolver(
 
 Define the transport and agent card resolver and create the client.
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.client.A2AClient
+import ai.koog.a2a.v0_3.client.UrlAgentCardResolver
+import ai.koog.a2a.v0_3.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+
+-->
 ```kotlin
 // HTTP JSON-RPC transport
 val transport = HttpJSONRPCClientTransport(
@@ -125,6 +152,7 @@ val agentCardResolver = UrlAgentCardResolver(
 // Create client
 val client = A2AClient(transport, agentCardResolver)
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-03.kt -->
 
 ### 2. Connect and Discover
 
@@ -132,6 +160,14 @@ Connect to the agent and retrieve its card.
 Having agent's card enables you to query its capabilities and perform other operations, for example, check if it
 supports streaming.
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.client.A2AClient
+
+suspend fun connect(client: A2AClient) {
+-->
+<!--- SUFFIX
+}
+-->
 ```kotlin
 // Connect and retrieve agent capabilities
 client.connect()
@@ -140,6 +176,7 @@ val agentCard = client.cachedAgentCard()
 println("Connected to: ${agentCard.name}")
 println("Supports streaming: ${agentCard.capabilities.streaming}")
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-04.kt -->
 
 ### 3. Send Messages
 
@@ -147,6 +184,22 @@ Send a message to the agent and receive a single response.
 The response can be either the message if the agent responded directly, or a task event if the agent is performing a
 task.
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.client.A2AClient
+import ai.koog.a2a.v0_3.model.Message
+import ai.koog.a2a.v0_3.model.MessageSendParams
+import ai.koog.a2a.v0_3.model.Role
+import ai.koog.a2a.v0_3.model.Task
+import ai.koog.a2a.v0_3.model.TaskState
+import ai.koog.a2a.v0_3.model.TextPart
+import ai.koog.a2a.v0_3.transport.Request
+import java.util.UUID
+
+suspend fun sendMessage(client: A2AClient) {
+-->
+<!--- SUFFIX
+}
+-->
 ```kotlin
 val message = Message(
     messageId = UUID.randomUUID().toString(),
@@ -166,22 +219,36 @@ when (val event = response.data) {
             .joinToString { it.text }
         print(text) // Stream partial responses
     }
-    is TaskEvent -> {
-        if (event.final) {
+    is Task -> {
+        if (event.status.state == TaskState.Completed) {
             println("\nTask completed")
         }
     }
 }
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-05.kt -->
 
 ### 4. Send Messages Streaming
 
 The A2A client supports streaming responses for real-time communication.
 Instead of receiving a single response, it returns a `Flow` of events including messages and task updates.
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.client.A2AClient
+import ai.koog.a2a.v0_3.model.Message
+import ai.koog.a2a.v0_3.model.MessageSendParams
+import ai.koog.a2a.v0_3.model.TaskStatusUpdateEvent
+import ai.koog.a2a.v0_3.model.TextPart
+import ai.koog.a2a.v0_3.transport.Request
+
+suspend fun sendMessageStreaming(client: A2AClient, request: Request<MessageSendParams>) {
+-->
+<!--- SUFFIX
+}
+-->
 ```kotlin
 // Check if agent supports streaming
-if (client.cachedAgentCard()?.capabilities?.streaming == true) {
+if (client.cachedAgentCard().capabilities.streaming == true) {
     client.sendMessageStreaming(request).collect { response ->
         when (val event = response.data) {
             is Message -> {
@@ -195,6 +262,7 @@ if (client.cachedAgentCard()?.capabilities?.streaming == true) {
                     println("\nTask completed")
                 }
             }
+            else -> {}
         }
     }
 } else {
@@ -203,14 +271,27 @@ if (client.cachedAgentCard()?.capabilities?.streaming == true) {
     // Handle single response
 }
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-06.kt -->
 
 ### 5. Manage Tasks
 
 A2A Client provides methods to control server tasks by asking for their status and cancelling them.
 
+<!--- INCLUDE
+import ai.koog.a2a.v0_3.client.A2AClient
+import ai.koog.a2a.v0_3.model.TaskIdParams
+import ai.koog.a2a.v0_3.model.TaskQueryParams
+import ai.koog.a2a.v0_3.model.TaskState
+import ai.koog.a2a.v0_3.transport.Request
+
+suspend fun manageTasks(client: A2AClient) {
+-->
+<!--- SUFFIX
+}
+-->
 ```kotlin
 // Query task status
-val taskRequest = Request(data = TaskQueryParams(taskId = "task-123"))
+val taskRequest = Request(data = TaskQueryParams(id = "task-123"))
 val taskResponse = client.getTask(taskRequest)
 val task = taskResponse.data
 
@@ -218,8 +299,9 @@ println("Task state: ${task.status.state}")
 
 // Cancel running task
 if (task.status.state == TaskState.Working) {
-    val cancelRequest = Request(data = TaskIdParams(taskId = "task-123"))
+    val cancelRequest = Request(data = TaskIdParams(id = "task-123"))
     val cancelledTask = client.cancelTask(cancelRequest).data
     println("Task cancelled: ${cancelledTask.status.state}")
 }
 ```
+<!--- KNIT example-agent-to-agent-legacy-client-07.kt -->
