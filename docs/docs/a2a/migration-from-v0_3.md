@@ -302,6 +302,8 @@ suspend fun askAgent(baseUrl: String, text: String) {
 | `transport.transportRoutes(route, path)`                                             | `route.a2aJsonRpcTransportRoute(path, transport, heartbeatPeriod, customizeCallContext)`                                      |
 | `A2AConsts.AGENT_CARD_WELL_KNOWN_PATH`                                               | `A2APaths.AGENT_CARD_WELL_KNOWN_PATH`                                                                                         |
 | `JSONRPCServerTransport`                                                             | `JsonRpcServerTransport`, which rejects unsupported `A2A-Version` values.                                                     |
+| `JSONRPCJson`                                                                        | `A2AJson`, the `Json` configuration for A2A models on the wire.                                                               |
+| `ai.koog.a2a.transport.jsonrpc.A2AMethod`                                            | `ai.koog.a2a.transport.A2AMethod`                                                                                             |
 | Authentication, extensions, and shutdown: no dedicated API                           | See [Security](server/security.md), [HTTP transport](server/transport.md#extensions), and [Shutdown](server/shutdown.md).     |
 
 For the details of the 1.0 server, see [A2A server](server/index.md) and [Agent executor](server/agent-executor.md).
