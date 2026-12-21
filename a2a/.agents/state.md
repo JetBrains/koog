@@ -4,7 +4,7 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-21, PHASE 7 S8 RUNNING)
+### RESUME HERE (2026-12-21, PHASE 7 S9 RUNNING)
 User 2026-12-21: write ALL slices S1–S9 without per-slice reviews; user checks the final result. Everything stays UNCOMMITTED (docs/, docs/build.gradle.kts, gradle/libs.versions.toml) until the user reviews. STOP AND ASK the user for any decision affecting the public shape, content or setup of the docs; describing behaviours/examples already discussed = autonomous. Writers report such questions instead of guessing.
 - S1 DONE (0.3 pages, overview, nav, module-versioning). 0.3 H1 titles "A2A 0.3 …" (user decision, applied in S3+S4).
 - S2 DONE (Knit wired: docs deps + ktor-server-auth catalog entry; getting-started.md; CIO engine; knit prefix `example-agent-to-agent-<page>-NN`).
@@ -14,6 +14,7 @@ User 2026-12-21: write ALL slices S1–S9 without per-slice reviews; user checks
 - S5+S6 DONE (server/{streaming,storage,push-notifications,security,shutdown}.md, errors.md; cross-links added; knit + mkdocs OK).
 - DECIDED (user 2026-12-21): stream/shutdown error reasons SLOW_CONSUMER / SERVER_SHUTDOWN / STREAM_INTERRUPTED stay internal; docs match ErrorInfo details on string literals.
 - S7 DONE (client/{index,calls}.md; old a2a-client.md deleted; redirects a2a-client.md + a2a/a2a-client.md → a2a/client/index.md).
+- S8 DONE (a2a-koog-integration.md rewritten in place, ~590 lines; 4 knit files; no migration link yet).
 - S9 TODO also: tighten errors.md sentence on `A2AException.reason` (null for non-A2A codes like -32603; stream-cut reasons only in ErrorInfo details).
 - SDK note (not docs): `JsonRpcServerTransport.supportedVersions` documented as @param but `protected val`.
 
