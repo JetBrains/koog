@@ -4,8 +4,14 @@ Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore 
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-21, PHASE 7 S1-S9 RUNNING)
-User 2026-12-21: do ALL slices S1–S9 without per-slice reviews; user checks the final result. Everything stays UNCOMMITTED (docs/ + build changes) until the user reviews. BUT: STOP AND ASK the user for any decision affecting the public shape, content or setup of the docs (don't guess). Describing behaviours / examples already discussed (KDoc, simple-examples, earlier decisions) = autonomous. Writers must stop and report such questions instead of guessing. S1 done (uncommitted, verified). Open question to user: 0.3 page H1 title "0.3" prefix (recommended). Sequence: S2 → S3+S4 → S5+S6 → S7 → S8 → S9 (one Sonnet writer at a time). Verify each (mkdocs build, knit/docs compile) before next.
+### RESUME HERE (2026-12-21, PHASE 7 S5+S6 RUNNING)
+User 2026-12-21: write ALL slices S1–S9 without per-slice reviews; user checks the final result. Everything stays UNCOMMITTED (docs/, docs/build.gradle.kts, gradle/libs.versions.toml) until the user reviews. STOP AND ASK the user for any decision affecting the public shape, content or setup of the docs; describing behaviours/examples already discussed = autonomous. Writers report such questions instead of guessing.
+- S1 DONE (0.3 pages, overview, nav, module-versioning). 0.3 H1 titles "A2A 0.3 …" (user decision, applied in S3+S4).
+- S2 DONE (Knit wired: docs deps + ktor-server-auth catalog entry; getting-started.md; CIO engine; knit prefix `example-agent-to-agent-<page>-NN`).
+- S3+S4 DONE (server/{index,transport,agent-executor}.md; old a2a-server.md deleted; redirects a2a-server.md + a2a/a2a-server.md → a2a/server/index.md). Pages are long (416/370/542 incl. hidden Knit) — mention to user at final review.
+- Old server page content for later slices: `git show HEAD:docs/docs/a2a/a2a-server.md` (stream delivery → S5 streaming; shutdown (checkAccepting→checkRequest, drop standalone transport) → S6; security customizeCallContext via route lambda → S6).
+- S9 TODO: link parameters table rows (server/index.md) to streaming/storage/push/security pages; transport.md -32008/-32009 → errors page; agent-executor "Turns" → streaming; deprecation snippet → migration page; getting-started "What's next" → client pages.
+- SDK note (not docs): `JsonRpcServerTransport.supportedVersions` documented as @param but `protected val`.
 
 ### (older) RESUME HERE (2026-12-20, PHASE 5 DONE)
 5.5 COMMITTED (user go-ahead, incl. 0.3 feature Dokka hunk). Phase 5 complete. Next: Phase 7 docs overhaul (7.1, 7.2, + 5A.5 0.3 docs with common page); Phase 6 only optional item left. Small open items DISREGARDED (user 2026-12-20). PHASE 7 STARTED (user "start writing docs now"): Opus researcher → `.agents/research/PHASE7-DOCS-STRUCTURE.md` (inventory, IA for 1.0 + 0.3 (common page + v0_3/), contract placement, KDoc examples, Knit strategy, slicing, decisions). Next: present structure decisions, then writer slices (docs changes uncommitted for review).
