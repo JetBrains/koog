@@ -776,6 +776,96 @@ class JsonRpcServerTransportTest {
     }
 
     @Test
+    fun testRequestWithZeroDotThreeMethodNameAndNoVersionIsVersionNotSupported() = runTest {
+        val transport = JsonRpcServerTransport(MockRequestHandler)
+
+        listOf("message/send", "message/stream", "tasks/get", "tasks/resubscribe").forEach { method ->
+            val outcome = transport.handle(rawRequest(method, getTaskParams), ServerCallContext())
+
+            assertEquals(versionNotSupportedError("0.3"), outcome.singleError(), method)
+        }
+    }
+
+    @Test
+    fun testUnknownMethodWithUnsupportedVersionIsVersionNotSupported() = runTest {
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle(
+            rawRequest("unknown.method"),
+            ServerCallContext(mapOf(A2AHeaders.A2A_VERSION to listOf("2.0"))),
+        )
+
+        assertEquals(versionNotSupportedError("2.0"), outcome.singleError())
+    }
+
+    @Test
+    fun testUnknownMethodWithSupportedVersionIsMethodNotFound() = runTest {
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle(rawRequest("message/send", getTaskParams))
+
+        assertEquals(
+            plainError(requestId, A2AErrorCodes.METHOD_NOT_FOUND, "Method not found: message/send"),
+            outcome.singleError(),
+        )
+    }
+
+    @Test
+    fun testEnvelopeErrorsWinOverVersionError() = runTest {
+        val transport = JsonRpcServerTransport(MockRequestHandler)
+
+        mapOf(
+            //language=JSON
+            """{"jsonrpc":"1.0","id":"test-1","method":"$getTask"}""" to
+                plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "Unsupported JSON-RPC version"),
+            //language=JSON
+            """{"jsonrpc":"2.0","method":"$getTask"}""" to
+                plainError(null, A2AErrorCodes.INVALID_REQUEST, "No id parameter"),
+            //language=JSON
+            """{"jsonrpc":"2.0","id":"test-1","method":5}""" to
+                plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "The method must be a string"),
+            //language=JSON
+            """{"jsonrpc":"2.0","id":"test-1","method":"message/send","params":"x"}""" to
+                plainError(requestId, A2AErrorCodes.INVALID_REQUEST, "The request params must be a structured value"),
+        ).forEach { (body, expected) ->
+            assertEquals(expected, transport.handle(body, ServerCallContext()).singleError(), body)
+        }
+    }
+
+    @Test
+    fun testVersionErrorWinsOverInvalidParamsOfUnknownMethod() = runTest {
+        val outcome = JsonRpcServerTransport(MockRequestHandler).handle(
+            //language=JSON
+            """{"jsonrpc":"2.0","id":"test-1","method":"message/send","params":[]}""",
+            ServerCallContext(),
+        )
+
+        assertEquals(versionNotSupportedError("0.3"), outcome.singleError())
+    }
+
+    @Test
+    fun testUnparsableBodyIsReportedBeforeVersionCheck() = runTest {
+        val transport = JsonRpcServerTransport(MockRequestHandler)
+
+        assertEquals(
+            A2AErrorCodes.PARSE_ERROR,
+            transport.handle("invalid json", ServerCallContext()).singleError().error.code
+        )
+        assertEquals(
+            plainError(null, A2AErrorCodes.INVALID_REQUEST, "Batch requests are not supported"),
+            transport.handle("[]", ServerCallContext()).singleError(),
+        )
+        assertEquals(
+            plainError(
+                null,
+                A2AErrorCodes.INVALID_REQUEST,
+                "Cannot parse request id to JSON-RPC id:\nInvalid RequestId type",
+            ),
+            transport.handle(
+                //language=JSON
+                """{"jsonrpc":"2.0","id":null,"method":"message/send"}""",
+                ServerCallContext(),
+            ).singleError(),
+        )
+    }
+
+    @Test
     fun testUnsupportedVersionIsRejected() = runTest {
         listOf("0.3", "2.0", "99.0", "1.1").forEach { version ->
             val outcome = handle(
@@ -985,16 +1075,22 @@ class JsonRpcServerTransportTest {
     }
 
     @Test
-    fun testVersionIsCheckedOnCustomizedCallContext() = runTest {
-        // No A2A-Version header: only the customized context carries a supported version
+    fun testUnsupportedVersionIsRejectedBeforeCallContextCustomizer() = runTest {
+        var customizerCalled = false
+
+        // The customized context is not version-checked: only the context of the transport is
         val outcome = handle(
             A2AMethod.GetTask,
             getTaskParams,
             ctx = ServerCallContext(),
-            customizeCallContext = { ctx -> ctx.copy(headers = mapOf(A2AHeaders.A2A_VERSION to listOf("1.0"))) },
+            customizeCallContext = { ctx ->
+                customizerCalled = true
+                ctx.copy(headers = mapOf(A2AHeaders.A2A_VERSION to listOf("1.0")))
+            },
         )
 
-        assertEquals(MockRequestHandler.taskGet, outcome.singleTask())
+        assertEquals(versionNotSupportedError("0.3"), outcome.singleError())
+        assertEquals(false, customizerCalled)
     }
 
     @Test

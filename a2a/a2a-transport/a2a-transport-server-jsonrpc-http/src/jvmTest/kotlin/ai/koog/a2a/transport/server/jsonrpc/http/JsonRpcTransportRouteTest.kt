@@ -147,8 +147,11 @@ class JsonRpcTransportRouteTest {
     private val json = A2AJson
 
     private fun rawRequest(method: A2AMethod, params: JsonElement, id: String): String =
+        rawRequest(method.value, params, id)
+
+    private fun rawRequest(method: String, params: JsonElement, id: String): String =
         json.encodeToString(
-            JsonRpcRequest(id = RequestId.StringId(id), method = method.value, params = params, jsonrpc = JSONRPC_VERSION)
+            JsonRpcRequest(id = RequestId.StringId(id), method = method, params = params, jsonrpc = JSONRPC_VERSION)
         )
 
     @Test
@@ -317,6 +320,15 @@ class JsonRpcTransportRouteTest {
         streaming: Boolean = false,
         handler: RequestHandler = StubRequestHandler,
         customizeCallContext: suspend ApplicationCall.(ServerCallContext) -> ServerCallContext = { it },
+    ): RawResponse = postRaw(method.value, params, headers, streaming, handler, customizeCallContext)
+
+    private suspend fun postRaw(
+        method: String,
+        params: JsonElement,
+        headers: Map<String, String>,
+        streaming: Boolean = false,
+        handler: RequestHandler = StubRequestHandler,
+        customizeCallContext: suspend ApplicationCall.(ServerCallContext) -> ServerCallContext = { it },
     ): RawResponse {
         var result: RawResponse? = null
 
@@ -379,6 +391,17 @@ class JsonRpcTransportRouteTest {
                 json.decodeFromString<JsonRpcErrorResponse>(response.body),
                 method.value
             )
+        }
+    }
+
+    @Test
+    fun testZeroDotThreeRequestWithoutVersionHeaderIsVersionNotSupported() = runTest {
+        listOf("message/send", "message/stream").forEach { method ->
+            val response = postRaw(method, getTaskParams, headers = emptyMap(), streaming = method.endsWith("stream"))
+
+            assertEquals(HttpStatusCode.OK, response.status, method)
+            assertEquals(ContentType.Application.Json, response.contentType, method)
+            assertEquals(versionNotSupportedError, json.decodeFromString<JsonRpcErrorResponse>(response.body), method)
         }
     }
 

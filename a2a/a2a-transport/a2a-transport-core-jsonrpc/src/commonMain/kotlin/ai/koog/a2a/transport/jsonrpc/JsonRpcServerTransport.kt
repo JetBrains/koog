@@ -55,8 +55,9 @@ import kotlinx.serialization.serializer
  * Base [ServerTransport] for JSON-RPC: parses raw JSON-RPC requests, dispatches them to the [requestHandler], and
  * reports errors as the A2A specification requires.
  *
- * [handleRequest] is the entry point for a raw request. Every request is checked against [supportedVersions] before
- * it is dispatched, see [checkVersion].
+ * [handleRequest] is the entry point for a raw request. Every well-formed request is checked against
+ * [supportedVersions] before its method is resolved, so a request of an unsupported version, such as a 0.3 request with
+ * a 0.3 method name and no `A2A-Version` header, is answered with Version Not Supported (-32009), see [checkVersion].
  *
  * ### Request envelope
  *
@@ -83,12 +84,18 @@ public open class JsonRpcServerTransport(
      * Handles a raw JSON-RPC request payload.
      *
      * The request goes through these steps:
-     * - the JSON is parsed and the A2A method is resolved;
+     * - the body is parsed as JSON and its `id` is read;
+     * - the JSON-RPC envelope is validated;
+     * - the requested protocol version is checked with [checkVersion];
+     * - the A2A method is resolved;
      * - [ServerCallContext.tenant] is set from the request params;
      * - [customizeCallContext] is applied;
-     * - the requested protocol version is checked with [checkVersion];
      * - the request is dispatched to [onRequest] for non-streaming methods, or to [onRequestStreaming] for streaming
      *   ones.
+     *
+     * The version is checked after the envelope and before the method. So a malformed request is answered with a parse
+     * error or Invalid Request whatever its version, while an unsupported version is reported even if the method is
+     * unknown to this server.
      *
      * @param requestRaw The raw request body.
      * @param ctx The server call context of this request.
@@ -96,10 +103,10 @@ public open class JsonRpcServerTransport(
      * its first event, see [RequestHandler].
      * @param respondStreaming Responds with a streaming response. The flow must be collected, either within the lambda
      * or after it returns: this function returns only once the stream is consumed or its collection is cancelled.
-     * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set, before the
-     * version is checked. The returned context is passed to the [requestHandler] as is. Not called if the request
-     * cannot be parsed. An exception thrown here is answered like an error of the [requestHandler], see
-     * [ServerTransport]. Defaults to returning [ctx] unchanged.
+     * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set. The returned
+     * context is passed to the [requestHandler] as is; it is not version-checked. Not called if the request cannot be
+     * parsed, its version is not supported, or its method is unknown. An exception thrown here is answered like an error of the
+     * [requestHandler], see [ServerTransport]. Defaults to returning [ctx] unchanged.
      */
     public suspend fun handleRequest(
         requestRaw: String,
@@ -117,9 +124,31 @@ public open class JsonRpcServerTransport(
             return
         }
 
-        // Second step - parse the JSON-RPC request from JSON
+        // Second step - validate the JSON-RPC envelope
+        val envelope = try {
+            parseJsonRpcEnvelope(jsonRequest)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
+            return
+        }
+
+        /*
+         * Third step - check the protocol version. It goes before the method is resolved: a request of an unsupported
+         * version (e.g. a 0.3 `message/send` without the A2A-Version header) must get VersionNotSupported, not Method
+         * not found. Streaming methods too get a plain response, as no stream is open.
+         */
+        try {
+            checkVersion(ctx)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
+            return
+        }
+
+        // Fourth step - resolve the A2A method and read the params
         val jsonRpcRequest = try {
-            parseJsonRpcRequest(jsonRequest)
+            parseJsonRpcRequest(envelope)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
@@ -128,9 +157,6 @@ public open class JsonRpcServerTransport(
 
         try {
             val callCtx = customizeCallContext(ctx.copy(tenant = requestTenant(jsonRpcRequest.request) ?: ctx.tenant))
-
-            // Applies to all methods; for streaming ones the error is still a plain response, as no stream is open yet
-            checkVersion(callCtx)
 
             if (jsonRpcRequest.a2aMethod.streaming) {
                 respondStreamingOrError(onRequestStreaming(jsonRpcRequest.request, callCtx), respond, respondStreaming)
@@ -152,7 +178,10 @@ public open class JsonRpcServerTransport(
 
     /**
      * Checks that the protocol version requested by the client, [ServerCallContext.requestedVersion], is one of the
-     * [supportedVersions]. Called for every request after its method is resolved.
+     * [supportedVersions].
+     *
+     * Called for every request with a valid JSON-RPC envelope, with the context passed to [handleRequest]: before
+     * the method is resolved and the call context is customized.
      *
      * @throws A2AVersionNotSupportedException If the requested version is not supported.
      */
@@ -412,7 +441,22 @@ public open class JsonRpcServerTransport(
     )
 
     /**
-     * The result of the second parsing step: the JSON-RPC request and the A2A method.
+     * The result of the second parsing step: the validated JSON-RPC envelope, with the method not yet resolved.
+     *
+     * @property id The request `id`.
+     * @property method The `method` name.
+     * @property params The `params`, or `null` if the request has none.
+     * @property jsonrpc The `jsonrpc` version.
+     */
+    protected class ParsedJsonRpcEnvelope(
+        public val id: RequestId,
+        public val method: String,
+        public val params: JsonElement?,
+        public val jsonrpc: String,
+    )
+
+    /**
+     * The result of the last parsing step: the JSON-RPC request and the A2A method.
      *
      * @property request The validated JSON-RPC request.
      * @property a2aMethod The A2A method that [JsonRpcRequest.method] names.
@@ -455,17 +499,14 @@ public open class JsonRpcServerTransport(
     }
 
     /**
-     * The second parsing step: validates the request envelope, then resolves the A2A method and reads the params.
+     * The second parsing step: validates the request envelope, without looking at the method name.
      *
-     * The envelope is validated in this order: `jsonrpc`, `id`, `method`. A malformed envelope is reported before the
-     * method is looked up.
+     * The envelope is validated in this order: `jsonrpc`, `id`, `method`, `params`.
      *
      * @throws A2AInvalidRequestException If `jsonrpc` is not the string `2.0`, the `id` is missing, the `method` is not
      * a string, or the `params` are a scalar.
-     * @throws A2AMethodNotFoundException If the method is unknown.
-     * @throws A2AInvalidParamsException If the params are `null` or an array.
      */
-    protected fun parseJsonRpcRequest(jsonRequest: ParsedJsonRequest): ParsedJsonRpcRequest {
+    protected fun parseJsonRpcEnvelope(jsonRequest: ParsedJsonRequest): ParsedJsonRpcEnvelope {
         val body = jsonRequest.body
 
         val jsonrpc = (body["jsonrpc"] as? JsonPrimitive)
@@ -480,25 +521,38 @@ public open class JsonRpcServerTransport(
             ?.content
             ?: throw A2AInvalidRequestException("The method must be a string")
 
-        val a2aMethod = A2AMethod.entries.find { it.value == methodName }
-            ?: throw A2AMethodNotFoundException("Method not found: $methodName")
+        val params = body["params"]
+        if (params != null && params !is JsonObject && params !is JsonArray && params !is JsonNull) {
+            throw A2AInvalidRequestException("The request params must be a structured value")
+        }
 
-        val params = when (val element = body["params"]) {
+        return ParsedJsonRpcEnvelope(id, methodName, params, jsonrpc)
+    }
+
+    /**
+     * The last parsing step: resolves the A2A method of [envelope] and reads the params.
+     *
+     * @throws A2AMethodNotFoundException If the method is unknown.
+     * @throws A2AInvalidParamsException If the params are `null` or an array.
+     */
+    protected fun parseJsonRpcRequest(envelope: ParsedJsonRpcEnvelope): ParsedJsonRpcRequest {
+        val a2aMethod = A2AMethod.entries.find { it.value == envelope.method }
+            ?: throw A2AMethodNotFoundException("Method not found: ${envelope.method}")
+
+        val params = when (val element = envelope.params) {
             null -> JsonNull
 
             is JsonObject -> element
 
             // JSON-RPC requires structured params; A2A uses named ones, so an array or null is invalid params
-            is JsonArray, is JsonNull -> throw A2AInvalidParamsException("The request params must be a JSON object")
-
-            else -> throw A2AInvalidRequestException("The request params must be a structured value")
+            else -> throw A2AInvalidParamsException("The request params must be a JSON object")
         }
 
         val jsonrpcBody = JsonRpcRequest(
-            id = id,
+            id = envelope.id,
             method = a2aMethod.value,
             params = params,
-            jsonrpc = jsonrpc,
+            jsonrpc = envelope.jsonrpc,
         )
 
         return ParsedJsonRpcRequest(jsonrpcBody, a2aMethod)
