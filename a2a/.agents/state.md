@@ -1,6 +1,6 @@
 # Orchestrator state — A2A v1 migration
 
-Last updated: 2026-12-21. HEAD = `e09f219fc` on `eugenethedev/a2a-1.0`, pushed, working tree clean except `../gradle.properties` (user's local `org.gradle.tooling.parallel=true`; never stage it). `.agents/` is committed by the orchestrator as separate `chore:` commits. No subagent running.
+Last updated: 2026-12-21. HEAD = `f90d17f6b` on `eugenethedev/a2a-1.0`, pushed, working tree clean except `../gradle.properties` (user's local `org.gradle.tooling.parallel=true`; never stage it). `.agents/` is committed by the orchestrator as separate `chore:` commits. No subagent running.
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
@@ -12,13 +12,14 @@ All of Phases 1–7 are committed and pushed. Last code/docs commits (newest fir
 - `fca6ae6df` fix: JSON-RPC order = JSON parse (-32700/-32600) → envelope (-32600) → version (-32009) → method (-32601) → customizeCallContext → dispatch. 0.3 clients now get -32009 (spec v1.0.1 specification.md:712,737).
 Verified at those commits: transport-core-jsonrpc 99, server-jsonrpc-http 17, a2a-server 324 (3 stress skipped), a2a-client 21 (Docker), a2a-core jvm+js green, ktlint green, TCK 100/165/0, `:docs:knitAssemble` green, audit 83 own-footer + 12 gradle, mkdocs 0 non-api a2a warnings.
 
-#### OPEN QUESTIONS for the user (ask first; nothing dispatched)
+#### DECIDED (user 2026-12-21, PR prep): Q1 → fix the KDoc only (flow must be collected inside the lambda, or by another already-running coroutine, before handleRequest returns; no behaviour change). Q2 → (a) keep Ktor-only pieces as documented in transport.md; no helper extraction.
+#### (answered) OPEN QUESTIONS for the user
 1. `JsonRpcServerTransport.handleRequest` KDoc says the `respondStreaming` flow may be collected "within the lambda or after it returns"; "after it returns" deadlocks unless written inside the lambda or on a longer-lived scope (found writing the Spring WebFlux docs example, which writes to `ServerHttpResponse` inside the lambda). Recommended: fix the KDoc.
 2. Ktor-only pieces not reusable outside Ktor (SSE headers `Cache-Control: no-store`/`X-Accel-Buffering: no`, heartbeat, agent card caching ETag/304); `handleRequest` has no heartbeat option. (a) keep as the docs list in `server/transport.md#use-another-server-framework` (recommended for now) vs (b) extract framework-independent helpers into `a2a-transport-core-jsonrpc` (API slice).
 
 #### PR CHECKLIST (in order)
-1. Fix stale `a2a/plan.md` status rows (bookkeeping, orchestrator): `:147` error model 🟡 (check what's still partial), `:150` "Interface selection ❌" → ⏭ by decision (selectInterface removed), `:189` row 2.4 (tenant text says A2AClient fills tenant from the card — verify vs current code: the transport/AgentInterface owns tenant; update; interface selection ⏭ removed by decision).
-2. Full verification on HEAD: root `./gradlew build` (project CLAUDE.md requires it before PRs; jsTest needs `CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`; Docker env for a2a-client), 1.0 TCK (baseline 100/165/0), 0.3 TCK (baseline 85 passed / 67 skipped / 3 xfailed / 1 xpassed / 0 failed; pin `b03fefc`; workflow `.github/workflows/a2a-v0_3-tck-test.yml`), simple-examples compile. Root `checkSplitPackages` should pass now.
+1. ✅ DONE: `71635d9f9` docs: respondStreaming contract (KDoc + docs/docs/a2a/server/transport.md:117 tightened, user OK); `f90d17f6b` docs: plan.md stale rows (per `.agents/research/PLAN-ROWS-verify.md`). Q1/Q2 answered (see DECIDED above).
+2. IN PROGRESS (user go-ahead 2026-12-21) — Full verification on HEAD: root `./gradlew build` (project CLAUDE.md requires it before PRs; jsTest needs `CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`; Docker env for a2a-client), 1.0 TCK (baseline 100/165/0), 0.3 TCK (baseline 85 passed / 67 skipped / 3 xfailed / 1 xpassed / 0 failed; pin `b03fefc`; workflow `.github/workflows/a2a-v0_3-tck-test.yml`), simple-examples compile. Root `checkSplitPackages` should pass now.
 3. LAST step before the PR (user): re-enable the 1.0 TCK CI job (remove `if: false` at `.github/workflows/a2a-tck-test.yml:22`, plan 4.3; optionally `--transport jsonrpc`). Optional TCK pin bump from `d4d6fae` (main `5e6f37c`; commit `104a7b4` needs Python 3.15, CI sets up 3.12) — ask.
 4. Create the PR against `develop` (ask the user before creating it: outward-facing). Description: A2A 1.0.1 migration, breaking changes (API renames, standalone server → routes, blocking default, TurnEventProcessor, storages, feature nodes removed, selectInterface removed, MessageA2AMetadata shape), 0.3 SDK preserved as deprecated `a2a-v0_3-*` / `ai.koog.a2a.v0_3`, docs rewrite, TCK results.
 
