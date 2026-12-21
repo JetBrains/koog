@@ -1,12 +1,42 @@
 # Orchestrator state — A2A v1 migration
 
-Last updated: 2026-12-10. HEAD = `fb323b74d` on `eugenethedev/a2a-1.0` (+ chore commits of `.agents/`). Only `../gradle.properties` uncommitted (user's local `org.gradle.tooling.parallel=true`; never stage it unless the user says so). `.agents/` is now COMMITTED by the orchestrator as separate `chore:` commits (user 2026-12-10). No subagent running.
+Last updated: 2026-12-21. HEAD = `e09f219fc` on `eugenethedev/a2a-1.0`, pushed, working tree clean except `../gradle.properties` (user's local `org.gradle.tooling.parallel=true`; never stage it). `.agents/` is committed by the orchestrator as separate `chore:` commits. No subagent running.
 
 ## REVIEW TRIAGE (2026-12-05) — CURRENT
 
-### RESUME HERE (2026-12-21, PHASE 7 COMMITTED; PR PREP)
-Docs committed 9f5c5a081, A2AServer KDoc eea9c0ee3, selectInterface removal f941f8c7a, version-order fix fca6ae6df. Plan Phase 7 rows ✅.
-Remaining before PR (user decides): respondStreaming KDoc fix; Ktor-only helpers (SSE headers/heartbeat/card caching) keep as docs list vs extract to core-jsonrpc; re-enable 1.0 TCK CI job (LAST step, user) + optional pin bump (Py 3.15); full verification (root build); optional capability-off tests, upstream TCK issue, Phase 6 gRPC HTTPS item; flaky 0.3 server note.
+### RESUME HERE (2026-12-21, PR PREP)
+All of Phases 1–7 are committed and pushed. Last code/docs commits (newest first):
+- `cb9effba3` docs: plan Phase 7 ✅ · `9f5c5a081` docs: A2A 1.0 docs rewrite (+ 0.3 docs under `docs/docs/a2a/v0_3/`, all snippets Knit-compiled, docs deps incl. 0.3 modules, ktor-server-auth/cio/sse/netty, ktor-client-cio, Spring Boot BOM + spring-webflux + kotlinx-coroutines-reactor; `knit.code.include` Legacy/OwnPackage conditionals; mkdocs nav/redirects/llms)
+- `eea9c0ee3` docs: `A2AServer` KDoc `### Extending` (on* methods open, call super, pass changed ctx, ordering, onSendMessage ≠ streaming, cold flows)
+- `f941f8c7a` refactor!: `AgentCard.selectInterface` REMOVED (user); users pick `supportedInterfaces.first { it.protocolBinding == JSONRPC && hasMajorVersion(it.protocolVersion, major = 1) }`
+- `fca6ae6df` fix: JSON-RPC order = JSON parse (-32700/-32600) → envelope (-32600) → version (-32009) → method (-32601) → customizeCallContext → dispatch. 0.3 clients now get -32009 (spec v1.0.1 specification.md:712,737).
+Verified at those commits: transport-core-jsonrpc 99, server-jsonrpc-http 17, a2a-server 324 (3 stress skipped), a2a-client 21 (Docker), a2a-core jvm+js green, ktlint green, TCK 100/165/0, `:docs:knitAssemble` green, audit 83 own-footer + 12 gradle, mkdocs 0 non-api a2a warnings.
+
+#### OPEN QUESTIONS for the user (ask first; nothing dispatched)
+1. `JsonRpcServerTransport.handleRequest` KDoc says the `respondStreaming` flow may be collected "within the lambda or after it returns"; "after it returns" deadlocks unless written inside the lambda or on a longer-lived scope (found writing the Spring WebFlux docs example, which writes to `ServerHttpResponse` inside the lambda). Recommended: fix the KDoc.
+2. Ktor-only pieces not reusable outside Ktor (SSE headers `Cache-Control: no-store`/`X-Accel-Buffering: no`, heartbeat, agent card caching ETag/304); `handleRequest` has no heartbeat option. (a) keep as the docs list in `server/transport.md#use-another-server-framework` (recommended for now) vs (b) extract framework-independent helpers into `a2a-transport-core-jsonrpc` (API slice).
+
+#### PR CHECKLIST (in order)
+1. Fix stale `a2a/plan.md` status rows (bookkeeping, orchestrator): `:147` error model 🟡 (check what's still partial), `:150` "Interface selection ❌" → ⏭ by decision (selectInterface removed), `:189` row 2.4 (tenant text says A2AClient fills tenant from the card — verify vs current code: the transport/AgentInterface owns tenant; update; interface selection ⏭ removed by decision).
+2. Full verification on HEAD: root `./gradlew build` (project CLAUDE.md requires it before PRs; jsTest needs `CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`; Docker env for a2a-client), 1.0 TCK (baseline 100/165/0), 0.3 TCK (baseline 85 passed / 67 skipped / 3 xfailed / 1 xpassed / 0 failed; pin `b03fefc`; workflow `.github/workflows/a2a-v0_3-tck-test.yml`), simple-examples compile. Root `checkSplitPackages` should pass now.
+3. LAST step before the PR (user): re-enable the 1.0 TCK CI job (remove `if: false` at `.github/workflows/a2a-tck-test.yml:22`, plan 4.3; optionally `--transport jsonrpc`). Optional TCK pin bump from `d4d6fae` (main `5e6f37c`; commit `104a7b4` needs Python 3.15, CI sets up 3.12) — ask.
+4. Create the PR against `develop` (ask the user before creating it: outward-facing). Description: A2A 1.0.1 migration, breaking changes (API renames, standalone server → routes, blocking default, TurnEventProcessor, storages, feature nodes removed, selectInterface removed, MessageA2AMetadata shape), 0.3 SDK preserved as deprecated `a2a-v0_3-*` / `ai.koog.a2a.v0_3`, docs rewrite, TCK results.
+
+#### Optional / later (offer, don't start)
+- Own tests with capabilities switched off for MUSTs the TCK skips (CORE-CAP-001..004, CARD-EXT-002); our SUT enables everything (`a2a/test-tck/.../Main.kt:41-44`).
+- File the upstream TCK issue drafted in `.agents/research/TCK-VERSION-GAP.md` (VER-SERVER-003 too lenient; no test sends a real 0.3 request). Note: that report describes the superseded version-before-envelope variant; the committed order is envelope-first.
+- Phase 6 optional: upstream gRPC `AgentInterface.url` HTTPS rule relaxation.
+- Agent card signatures (JWS/JCS) not implemented (MAY).
+- Flaky 0.3 server (frozen develop code): ~1/3 starts, first sendMessage with a message-only executor fails "event stream is empty" (`a2a-v0_3-server` `A2AServer.onSendMessage` `firstOrNull()`). Not investigated.
+- SDK nit: `JsonRpcServerTransport.supportedVersions` documented as `@param` but `protected val`.
+- Docs pages are long (a2a-koog-integration ~595, agent-executor ~546, migration ~455, server/index ~424+) — user hasn't asked to shorten.
+
+#### Decisions of this session (FINAL, don't re-ask)
+- Phase 7 structure + D1–D15 as recommended (`.agents/research/PHASE7-DOCS-STRUCTURE.md`); 0.3 page H1s "A2A 0.3 …"; docs engine Ktor CIO.
+- Stream/shutdown error reasons `SLOW_CONSUMER`/`STREAM_INTERRUPTED`/`SERVER_SHUTDOWN` stay internal; docs match `ErrorInfo` details by string.
+- Version check order (b) envelope first (see `fca6ae6df`); `checkVersion` runs before `customizeCallContext`.
+- `selectInterface` removed; 0.3 Koog page strategy port kept; all 0.3 snippets compiled; no FQN workarounds (file-level `@file:Suppress` shown with own package); modules table lists all published 1.0 modules incl. `a2a-transport-core-jsonrpc` (not `a2a-test`/TCK SUT); Spring WebFlux as the non-Ktor example; `A2AServer` `### Extending` KDoc; server "How it works" diagram transport-agnostic.
+- TCK CI job re-enable is the LAST step before creating the PR.
 
 ### (older) RESUME HERE (2026-12-21, PHASE 7 S1-S9 WRITTEN, AWAITING USER REVIEW)
 User 2026-12-21: write ALL slices S1–S9 without per-slice reviews; user checks the final result. Everything stays UNCOMMITTED (docs/, docs/build.gradle.kts, gradle/libs.versions.toml) until the user reviews. STOP AND ASK the user for any decision affecting the public shape, content or setup of the docs; describing behaviours/examples already discussed = autonomous. Writers report such questions instead of guessing.

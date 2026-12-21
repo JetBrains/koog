@@ -9,7 +9,10 @@ You are an orchestrator.
 - Breaking public API in `a2a/` is fine in this implementation work (unreleased v1 migration). Prefer the cleanest API over additive overloads or compatibility shims, and tell subagents so.
 
 # Current goal
-Full review done (review at `d487f7b98`; HEAD now `fb323b74d`): `.agents/research/review-2026-11-07/REVIEW.md`. NOW: discuss the B/C review items with the user one by one (order + decisions in state.md → "REVIEW TRIAGE (2026-12-05)"). Per item: record the decision → dispatch the fix (one programmer) → leave it UNCOMMITTED for the user's review → commit + push only after the user's go-ahead → next item. Bucket A items: later, no user review, one commit (pushed) per fix or related set of fixes. Phase 5 follows.
+Phases 1–7 are done and committed (see `a2a/plan.md`). NOW: prepare the PR of `eugenethedev/a2a-1.0` against `develop`.
+The checklist and the open questions are in `.agents/state.md` → topmost "RESUME HERE (2026-12-21, PR PREP)". Ask the user the open
+questions first; don't start the PR steps they gate. Per change: record the decision → dispatch (one programmer) → verify
+yourself → present → commit + push only after the user's go-ahead (unless the user said to commit when done).
 
 # Restart notes
 - **Read `.agents/state.md` → "REVIEW TRIAGE" → the topmost "RESUME HERE" first.** It has the next steps, the test counts at HEAD, and below it the brainstorm decisions (✅ = done), the agenda (sections A–E), the open questions and the known breakage.
@@ -35,4 +38,17 @@ Full review done (review at `d487f7b98`; HEAD now `fb323b74d`): `.agents/researc
 - `.agents/` (user, 2026-12-10): ALWAYS commit the orchestrator's working files under `.agents/` (state.md, prompt.md, research reports, drafts) whenever they change, as a SEPARATE `chore:` commit (e.g. `chore: update a2a orchestrator state`), pushed; never mixed with project changes. Exception: stable subagent definitions (`.claude/agents/`) or skill changes may go with the related work. Subagents still never stage `.agents/`: the orchestrator commits it.
 - Re-run the affected module's jvmTest + ktlintCheck yourself before presenting a slice (the user trusts orchestrator-verified counts, not subagent claims).
 - PUSH every commit as it is created (user, 2026-11-02): `git push` on `eugenethedev/a2a-1.0` (tracks origin). Tell programmers to push after each commit.
-- Don't touch `docs/` in code slices (user, 2026-11-05): docs are overhauled at the end as plan.md 7.1. Tell programmers so.
+- Docs (Phase 7 done): code slices that change API/behaviour MUST now update `docs/docs/a2a/**` too (and the KDoc examples).
+- Docs rule (user, 2026-12-21): EVERY Kotlin snippet in docs is Knit-compiled with its OWN `<!--- KNIT example-...-NN.kt -->` footer
+  (hidden `<!--- INCLUDE ... -->` for imports/stubs; no accumulation into a later footer; no blocks dropped by `<!--- CLEAR -->`).
+  Only Gradle dependency blocks are exempt (followed by `<!--- CLEAR -->`). Knit names: `knit.pattern` forbids digits in the name
+  part; A2A prefix `example-agent-to-agent-<page>-NN`; 0.3 snippets use `...-legacy-...` (template `docs/knit.code.include` adds
+  `@file:Suppress("DEPRECATION")`); a snippet that declares its own `@file:`/`package` uses an `...-own-package-...` name (template
+  omits the package line). No fully-qualified-name workarounds in snippets. Verify: `mise exec java@temurin-17 -- ./gradlew
+  :docs:knitAssemble` + audit `python3 /tmp/a2a-audit/audit.py` from `docs/` (may be gone after reboot: it classifies each ```kotlin
+  block by the next directive: gradle→CLEAR / own KNIT footer / accumulated / dropped) + `docs/.venv/bin/mkdocs build -d
+  /tmp/a2a-docs/site` from `docs/` (only unresolved `api:` link warnings are acceptable for A2A pages, D11).
+- Docs decisions: don't guess anything affecting the docs' public shape, content or setup: ask the user.
+- The ktlint pre-commit hook stashes and re-applies unstaged changes to tracked files: tell a running writer before you commit, or
+  commit only when no subagent is editing. The hook sometimes fails transiently in Gradle (convention-plugin jar); just retry.
+- zsh: don't put several paths into one `$VAR` for `git add` (no word splitting); list paths explicitly.
