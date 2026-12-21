@@ -101,8 +101,9 @@ public open class JsonRpcServerTransport(
      * @param ctx The server call context of this request.
      * @param respond Responds with a single non-streaming response. Also used for a streaming method that fails before
      * its first event, see [RequestHandler].
-     * @param respondStreaming Responds with a streaming response. The flow must be collected, either within the lambda
-     * or after it returns: this function returns only once the stream is consumed or its collection is cancelled.
+     * @param respondStreaming Responds with a streaming response. Collect the flow inside the lambda, or hand it to a
+     * coroutine that collects it concurrently. This function returns only once the stream is consumed or its collection
+     * is cancelled, so a flow collected only after it returns is never completed.
      * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set. The returned
      * context is passed to the [requestHandler] as is; it is not version-checked. Not called if the request cannot be
      * parsed, its version is not supported, or its method is unknown. An exception thrown here is answered like an error of the

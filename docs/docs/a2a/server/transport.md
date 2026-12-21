@@ -114,7 +114,7 @@ Your endpoint only does the HTTP part:
   a JSON-RPC error is a part of the response body.
 * **Stream.** `respondStreaming` gets a `Flow` of JSON-RPC responses for SendStreamingMessage and SubscribeToTask.
   Send each response as one Server-Sent Event with `text/event-stream` content type.
-  Collect the flow before the function returns, because `handleRequest` returns only after the stream ends.
+  Collect the flow inside the lambda, or in a coroutine that runs concurrently, because `handleRequest` returns only after the stream ends.
   When the client disconnects, cancel the collection, and the task continues without the stream.
 
 The following example is a Spring WebFlux controller.
