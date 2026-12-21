@@ -45,7 +45,7 @@ yourself → present → commit + push only after the user's go-ahead (unless th
   part; A2A prefix `example-agent-to-agent-<page>-NN`; 0.3 snippets use `...-legacy-...` (template `docs/knit.code.include` adds
   `@file:Suppress("DEPRECATION")`); a snippet that declares its own `@file:`/`package` uses an `...-own-package-...` name (template
   omits the package line). No fully-qualified-name workarounds in snippets. Verify: `mise exec java@temurin-17 -- ./gradlew
-  :docs:knitAssemble` + audit `python3 /tmp/a2a-audit/audit.py` from `docs/` (may be gone after reboot: it classifies each ```kotlin
+  :docs:knitAssemble` + audit `python3 ../a2a/.agents/drafts/knit-audit.py` from `docs/` (classifies each ```kotlin
   block by the next directive: gradle→CLEAR / own KNIT footer / accumulated / dropped) + `docs/.venv/bin/mkdocs build -d
   /tmp/a2a-docs/site` from `docs/` (only unresolved `api:` link warnings are acceptable for A2A pages, D11).
 - Docs decisions: don't guess anything affecting the docs' public shape, content or setup: ask the user.
