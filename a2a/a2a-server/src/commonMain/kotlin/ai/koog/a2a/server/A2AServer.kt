@@ -95,6 +95,28 @@ import kotlin.time.Duration
  * [tenant][ServerCallContext.tenant]. Events an agent sends are persisted with the context of its turn's request. A
  * task or push notification config that is not visible to the caller is reported as not found, see [TaskStorage].
  *
+ * ### Extending
+ *
+ * The protocol methods (the `on*` methods of [RequestHandler]) are `open`, so you can override one to customize a
+ * single operation, e.g. to add data to its call context. Hooks such as [checkRequest], [failureMessage], and
+ * [validatePushNotificationConfig] are for concerns that cut across operations.
+ *
+ * The `super` implementation of a protocol method:
+ * - rejects the request if the server is shut down or shutting down;
+ * - calls [checkRequest];
+ * - validates the request;
+ * - manages the turns of the task and runs the agent;
+ * - reads and writes tasks and push notification configs through the storages, scoped by the call context.
+ *
+ * Therefore, in an override:
+ * - Call `super`, or none of the above happens, including the checks of [checkRequest].
+ * - Pass a changed [ServerCallContext] to `super`, e.g. `ctx.copy(state = ctx.state + (key to value))`. The context
+ *   passed to `super` is the one that [checkRequest], the storages, and the agent see.
+ * - Code before `super` runs before the shutdown check and [checkRequest].
+ * - [onSendMessage] does not delegate to [onSendMessageStreaming], so override both to customize sending a message.
+ * - The streaming methods return cold flows, and their checks run when the flow is collected. To suspend before
+ *   delegating, build the flow yourself: `flow { ...; emitAll(super.onSubscribeToTask(request, ctx)) }`.
+ *
  * ### Production usage with authorization
  *
  * The server authenticates nothing itself. Authenticate in the HTTP layer, so that a request without valid
