@@ -536,7 +536,27 @@ abstract class HttpJsonRpcClientTransportTest(private val engine: HttpClientEngi
             "Only OkHttp and Apache5 have a short default idle timeout to simulate",
         )
 
-        withTransport(idleStream(silentBeforeFirstEvent = false), configureClient = { shortenEngineIdleTimeout() }) { transport ->
+        val stream = idleStream(silentBeforeFirstEvent = false)
+        val handler: suspend ApplicationCall.(JsonRpcRequest) -> Unit = { request ->
+            if (request.method == A2AMethod.GetTask.value) {
+                respondJsonRpcSuccess(request, json.encodeToJsonElement(task))
+            } else {
+                stream(request)
+            }
+        }
+
+        withTransport(handler, configureClient = { shortenEngineIdleTimeout() }) { transport ->
+            /*
+             * Warm up the connection, class loading and the server first: under concurrent test startup, a request
+             * can take longer than the shortened idle timeout, which fails the stream before its first event.
+             * The cold warm-up call may time out itself, so retry it until one succeeds.
+             */
+            var warmedUp = false
+            repeat(5) {
+                warmedUp = warmedUp || runCatching { transport.getTask(GetTaskRequest(id = "task-123")) }.isSuccess
+            }
+            assertTrue(warmedUp)
+
             val received = mutableListOf<Event>()
             val failure = runCatching {
                 transport.subscribeToTask(SubscribeToTaskRequest(id = "task-123")).collect { received += it }
