@@ -6,15 +6,16 @@ import ai.koog.a2a.client.A2AClient
 import ai.koog.a2a.client.UrlAgentCardResolver
 import ai.koog.a2a.model.Artifact
 import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.MessageSendParams
+import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.Task
 import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
-import ai.koog.a2a.transport.Request
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.model.TransportProtocol
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
+import ai.koog.a2a.validation.hasMajorVersion
 import kotlinx.serialization.json.Json
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -33,17 +34,20 @@ private val json = Json { prettyPrint = true }
 suspend fun main() {
     println("\n${YELLOW}Starting Advanced Joke Generator A2A Client$RESET\n")
 
-    val transport = HttpJSONRPCClientTransport(url = "http://localhost:9999$ADVANCED_JOKE_AGENT_PATH")
-    val agentCardResolver = UrlAgentCardResolver(baseUrl = "http://localhost:9999", path = ADVANCED_JOKE_AGENT_CARD_PATH)
-    val client = A2AClient(transport = transport, agentCardResolver = agentCardResolver)
+    val agentCard = UrlAgentCardResolver(baseUrl = "http://localhost:9999", path = ADVANCED_JOKE_AGENT_CARD_PATH)
+        .use { it.resolve() }
+    // Pick the first JSON-RPC interface with protocol version 1.x: the card may also list other versions
+    val agentInterface = agentCard.supportedInterfaces.first {
+        it.protocolBinding == TransportProtocol.JSONRPC && hasMajorVersion(it.protocolVersion, major = 1)
+    }
+    val transport = HttpJsonRpcClientTransport(agentInterface)
+    val client = A2AClient(card = agentCard, transport = transport)
 
-    client.connect()
-    val agentCard = client.cachedAgentCard()
     println("${YELLOW}Connected: ${agentCard.name}$RESET\n")
 
     if (agentCard.capabilities.streaming != true) {
         println("${RED}Error: Streaming not supported$RESET")
-        transport.close()
+        client.close()
         return
     }
 
@@ -63,16 +67,15 @@ suspend fun main() {
 
         val message = Message(
             messageId = Uuid.random().toString(),
-            role = Role.User,
+            role = Role.ROLE_USER,
             parts = listOf(TextPart(request)),
             contextId = contextId,
             taskId = currentTaskId
         )
 
         try {
-            client.sendMessageStreaming(Request(MessageSendParams(message = message))).collect { response ->
-                val event = response.data
-                println("${BLUE}[${event.kind}]$RESET")
+            client.sendMessageStreaming(SendMessageRequest(message = message)).collect { event ->
+                println("${BLUE}[${event::class.simpleName}]$RESET")
                 println("${json.encodeToString(event)}\n")
 
                 when (event) {
@@ -90,7 +93,7 @@ suspend fun main() {
 
                     is TaskStatusUpdateEvent -> {
                         when (event.status.state) {
-                            TaskState.InputRequired -> {
+                            TaskState.TASK_STATE_INPUT_REQUIRED -> {
                                 val question = event.status.message?.parts
                                     ?.filterIsInstance<TextPart>()
                                     ?.joinToString("\n") { it.text }
@@ -99,7 +102,7 @@ suspend fun main() {
                                 }
                             }
 
-                            TaskState.Completed -> {
+                            TaskState.TASK_STATE_COMPLETED -> {
                                 if (artifacts.isNotEmpty()) {
                                     println("${GREEN}=== Artifacts ===$RESET")
                                     artifacts.values.forEach { artifact ->
@@ -110,20 +113,16 @@ suspend fun main() {
                                         }
                                     }
                                 }
-                                if (event.final) {
-                                    currentTaskId = null
-                                    artifacts.clear()
-                                }
-                            }
-
-                            TaskState.Failed, TaskState.Canceled, TaskState.Rejected -> {
-                                if (event.final) {
-                                    currentTaskId = null
-                                    artifacts.clear()
-                                }
                             }
 
                             else -> {}
+                        }
+
+                        // A finished task can't be continued: the next request starts a new one.
+                        // At INPUT_REQUIRED the task is kept, so the next message answers the agent's question.
+                        if (event.status.state.terminal) {
+                            currentTaskId = null
+                            artifacts.clear()
                         }
                     }
 
@@ -149,5 +148,5 @@ suspend fun main() {
     }
 
     println("${YELLOW}Done$RESET")
-    transport.close()
+    client.close()
 }

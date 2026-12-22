@@ -1,5 +1,7 @@
 package ai.koog.a2a.model
 
+import ai.koog.a2a.serialization.OAuthFlowSerializer
+import ai.koog.a2a.serialization.SecuritySchemeSerializer
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -10,99 +12,62 @@ import kotlin.jvm.JvmInline
  * The [AgentCard] is a self-describing manifest for an agent. It provides essential metadata including the agent's
  * identity, capabilities, skills, supported communication methods, and security requirements.
  *
- * @property protocolVersion The version of the A2A protocol this agent supports. Default: "0.3.0".
+ * Some peers omit empty lists and unset objects on the wire, so [supportedInterfaces], [defaultInputModes],
+ * [defaultOutputModes], [skills] and [capabilities] decode to empty values when absent, although the spec requires them
+ * (and at least one element in each list). They are always emitted.
  *
  * @property name A human-readable name for the agent. Examples: ["Recipe Agent"].
- *
- * @property description A human-readable description of the agent, assisting users and other agents in understanding its purpose.
- *
- *   Examples: ["Agent that helps users with recipes and cooking."].
- *
- * @property url The preferred endpoint URL for interacting with the agent. This URL MUST support the transport specified by 'preferredTransport'.
- *
- *   Examples: ["https://api.example.com/a2a/v1"].
- *
- * @property preferredTransport The transport protocol for the preferred endpoint (the main 'url' field). If not specified, defaults to 'JSONRPC'.
- *
- *   IMPORTANT: The transport specified here MUST be available at the main 'url'. This creates a binding between the main URL and its supported
- *   transport protocol. Clients should prefer this transport and URL combination when both are supported.
- *
- *   Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
- *
- * @property additionalInterfaces A list of additional supported interfaces (transport and URL combinations). This allows agents to expose multiple
- *   transports, potentially at different URLs.
+ * @property description A human-readable description of the agent, assisting users and other agents in understanding
+ * its purpose.
+ * @property supportedInterfaces A list of supported interfaces (transport and URL combinations). The first entry is
+ * preferred.
  *
  *   Best practices:
- *   - SHOULD include all supported transports
- *   - SHOULD include an entry matching the main 'url' and 'preferredTransport'
- *   - MAY reuse URLs if multiple transports are available at the same endpoint
- *   - MUST accurately declare the transport available at each URL.
+ *   - SHOULD include all supported transports.
+ *   - MAY reuse URLs if multiple transports are available at the same endpoint.
+ *   - MUST accurately declare the protocol binding and protocol version available at each URL.
  *
- *   Clients can select any interface from this list based on their transport capabilities and preferences, enabling transport
- *   negotiation and fallback scenarios.
- *
+ *   Clients can select any interface from this list based on their transport capabilities and preferences, enabling
+ *   transport negotiation and fallback scenarios.
  * @property iconUrl An optional URL to an icon for the agent.
- *
  * @property provider Information about the agent's service provider.
- *
- * @property version The agent's own version number. The format is defined by the provider.
- *
- *   Examples: ["1.0.0"].
- *
+ * @property version The agent's own version number. The format is defined by the provider. Examples: ["1.0.0"].
  * @property documentationUrl An optional URL to the agent's documentation.
- *
  * @property capabilities A declaration of optional capabilities supported by the agent.
- *
- * @property securitySchemes A declaration of the security schemes available to authorize requests. The key is the scheme name.
- *   Follows the OpenAPI 3.0 Security Scheme Object.
- *
- * @property security A list of security requirement objects that apply to all agent interactions. Each object lists security schemes that can be used.
- *   Follows the OpenAPI 3.0 Security Requirement Object. This list can be seen as an OR of ANDs. Each object in the list describes one possible set
- *   of security requirements that must be present on a request. This allows specifying, for example, "callers must either use OAuth OR an API Key AND mTLS."
- *
- *   Examples: [{"oauth": ["read"]}, {"api-key": [], "mtls": []}].
- *
- * @property defaultInputModes Default set of supported input MIME types for all skills, which can be overridden on a per-skill basis.
- *
- * @property defaultOutputModes Default set of supported output MIME types for all skills, which can be overridden on a per-skill basis.
- *
+ * @property securitySchemes A declaration of the security schemes available to authorize requests. The key is the
+ * scheme name. Follows the OpenAPI Security Scheme Object.
+ * @property securityRequirements A list of security requirements that apply to all agent interactions. This list can
+ * be seen as an OR of ANDs: each [SecurityRequirement] describes one possible set of security schemes that must be
+ * present on a request. This allows specifying, for example, "callers must either use OAuth OR an API Key AND mTLS."
+ * @property defaultInputModes Default set of supported input MIME types for all skills, which can be overridden on a
+ * per-skill basis.
+ * @property defaultOutputModes Default set of supported output MIME types for all skills, which can be overridden on
+ * a per-skill basis.
  * @property skills The set of skills, or distinct capabilities, that the agent can perform.
- *
- * @property supportsAuthenticatedExtendedCard If true, the agent can provide an extended agent card with additional details to authenticated users. Defaults to false.
- *
  * @property signatures JSON Web Signatures computed for this [AgentCard].
  */
 @Serializable
 public data class AgentCard(
-    @EncodeDefault
-    public val protocolVersion: String = "0.3.0",
     public val name: String,
     public val description: String,
-    public val url: String,
     @EncodeDefault
-    public val preferredTransport: TransportProtocol = TransportProtocol.JSONRPC,
-    public val additionalInterfaces: List<AgentInterface>? = null,
+    public val supportedInterfaces: List<AgentInterface> = emptyList(),
+    public val version: String,
+    @EncodeDefault
+    public val defaultInputModes: List<String> = emptyList(),
+    @EncodeDefault
+    public val defaultOutputModes: List<String> = emptyList(),
+    @EncodeDefault
+    public val skills: List<AgentSkill> = emptyList(),
     public val iconUrl: String? = null,
     public val provider: AgentProvider? = null,
-    public val version: String,
     public val documentationUrl: String? = null,
-    public val capabilities: AgentCapabilities,
+    @EncodeDefault
+    public val capabilities: AgentCapabilities = AgentCapabilities(),
     public val securitySchemes: SecuritySchemes? = null,
-    public val security: Security? = null,
-    public val defaultInputModes: List<String>,
-    public val defaultOutputModes: List<String>,
-    public val skills: List<AgentSkill>,
-    public val supportsAuthenticatedExtendedCard: Boolean? = false,
+    public val securityRequirements: List<SecurityRequirement>? = null,
     public val signatures: List<AgentCardSignature>? = null
-) {
-    init {
-        additionalInterfaces?.let { interfaces ->
-            requireNotNull(interfaces.find { it.url == url && it.transport == preferredTransport }) {
-                "If additionalInterfaces are specified, they must include an entry matching the main 'url' and 'preferredTransport'."
-            }
-        }
-    }
-}
+)
 
 /**
  * The transport protocol for an agent.
@@ -120,9 +85,9 @@ public value class TransportProtocol(public val value: String) {
         public val JSONRPC: TransportProtocol = TransportProtocol("JSONRPC")
 
         /**
-         * HTTP+JSON/REST protocol.
+         * HTTP+JSON protocol.
          */
-        public val HTTP_JSON_REST: TransportProtocol = TransportProtocol("HTTP+JSON/REST")
+        public val HTTP_JSON: TransportProtocol = TransportProtocol("HTTP+JSON")
 
         /**
          * GRPC protocol.
@@ -136,17 +101,21 @@ public value class TransportProtocol(public val value: String) {
  * This allows agents to expose the same functionality over multiple transport mechanisms.
  *
  * @property url The URL where this interface is available. Must be a valid absolute HTTPS URL in production.
- *
- *   Examples: ["https://api.example.com/a2a/v1", "https://grpc.example.com/a2a", "https://rest.example.com/v1"].
- *
- * @property transport The transport protocol supported at this URL.
- *
- *   Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
+ * Examples: ["https://api.example.com/a2a/v1", "https://grpc.example.com/a2a", "https://rest.example.com/v1"].
+ * @property protocolBinding The transport protocol supported at this URL. Examples: ["JSONRPC", "GRPC", "HTTP+JSON"].
+ * @property protocolVersion The version of the A2A protocol this interface exposes: the latest supported minor version
+ * per major version. Examples: ["0.3", "1.0"].
+ * @property tenant An opaque string used for routing requests to a specific agent or tenant when multiple agents are
+ * served behind a single A2A endpoint. When set, clients MUST include this value in the `tenant` field of all request
+ * messages sent to this interface. The server is responsible for interpreting the value and routing requests
+ * accordingly; the protocol does not define its format or semantics.
  */
 @Serializable
 public data class AgentInterface(
     public val url: String,
-    public val transport: TransportProtocol
+    public val protocolBinding: TransportProtocol,
+    public val protocolVersion: String,
+    public val tenant: String? = null,
 )
 
 /**
@@ -165,24 +134,16 @@ public data class AgentProvider(
  * Defines optional capabilities supported by an agent.
  *
  * @property streaming Indicates if the agent supports Server-Sent Events (SSE) for streaming responses.
- *
  * @property pushNotifications Indicates if the agent supports sending push notifications for asynchronous task updates.
- *
- * @property stateTransitionHistory Indicates if the agent provides a history of state transitions for a task.
- *
- * TODO: it's not clear from the specification and official Python SDK, what does this field control.
- *   It's not [Task.history], since it always should be present.
- *   There are no further mentions or usages of this field in the official sources.
- *   So currently in our implementation it does not control anything.
- *
+ * @property extendedAgentCard Indicates if the agent supports providing an extended agent card when authenticated.
  * @property extensions A list of protocol extensions supported by the agent.
  */
 @Serializable
 public data class AgentCapabilities(
     public val streaming: Boolean? = null,
     public val pushNotifications: Boolean? = null,
-    public val stateTransitionHistory: Boolean? = null,
-    public val extensions: List<AgentExtension>? = null
+    public val extensions: List<AgentExtension>? = null,
+    public val extendedAgentCard: Boolean? = null,
 )
 
 /**
@@ -195,7 +156,7 @@ public data class AgentCapabilities(
  */
 @Serializable
 public data class AgentExtension(
-    public val uri: String,
+    public val uri: String? = null,
     public val description: String? = null,
     public val required: Boolean? = null,
     public val params: Map<String, JsonElement>? = null
@@ -203,66 +164,64 @@ public data class AgentExtension(
 
 /**
  * A declaration of the security schemes available to authorize requests. The key is the scheme name. The value is the
- * declaration of the security scheme object, which follows the OpenAPI 3.0 Security Scheme Object.
+ * declaration of the security scheme object, which follows the OpenAPI Security Scheme Object.
  */
 public typealias SecuritySchemes = Map<String, SecurityScheme>
 
 /**
- * A list of alternative security requirements (a logical OR). To authorize a request, a client must satisfy one of the
- * [SecurityRequirement]s in this list.
+ * A list of strings. Used as the value of [SecurityRequirement.schemes], where it holds the required scopes.
  *
- * For example, `[{"oauth": ["read"]}, {"apiKey": [], "mtls": []}]` means a client can use either OAuth with the "read" scope
- * or both an API key and mTLS.
- *
- * @see [https://swagger.io/specification/#security-requirement-object]
+ * @property list The individual string values.
  */
-public typealias Security = List<SecurityRequirement>
+@Serializable
+public data class StringList(
+    public val list: List<String> = emptyList(),
+)
 
 /**
- * A set of security schemes that must be satisfied together (a logical AND). The key is a security scheme name, and the
- * value is a list of required scopes.
+ * A set of security schemes that must be satisfied together (a logical AND).
  *
  * For example, `{"apiKey": [], "mtls": []}` requires both an API key and mTLS.
  *
- * @see [https://swagger.io/specification/#security-requirement-object]
+ * @property schemes A map of security scheme names (keys of [AgentCard.securitySchemes]) to the required scopes.
  */
-public typealias SecurityRequirement = Map<String, List<String>>
+@Serializable
+public data class SecurityRequirement(
+    public val schemes: Map<String, StringList> = emptyMap(),
+)
 
 /**
  * Defines a security scheme that can be used to secure an agent's endpoints.
- * This is a discriminated union type based on the OpenAPI 3.0 Security Scheme Object.
+ * This is a discriminated union type based on the OpenAPI Security Scheme Object.
  *
- * @see [https://swagger.io/specification/#security-scheme-object]
+ * @see [OpenAPI Security Scheme Object](https://swagger.io/specification/#security-scheme-object)
  */
 @Serializable(with = SecuritySchemeSerializer::class)
-public sealed interface SecurityScheme {
-    /**
-     * The type of the security scheme, used as discriminator.
-     */
-    public val type: String
-}
+public sealed interface SecurityScheme
 
 /**
  * Defines a security scheme using an API key.
  *
  * @property description An optional description for the security scheme.
- * @property in The location of the API key.
+ * @property location The location of the API key.
  * @property name The name of the header, query, or cookie parameter to be used.
  */
 @Serializable
 public data class APIKeySecurityScheme(
-    @SerialName("in")
-    public val `in`: In,
+    public val location: In,
     public val name: String,
     public val description: String? = null,
 ) : SecurityScheme {
-    @EncodeDefault
-    override val type: String = "apiKey"
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "apiKeySecurityScheme"
+    }
 }
 
 /**
  * The location of the API key.
  */
+@Suppress("MissingKDocForPublicAPI")
 @Serializable
 public enum class In {
     @SerialName("cookie")
@@ -290,8 +249,10 @@ public data class HTTPAuthSecurityScheme(
     public val bearerFormat: String? = null,
     public val description: String? = null,
 ) : SecurityScheme {
-    @EncodeDefault
-    override val type: String = "http"
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "httpAuthSecurityScheme"
+    }
 }
 
 /**
@@ -304,34 +265,20 @@ public data class HTTPAuthSecurityScheme(
  */
 @Serializable
 public data class OAuth2SecurityScheme(
-    public val flows: OAuthFlows,
+    public val flows: OAuthFlow,
     public val oauth2MetadataUrl: String? = null,
     public val description: String? = null,
 ) : SecurityScheme {
-    @EncodeDefault
-    override val type: String = "oauth2"
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "oauth2SecurityScheme"
+    }
 }
-
-/**
- * Defines the configuration for the supported OAuth 2.0 flows.
- *
- * @property authorizationCode Configuration for the OAuth Authorization Code flow. Previously called accessCode in OpenAPI 2.0.
- * @property clientCredentials Configuration for the OAuth Client Credentials flow. Previously called application in OpenAPI 2.0.
- * @property implicit Configuration for the OAuth Implicit flow.
- * @property password Configuration for the OAuth Resource Owner Password flow.
- */
-@Serializable
-public data class OAuthFlows(
-    public val authorizationCode: AuthorizationCodeOAuthFlow? = null,
-    public val clientCredentials: ClientCredentialsOAuthFlow? = null,
-    public val implicit: ImplicitOAuthFlow? = null,
-    public val password: PasswordOAuthFlow? = null
-)
 
 /**
  * Common interface for OAuth 2.0 flows.
  */
-@Serializable
+@Serializable(with = OAuthFlowSerializer::class)
 public sealed interface OAuthFlow {
     /**
      * The available scopes for the OAuth2 security scheme. A map between the scope name and a short description for it.
@@ -349,50 +296,104 @@ public sealed interface OAuthFlow {
  *
  * @property authorizationUrl The authorization URL to be used for this flow. This MUST be a URL and use TLS.
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL and use TLS.
+ * @property scopes The available scopes for this flow. May be missing on the wire when empty (a ProtoJSON encoder omits
+ * an empty map), but is always emitted.
+ * @property pkceRequired Indicates if PKCE (RFC 7636) is required for this flow.
  */
 @Serializable
 public data class AuthorizationCodeOAuthFlow(
     public val authorizationUrl: String,
     public val tokenUrl: String,
-    override val scopes: Map<String, String>,
-    override val refreshUrl: String? = null
-) : OAuthFlow
+    @EncodeDefault
+    override val scopes: Map<String, String> = emptyMap(),
+    override val refreshUrl: String? = null,
+    public val pkceRequired: Boolean? = null,
+) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "authorizationCode"
+    }
+}
 
 /**
  * Defines configuration details for the OAuth 2.0 Client Credentials flow.
  *
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL.
+ * @property scopes The available scopes for this flow. May be missing on the wire when empty (a ProtoJSON encoder omits
+ * an empty map), but is always emitted.
  */
 @Serializable
 public data class ClientCredentialsOAuthFlow(
     public val tokenUrl: String,
-    override val scopes: Map<String, String>,
+    @EncodeDefault
+    override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
-) : OAuthFlow
+) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "clientCredentials"
+    }
+}
 
 /**
  * Defines configuration details for the OAuth 2.0 Implicit flow.
  *
  * @property authorizationUrl The authorization URL to be used for this flow. This MUST be a URL.
  */
+@Deprecated("Deprecated in A2A 1.0. Use Authorization Code + PKCE instead")
 @Serializable
 public data class ImplicitOAuthFlow(
-    public val authorizationUrl: String,
-    override val scopes: Map<String, String>,
+    public val authorizationUrl: String? = null,
+    override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
-) : OAuthFlow
+) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "implicit"
+    }
+}
 
 /**
  * Defines configuration details for the OAuth 2.0 Resource Owner Password flow.
  *
  * @property tokenUrl The token URL to be used for this flow. This MUST be a URL.
  */
+@Deprecated("Deprecated in A2A 1.0. Use Authorization Code + PKCE instead")
 @Serializable
 public data class PasswordOAuthFlow(
-    public val tokenUrl: String,
-    override val scopes: Map<String, String>,
+    public val tokenUrl: String? = null,
+    override val scopes: Map<String, String> = emptyMap(),
     override val refreshUrl: String? = null
-) : OAuthFlow
+) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "password"
+    }
+}
+
+/**
+ * Defines configuration details for the OAuth 2.0 Device Code flow (RFC 8628).
+ * This flow is designed for input-constrained devices such as IoT devices,
+ * and CLI tools where the user authenticates on a separate device.
+ *
+ * @property deviceAuthorizationUrl The device authorization endpoint URL.
+ * @property tokenUrl The token URL to be used for this flow.
+ * @property scopes The available scopes for this flow. May be missing on the wire when empty (a ProtoJSON encoder omits
+ * an empty map), but is always emitted.
+ */
+@Serializable
+public data class DeviceCodeOAuthFlow(
+    public val deviceAuthorizationUrl: String,
+    public val tokenUrl: String,
+    @EncodeDefault
+    override val scopes: Map<String, String> = emptyMap(),
+    override val refreshUrl: String? = null,
+) : OAuthFlow {
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "deviceCode"
+    }
+}
 
 /**
  * Defines a security scheme using OpenID Connect.
@@ -405,8 +406,10 @@ public data class OpenIdConnectSecurityScheme(
     public val openIdConnectUrl: String,
     public val description: String? = null,
 ) : SecurityScheme {
-    @EncodeDefault
-    override val type: String = "openIdConnect"
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "openIdConnectSecurityScheme"
+    }
 }
 
 /**
@@ -415,55 +418,48 @@ public data class OpenIdConnectSecurityScheme(
  * @property description An optional description for the security scheme.
  */
 @Serializable
-public data class MutualTLSSecurityScheme(
+public data class MutualTlsSecurityScheme(
     public val description: String? = null,
 ) : SecurityScheme {
-    @EncodeDefault
-    override val type: String = "mutualTLS"
+    @Suppress("MissingKDocForPublicAPI")
+    public companion object {
+        public const val KIND: String = "mtlsSecurityScheme"
+    }
 }
 
 /**
  * Represents a distinct capability or function that an agent can perform.
  *
  * @property id A unique identifier for the agent's skill.
- *
  * @property name A human-readable name for the skill.
- *
- * @property description A detailed description of the skill, intended to help clients or users understand its purpose and functionality.
- *
- * @property tags A set of keywords describing the skill's capabilities.
- *
- *   Examples: ["cooking", "customer support", "billing"].
- *
- * @property examples Example prompts or scenarios that this skill can handle. Provides a hint to the client on how to use the skill.
- *
- *   Examples: ["I need a recipe for bread"].
- *
+ * @property description A detailed description of the skill, intended to help clients or users understand its purpose
+ * and functionality.
+ * @property tags A set of keywords describing the skill's capabilities. Examples: ["cooking", "customer support",
+ * "billing"]. Decodes as empty when absent, as some peers omit empty lists; the spec requires at least one element.
+ * Always emitted.
+ * @property examples Example prompts or scenarios that this skill can handle. Provides a hint to the client on how to
+ * use the skill. Examples: ["I need a recipe for bread"].
  * @property inputModes The set of supported input MIME types for this skill, overriding the agent's defaults.
- *
  * @property outputModes The set of supported output MIME types for this skill, overriding the agent's defaults.
- *
- * @property security Security schemes necessary for the agent to leverage this skill. As in the overall AgentCard.security,
- *   this list represents a logical OR of security requirement objects. Each object is a set of security schemes that must be
- *   used together (a logical AND).
- *
- *   Examples: [{"google": ["oidc"]}].
+ * @property securityRequirements Security requirements necessary for the agent to leverage this skill. As in
+ * [AgentCard.securityRequirements], this list represents a logical OR of [SecurityRequirement]s. Each one is a set of
+ * security schemes that must be used together (a logical AND).
  */
 @Serializable
 public data class AgentSkill(
     public val id: String,
     public val name: String,
     public val description: String,
-    public val tags: List<String>,
+    @EncodeDefault
+    public val tags: List<String> = emptyList(),
     public val examples: List<String>? = null,
     public val inputModes: List<String>? = null,
     public val outputModes: List<String>? = null,
-    public val security: Security? = null
+    public val securityRequirements: List<SecurityRequirement>? = null
 )
 
 /**
- * AgentCardSignature represents a JWS signature of an AgentCard.
- * This follows the JSON format of an RFC 7515 JSON Web Signature (JWS).
+ * A JWS signature of an [AgentCard], following the JSON format of an RFC 7515 JSON Web Signature (JWS).
  *
  * @property protected The protected JWS header for the signature. This is a Base64url-encoded JSON object, as per RFC 7515.
  * @property signature The computed signature, Base64url-encoded.

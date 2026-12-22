@@ -1,114 +1,90 @@
 package ai.koog.a2a.test.tck
 
-import ai.koog.a2a.consts.A2AConsts
+import ai.koog.a2a.consts.A2APaths
 import ai.koog.a2a.model.AgentCapabilities
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.AgentSkill
-import ai.koog.a2a.model.AuthorizationCodeOAuthFlow
-import ai.koog.a2a.model.HTTPAuthSecurityScheme
-import ai.koog.a2a.model.OAuth2SecurityScheme
-import ai.koog.a2a.model.OAuthFlows
 import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.server.A2AServer
 import ai.koog.a2a.server.notifications.InMemoryPushNotificationConfigStorage
-import ai.koog.a2a.transport.server.jsonrpc.http.HttpJSONRPCServerTransport
+import ai.koog.a2a.server.notifications.SimplePushNotificationSender
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
 
 private val logger = KotlinLogging.logger {}
 
-suspend fun main() {
-    logger.info { "Starting TCK A2A Agent on http://localhost:9999" }
+private const val PORT = 9999
 
-    // Define security schemes
-    val httpBearerScheme = HTTPAuthSecurityScheme(
-        scheme = "bearer",
-        description = "HTTP Bearer token authentication"
-    )
+fun main() {
+    logger.info { "Starting TCK A2A Agent on http://localhost:$PORT" }
 
-    val oauth2Scheme = OAuth2SecurityScheme(
-        flows = OAuthFlows(
-            authorizationCode = AuthorizationCodeOAuthFlow(
-                authorizationUrl = "https://auth.example.com/oauth/authorize",
-                tokenUrl = "https://auth.example.com/oauth/token",
-                scopes = mapOf(
-                    "read" to "Read access",
-                    "write" to "Write access"
-                )
-            )
-        ),
-        description = "OAuth 2.0 authentication"
-    )
-
-    val securitySchemes = mapOf(
-        "bearerAuth" to httpBearerScheme,
-        "oauth2" to oauth2Scheme
-    )
-
-    // Create agent card with capabilities and security
     val agentCard = AgentCard(
-        protocolVersion = "0.3.0",
         name = "TCK A2A Agent",
-        description = "A complete A2A agent implementation designed specifically for testing with the A2A Technology Compatibility Kit (TCK)",
+        description = "A2A agent for validating the Koog A2A SDK with the A2A Technology Compatibility Kit (TCK)",
         version = "1.0.0",
-        url = "http://localhost:9999/a2a",
-        preferredTransport = TransportProtocol.JSONRPC,
-        additionalInterfaces = listOf(
+        supportedInterfaces = listOf(
+            // The TCK client posts to the base URL with a trailing slash, so JSON-RPC is served at the root path.
             AgentInterface(
-                url = "http://localhost:9999/a2a",
-                transport = TransportProtocol.JSONRPC,
+                url = "http://localhost:$PORT",
+                protocolBinding = TransportProtocol.JSONRPC,
+                protocolVersion = "1.0",
             )
         ),
         capabilities = AgentCapabilities(
             streaming = true,
+            pushNotifications = true,
+            extendedAgentCard = true,
         ),
         defaultInputModes = listOf("text"),
         defaultOutputModes = listOf("text"),
         skills = listOf(
             AgentSkill(
-                id = "tck_agent",
+                id = "tck",
                 name = "TCK Agent",
-                description = "A complete A2A agent implementation designed for TCK testing",
-                examples = listOf("hi", "hello world", "how are you", "goodbye"),
-                tags = listOf("tck", "testing", "core", "complete")
+                description = "Behaves according to the message id prefix sent by the TCK",
+                tags = listOf("tck"),
             )
         ),
-        securitySchemes = securitySchemes,
-        security = listOf(
-            mapOf("bearerAuth" to emptyList()),
-            mapOf("oauth2" to listOf("read", "write"))
-        ),
-        supportsAuthenticatedExtendedCard = false
     )
 
-    // Create extended agent card (same as basic for testing purposes)
+    /*
+     * Spec 13.3 requires authentication for the extended card, but the TCK cannot send credentials (it treats
+     * HTTP 401/403 as a skip), so this test server serves it openly.
+     */
     val agentCardExtended = agentCard.copy(
-        name = "TCK A2A Agent - Extended Edition",
-        description = "The full-featured A2A agent for authenticated users."
+        name = "TCK A2A Agent - Extended",
+        description = "The extended agent card of the TCK A2A agent",
     )
 
-    // Create agent executor
-    val agentExecutor = TckAgentExecutor()
+    // The server answers the push RPCs with -32003 unless it has both a config storage and a sender.
+    val pushSender = SimplePushNotificationSender()
 
-    // Create A2A server
     val a2aServer = A2AServer(
-        agentExecutor = agentExecutor,
+        agentExecutor = TckAgentExecutor(),
         agentCard = agentCard,
         agentCardExtended = agentCardExtended,
-        pushConfigStorage = InMemoryPushNotificationConfigStorage()
+        pushConfigStorage = InMemoryPushNotificationConfigStorage(),
+        pushSender = pushSender,
     )
 
-    // Create and start server transport
-    val serverTransport = HttpJSONRPCServerTransport(a2aServer)
+    try {
+        embeddedServer(Netty, port = PORT) {
+            install(SSE)
 
-    logger.info { "Authentication tests will document SDK gaps with expected failures" }
-    serverTransport.start(
-        engineFactory = Netty,
-        port = 9999,
-        path = "/a2a",
-        wait = true, // Block until server stops
-        agentCard = agentCard,
-        agentCardPath = A2AConsts.AGENT_CARD_WELL_KNOWN_PATH
-    )
+            routing {
+                a2aJsonRpcTransportRoute("/", JsonRpcServerTransport(a2aServer))
+                a2aAgentCardRoute(A2APaths.AGENT_CARD_WELL_KNOWN_PATH, agentCard)
+            }
+        }.start(wait = true)
+    } finally {
+        pushSender.close()
+    }
 }

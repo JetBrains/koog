@@ -1,18 +1,19 @@
 package ai.koog.agents.example.a2a.advancedjoke
 
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
-import ai.koog.a2a.model.Artifact
-import ai.koog.a2a.model.MessageSendParams
-import ai.koog.a2a.model.Role
+import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.Task
-import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskState
-import ai.koog.a2a.model.TaskStatus
-import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.agent.AgentExecutor
-import ai.koog.a2a.server.session.RequestContext
-import ai.koog.a2a.server.session.SessionEventProcessor
+import ai.koog.a2a.server.messages.ContextMessageStorage
+import ai.koog.a2a.server.messages.InMemoryMessageStorage
+import ai.koog.a2a.server.turn.RequestContext
+import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.agentMessage
+import ai.koog.a2a.server.turn.sendArtifact
+import ai.koog.a2a.server.turn.sendStatusUpdate
+import ai.koog.a2a.server.turn.sendTask
 import ai.koog.agents.a2a.core.A2AMessage
 import ai.koog.agents.a2a.core.toKoogMessage
 import ai.koog.agents.a2a.server.feature.A2AAgentServer
@@ -38,12 +39,8 @@ import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.xml.xml
-import ai.koog.utils.time.KoogClock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import ai.koog.serialization.typeToken
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 
 /**
  * An advanced A2A agent that demonstrates:
@@ -59,20 +56,26 @@ class JokeWriterAgentExecutor : AgentExecutor {
         LLMProvider.Google to GoogleLLMClient(ApiKeyService.googleApiKey),
     )
 
-    @OptIn(ExperimentalUuidApi::class)
+    // Keeps the messages of every context across turns
+    private val messageStorage = InMemoryMessageStorage()
+
     override suspend fun execute(
-        context: RequestContext<MessageSendParams>,
-        eventProcessor: SessionEventProcessor
+        context: RequestContext<SendMessageRequest>,
+        eventProcessor: TurnEventProcessor
     ) {
-        val agent = jokeWriterAgent(promptExecutor, context, eventProcessor)
+        // Bind the storage to the context of the current turn
+        val contextMessages = ContextMessageStorage(context.contextId, context.callContext, messageStorage)
+
+        val agent = jokeWriterAgent(promptExecutor, contextMessages, context, eventProcessor)
         agent.run(context.params.message)
     }
 }
 
 private fun jokeWriterAgent(
     promptExecutor: PromptExecutor,
-    context: RequestContext<MessageSendParams>,
-    eventProcessor: SessionEventProcessor
+    contextMessages: ContextMessageStorage,
+    context: RequestContext<SendMessageRequest>,
+    eventProcessor: TurnEventProcessor
 ): GraphAIAgent<A2AMessage, Unit> {
     val agentConfig = AIAgentConfig(
         prompt = prompt("joke-generation") {
@@ -87,7 +90,7 @@ private fun jokeWriterAgent(
 
     return GraphAIAgent(
         promptExecutor = promptExecutor,
-        strategy = jokeWriterStrategy(),
+        strategy = jokeWriterStrategy(contextMessages),
         agentConfig = agentConfig,
         toolRegistry = ToolRegistry.EMPTY,
     ) {
@@ -98,8 +101,7 @@ private fun jokeWriterAgent(
     }
 }
 
-@OptIn(ExperimentalUuidApi::class)
-private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
+private fun jokeWriterStrategy(contextMessages: ContextMessageStorage) = strategy<A2AMessage, Unit>("joke-writer") {
     // Node: Load conversation history from message storage
     val setupMessageContext by node<A2AMessage, A2AMessage> { userInput ->
         if (!userInput.referenceTaskIds.isNullOrEmpty()) {
@@ -107,14 +109,12 @@ private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
         }
 
         // Load current context messages
-        val contextMessages: List<A2AMessage> = withA2AAgentServer {
-            context.messageStorage.getAll()
-        }
+        val previousMessages = contextMessages.getAll()
 
         // Append the current context messages to prompt
         llm.writeSession {
             appendPrompt {
-                messages(contextMessages.map { it.toKoogMessage() })
+                messages(previousMessages.map { it.toKoogMessage() })
             }
         }
 
@@ -124,12 +124,8 @@ private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
     // Node: Load existing task (if continuing) or prepare for new task creation
     val setupTaskContext by node<A2AMessage, Task?> { userInput ->
         // Check if the message continues the task that already exists
-        val currentTask: Task? = withA2AAgentServer {
-            context.task?.id?.let { id ->
-                // Load task with full conversation history to continue working on it
-                context.taskStorage.get(id, historyLength = null)
-            }
-        }
+        // The server loads it with the full conversation history to continue working on it
+        val currentTask: Task? = withA2AAgentServer { context.task }
 
         currentTask?.let { task ->
             val currentTaskMessages = (task.history.orEmpty() + listOfNotNull(task.status.message) + userInput)
@@ -150,23 +146,13 @@ private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
          If task exists then the message belongs to the task, send event to update the task.
          Otherwise, put it in general message storage for the current context.
          */
-        withA2AAgentServer {
-            if (currentTask != null) {
-                val updateEvent = TaskStatusUpdateEvent(
-                    taskId = currentTask.id,
-                    contextId = currentTask.contextId,
-                    status = TaskStatus(
-                        state = TaskState.Working,
-                        message = userInput,
-                        timestamp = KoogClock.System.now(),
-                    ),
-                    final = false,
-                )
-
-                eventProcessor.sendTaskEvent(updateEvent)
-            } else {
-                context.messageStorage.save(userInput)
+        if (currentTask != null) {
+            // The server adds the user message to the task history itself
+            withA2AAgentServer {
+                eventProcessor.sendStatusUpdate(TaskState.TASK_STATE_WORKING)
             }
+        } else {
+            contextMessages.save(userInput)
         }
 
         currentTask
@@ -178,18 +164,11 @@ private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
     // Node: Send a polite decline message if the request is not about jokes
     val respondFallbackMessage by node<UserRequestClassification, Unit> { classification ->
         withA2AAgentServer {
-            val message = A2AMessage(
-                messageId = Uuid.random().toString(),
-                role = Role.Agent,
-                parts = listOf(
-                    TextPart(classification.response)
-                ),
-                contextId = context.contextId,
-                taskId = context.taskId,
-            )
+            // The reply isn't part of a task, so it has no task id
+            val message = eventProcessor.agentMessage(listOf(TextPart(classification.response)), taskId = null)
 
             // Store reply in message storage to preserve context
-            context.messageStorage.save(message)
+            contextMessages.save(message)
             // Reply with message
             eventProcessor.sendMessage(message)
         }
@@ -197,21 +176,8 @@ private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
 
     // Node: Create a new task for the joke request
     val createTask by node<UserRequestClassification, Unit> {
-        val userInput = agentInput<A2AMessage>()
-
         withA2AAgentServer {
-            val task = Task(
-                id = context.taskId,
-                contextId = context.contextId,
-                status = TaskStatus(
-                    state = TaskState.Submitted,
-                    message = userInput,
-                    timestamp = KoogClock.System.now(),
-                ),
-
-            )
-
-            eventProcessor.sendTaskEvent(task)
+            eventProcessor.sendTask(TaskState.TASK_STATE_SUBMITTED)
         }
     }
 
@@ -238,67 +204,35 @@ private fun jokeWriterStrategy() = strategy<A2AMessage, Unit>("joke-writer") {
                 }
             }
 
-            val message = requestLLMWithoutTools()
-            message as? Message.Assistant ?: throw IllegalStateException("Unexpected message type: $message")
+            requestLLMWithoutTools()
         }
     }
 
     // Node: Send InputRequired event to ask the user for more information
     val askMoreInfo by node<JokeRequestClassification.NeedsClarification, Unit> { clarification ->
         withA2AAgentServer {
-            val taskUpdate = TaskStatusUpdateEvent(
-                taskId = context.taskId,
-                contextId = context.contextId,
-                status = TaskStatus(
-                    state = TaskState.InputRequired,
-                    message = A2AMessage(
-                        role = Role.Agent,
-                        parts = listOf(
-                            TextPart(clarification.question)
-                        ),
-                        messageId = Uuid.random().toString(),
-                        taskId = context.taskId,
-                        contextId = context.contextId
-                    ),
-                    timestamp = KoogClock.System.now(),
-                ),
-                final = true,
+            eventProcessor.sendStatusUpdate(
+                TaskState.TASK_STATE_INPUT_REQUIRED,
+                eventProcessor.agentMessage(listOf(TextPart(clarification.question))),
             )
-
-            eventProcessor.sendTaskEvent(taskUpdate)
         }
     }
 
     // Node: Send the joke as an artifact and mark task as completed
     val respondWithJoke by node<Message, Unit> { jokeMessage ->
         withA2AAgentServer {
-            val artifactUpdate = TaskArtifactUpdateEvent(
-                taskId = context.taskId,
-                contextId = context.contextId,
-                artifact = Artifact(
-                    artifactId = "joke",
-                    parts = listOf(
-                        TextPart(
-                            jokeMessage.parts
-                                .filterIsInstance<MessagePart.Text>()
-                                .joinToString("\n") { it.text }
-                        )
+            eventProcessor.sendArtifact(
+                parts = listOf(
+                    TextPart(
+                        jokeMessage.parts
+                            .filterIsInstance<MessagePart.Text>()
+                            .joinToString("\n") { it.text }
                     )
                 ),
+                artifactId = "joke",
             )
 
-            eventProcessor.sendTaskEvent(artifactUpdate)
-
-            val taskStatusUpdate = TaskStatusUpdateEvent(
-                taskId = context.taskId,
-                contextId = context.contextId,
-                status = TaskStatus(
-                    state = TaskState.Completed,
-                ),
-                final = true,
-            )
-
-            eventProcessor.sendTaskEvent(taskStatusUpdate)
+            eventProcessor.sendStatusUpdate(TaskState.TASK_STATE_COMPLETED)
         }
     }
 
