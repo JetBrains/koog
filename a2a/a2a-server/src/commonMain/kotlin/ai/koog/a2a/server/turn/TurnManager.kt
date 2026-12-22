@@ -60,6 +60,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.annotations.VisibleForTesting
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
 
@@ -640,44 +641,66 @@ internal class TurnManager(
         } catch (e: TurnNotActiveException) {
             e
         } catch (e: Exception) {
-            // The caller's cancellation propagates; any other exception, even a CancellationException, is a failure.
-            currentCoroutineContext().ensureActive()
+            if (!currentCoroutineContext().isActive) {
+                /*
+                 * The caller's cancellation propagates. A cancelled agent job counts as completed, so nothing else
+                 * would end the task: finish the cancellation first.
+                 */
+                if (agentJob?.isCancelled == true) {
+                    try {
+                        forceCanceled(lookup, ctx, task, eventProcessor, agentJob, stream)
+                    } catch (failure: Exception) {
+                        if (failure !is CancellationException) {
+                            logger.warn(failure) { "Failed to cancel taskId='$taskId' for a cancelled CancelTask caller" }
+                        }
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+            }
+            // Any other exception, even a CancellationException, is a failure.
             val error = if (e is CancellationException) AgentCancellationFailure(e) else e
 
             /*
-             * A cancelled agent job counts as completed, so nothing else would end a task the executor left running.
-             * Joined first, so the agent can't publish after the FAILED update. The generic message, since the
-             * failureMessage hook must run under no lock.
+             * A cancelled agent job counts as completed, so nothing else would end a task the executor left running,
+             * also if the caller is cancelled meanwhile. Joined first, so the agent can't publish after the FAILED
+             * update. The generic message, since the failureMessage hook must run under no lock.
              */
             if (agentJob?.isCancelled == true) {
                 try {
-                    agentJob.join()
-                    val stored = taskStorage.get(lookup, ctx)
-                    if (stored != null && !stored.status.state.terminal) {
-                        val contextId = stored.contextId ?: eventProcessor.contextId
-                        stream.publish(
-                            TaskStatusUpdateEvent(
-                                taskId = taskId,
-                                contextId = contextId,
-                                status = TaskStatus(
-                                    state = TaskState.TASK_STATE_FAILED,
-                                    message = idGenerator.genericFailureMessage(taskId, contextId),
-                                    timestamp = Clock.System.now(),
+                    withContext(NonCancellable) {
+                        agentJob.join()
+                        val stored = taskStorage.get(lookup, ctx)
+                        if (stored != null && !stored.status.state.terminal) {
+                            val contextId = stored.contextId ?: eventProcessor.contextId
+                            stream.publish(
+                                TaskStatusUpdateEvent(
+                                    taskId = taskId,
+                                    contextId = contextId,
+                                    status = TaskStatus(
+                                        state = TaskState.TASK_STATE_FAILED,
+                                        message = idGenerator.genericFailureMessage(taskId, contextId),
+                                        timestamp = Clock.System.now(),
+                                    ),
                                 ),
-                            ),
-                            ctx,
-                        )
+                                ctx,
+                            )
+                        }
                     }
                 } catch (failure: Exception) {
                     if (failure is CancellationException) throw failure
                     // E.g. the task became terminal after the read: the caller still gets the executor's exception.
                     error.addSuppressed(failure)
                 }
+                // A caller cancelled meanwhile gets its cancellation.
+                currentCoroutineContext().ensureActive()
             }
             throw error
         }
 
-        var current = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+        // Once the agent job is cancelled, a cancelled caller must not skip the forced cancellation below.
+        val readContext = if (agentJob?.isCancelled == true) NonCancellable else EmptyCoroutineContext
+        var current = withContext(readContext) { taskStorage.get(lookup, ctx) }
+            ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
 
         if (processorClosed != null && !current.status.state.terminal) {
             // E.g. the executor kept a processor from an earlier call: the task is still cancelable, so force it.
@@ -686,41 +709,7 @@ internal class TurnManager(
 
         // The executor may have left the task running: force it to canceled.
         if (!current.status.state.terminal) {
-            // Without an agent, nothing else publishes under the gate, so the task read above is current.
-            if (agentJob != null) {
-                // Nothing may publish for the task after the forced cancellation.
-                agentJob.cancelAndJoin()
-                // The agent may have ended the task before it stopped.
-                current = taskStorage.get(lookup, ctx)
-                    ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
-            }
-
-            if (!current.status.state.terminal) {
-                val rejected = try {
-                    // Bypasses the processor, so a running turn's pending user message isn't persisted.
-                    stream.publish(
-                        TaskStatusUpdateEvent(
-                            taskId = taskId,
-                            contextId = current.contextId ?: eventProcessor.contextId,
-                            status = TaskStatus(
-                                state = TaskState.TASK_STATE_CANCELED,
-                                timestamp = Clock.System.now(),
-                            ),
-                        ),
-                        ctx,
-                    )
-                    null
-                } catch (e: TurnNotActiveException) {
-                    e
-                }
-
-                // Read back rather than built: the result is the task as stored.
-                current = taskStorage.get(lookup, ctx)
-                    ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
-
-                // Expected only once the task is terminal (e.g. a send from outside the agent job); else rethrow.
-                if (rejected != null && !current.status.state.terminal) throw rejected
-            }
+            current = forceCanceled(lookup, ctx, current, eventProcessor, agentJob, stream)
         }
 
         if (current.status.state != TaskState.TASK_STATE_CANCELED) {
@@ -728,6 +717,61 @@ internal class TurnManager(
         }
 
         return current
+    }
+
+    /**
+     * The forced cancellation of [cancelTask]: cancels and joins [agentJob], if any, and publishes CANCELED unless the
+     * task is terminal by then; returns the task as stored. Runs under [NonCancellable], so a cancelled CancelTask
+     * caller can't leave the task running once its agent job is cancelled.
+     *
+     * @param task The task as last read; re-read once [agentJob] has stopped.
+     */
+    private suspend fun forceCanceled(
+        lookup: GetTaskRequest,
+        ctx: ServerCallContext,
+        task: Task,
+        eventProcessor: TurnEventProcessor,
+        agentJob: Deferred<Unit>?,
+        stream: TaskEventStream,
+    ): Task = withContext(NonCancellable) {
+        val taskId = lookup.id
+        var current = task
+
+        // Without an agent, nothing else publishes under the gate, so the task read before is current.
+        if (agentJob != null) {
+            // Nothing may publish for the task after the forced cancellation.
+            agentJob.cancelAndJoin()
+            // The agent may have ended the task before it stopped.
+            current = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+        }
+
+        if (!current.status.state.terminal) {
+            val rejected = try {
+                // Bypasses the processor, so a running turn's pending user message isn't persisted.
+                stream.publish(
+                    TaskStatusUpdateEvent(
+                        taskId = taskId,
+                        contextId = current.contextId ?: eventProcessor.contextId,
+                        status = TaskStatus(
+                            state = TaskState.TASK_STATE_CANCELED,
+                            timestamp = Clock.System.now(),
+                        ),
+                    ),
+                    ctx,
+                )
+                null
+            } catch (e: TurnNotActiveException) {
+                e
+            }
+
+            // Read back rather than built: the result is the task as stored.
+            current = taskStorage.get(lookup, ctx) ?: throw A2ATaskNotFoundException("Task '$taskId' not found")
+
+            // Expected only once the task is terminal (e.g. a send from outside the agent job); else rethrow.
+            if (rejected != null && !current.status.state.terminal) throw rejected
+        }
+
+        current
     }
 
     /**

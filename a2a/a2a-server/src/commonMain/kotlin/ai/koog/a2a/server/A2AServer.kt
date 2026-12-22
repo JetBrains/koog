@@ -700,6 +700,9 @@ public open class A2AServer(
      *   running agent job (if any) and forces the state [TaskState.TASK_STATE_CANCELED] with a status update event
      *   (with no status message). It is pushed (if push notifications are configured) and delivered to every stream
      *   of the task, closing them. It doesn't add the user message of a cancelled follow-up turn to the history.
+     * - Once the agent job is cancelled, the cancellation is finished even if the CancelTask caller is cancelled: the
+     *   server waits for the agent to stop and ends the task as above. An agent that ignores cancellation keeps its
+     *   turn until it stops.
      *
      * The task is returned as stored (with artifacts, without history). [CancelTaskRequest] has no history limit.
      *

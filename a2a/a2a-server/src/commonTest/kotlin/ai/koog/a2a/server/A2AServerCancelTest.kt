@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -53,6 +54,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -609,6 +611,150 @@ class A2AServerCancelTest {
         )
         assertEquals(working.copy(status = failedStatus), stored)
         // The requester's blocking call ends with the failed task.
+        assertEquals<Event>(stored, response.await())
+    }
+
+    /**
+     * A running agent whose cleanup after its cancellation waits for [cleanupDone].
+     */
+    private class SlowCleanupTask {
+        val started = CompletableDeferred<Unit>()
+        val cleanupDone = CompletableDeferred<Unit>()
+
+        val script = AgentScript { _, processor ->
+            processor.sendTaskEvent(task(TaskState.TASK_STATE_WORKING))
+            started.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { cleanupDone.await() }
+            }
+        }
+    }
+
+    /**
+     * The outcome of [cancelFromCallerCancelledDuringAgentCleanup].
+     */
+    private class CallerCancelledOutcome(
+        val working: Task,
+        val stored: Task,
+        val response: Event,
+        val events: List<Event>,
+        val subscriberClosed: Boolean,
+    )
+
+    /**
+     * Cancels a running task with [cancelHandler] and cancels the CancelTask caller (e.g. a client timeout) while the
+     * cancelled agent is still cleaning up, i.e. before the final state is published.
+     */
+    private suspend fun TestScope.cancelFromCallerCancelledDuringAgentCleanup(cancelHandler: CancelHandler): CallerCancelledOutcome {
+        val running = SlowCleanupTask()
+        val server = createServer(mapOf("run" to running.script), cancelHandler)
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        running.started.await()
+        val working = assertNotNull(taskStorage.read(TASK_ID))
+        val subscription = subscribe(server).also { it.firstEvent.await() }
+
+        val cancelRequest = launch { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) }
+        advanceUntilIdle()
+        cancelRequest.cancel()
+        advanceUntilIdle()
+        running.cleanupDone.complete(Unit)
+        cancelRequest.join()
+        // The turn has ended once the agent has stopped.
+        val responded = response.await()
+        advanceUntilIdle()
+
+        val subscriberClosed = subscription.job.isCompleted
+        subscription.job.cancel()
+        return CallerCancelledOutcome(working, assertNotNull(taskStorage.read(TASK_ID)), responded, subscription.events, subscriberClosed)
+    }
+
+    @Test
+    fun testExecutorCancelWhoseCallerIsCancelledAfterAgentJobStillEndsTaskCanceled() = runTest(timeout = TEST_TIMEOUT) {
+        // The caller is cancelled during the executor's join, before it sends CANCELED.
+        val outcome = cancelFromCallerCancelledDuringAgentCleanup(cancelingExecutor)
+
+        val forced = forcedCancellation(outcome.events.last())
+        assertEquals(outcome.working.copy(status = forced.status), outcome.stored)
+        assertEquals(listOf<Event>(outcome.working, forced), outcome.events)
+        assertTrue(outcome.subscriberClosed)
+        assertEquals<Event>(outcome.stored, outcome.response)
+    }
+
+    @Test
+    fun testForcedCancelWhoseCallerIsCancelledDuringAgentJoinStillEndsTaskCanceled() = runTest(timeout = TEST_TIMEOUT) {
+        // The caller is cancelled during the server's join of the agent it cancelled.
+        val outcome = cancelFromCallerCancelledDuringAgentCleanup(doNothingOnCancel)
+
+        val forced = forcedCancellation(outcome.events.last())
+        assertEquals(outcome.working.copy(status = forced.status), outcome.stored)
+        assertEquals(listOf<Event>(outcome.working, forced), outcome.events)
+        assertTrue(outcome.subscriberClosed)
+        assertEquals<Event>(outcome.stored, outcome.response)
+    }
+
+    @Test
+    fun testExecutorCancelThatStopsAgentAndThrowsWhoseCallerIsCancelledStillMarksTaskFailed() = runTest(timeout = TEST_TIMEOUT) {
+        // The caller is cancelled during the server's join of the agent before it marks the task failed.
+        val outcome = cancelFromCallerCancelledDuringAgentCleanup(
+            CancelHandler { _, agentJob ->
+                assertNotNull(agentJob).cancel()
+                throw IllegalStateException("cleanup failed")
+            }
+        )
+
+        // The timestamp is taken by the server's clock.
+        val failedStatus = TaskStatus(
+            state = TaskState.TASK_STATE_FAILED,
+            message = FixedIdGenerator(messageId = "generated-message-id").genericFailureMessage(TASK_ID, CONTEXT_ID),
+            timestamp = assertNotNull(outcome.stored.status.timestamp),
+        )
+        assertEquals(outcome.working.copy(status = failedStatus), outcome.stored)
+        assertEquals(TaskState.TASK_STATE_FAILED, assertIs<TaskStatusUpdateEvent>(outcome.events.last()).status.state)
+        assertTrue(outcome.subscriberClosed)
+        assertEquals<Event>(outcome.stored, outcome.response)
+    }
+
+    /**
+     * Suspends the [stalledRead]th task read of a CancelTask call (a [CANCEL_CALL] coroutine) until [release].
+     */
+    private class StallingCancelReadStorage(private val delegate: TaskStorage, private val stalledRead: Int) :
+        TaskStorage by delegate {
+        val stalled = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        private var reads = 0
+
+        override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? {
+            if (currentCoroutineContext()[CoroutineName] == CANCEL_CALL && ++reads == stalledRead) {
+                stalled.complete(Unit)
+                release.await()
+            }
+            return delegate.get(request, callContext)
+        }
+    }
+
+    @Test
+    fun testExecutorCancelThatOnlyCancelsAgentJobWhoseCallerIsCancelledStillEndsTaskCanceled() = runTest(timeout = TEST_TIMEOUT) {
+        val running = RunningTask()
+        // The second read is the one after the executor has returned.
+        val storage = StallingCancelReadStorage(cancelReads, stalledRead = 2)
+        val cancelOnly = CancelHandler { _, agentJob -> assertNotNull(agentJob).cancel() }
+        val server = newServer(mapOf("run" to running.script), cancelOnly, backgroundScope, storage)
+        val response = async { server.onSendMessage(request("run"), ctx) }
+        running.started.await()
+        val working = assertNotNull(taskStorage.read(TASK_ID))
+
+        val cancelRequest = launch { withContext(CANCEL_CALL) { server.onCancelTask(CancelTaskRequest(TASK_ID), ctx) } }
+        storage.stalled.await()
+        cancelRequest.cancel()
+        storage.release.complete(Unit)
+        cancelRequest.join()
+
+        val stored = assertNotNull(taskStorage.read(TASK_ID))
+        // The timestamp is taken by the server's clock.
+        val canceledStatus = TaskStatus(state = TaskState.TASK_STATE_CANCELED, timestamp = assertNotNull(stored.status.timestamp))
+        assertEquals(working.copy(status = canceledStatus), stored)
         assertEquals<Event>(stored, response.await())
     }
 
