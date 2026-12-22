@@ -100,11 +100,15 @@ import kotlin.time.Instant
  * (TCP reset) may not be detected, so its stream then ends with the task or on shutdown. The heartbeat also keeps idle
  * streams alive for clients that rely on a read or inactivity timeout; without it a silent stream may time out on
  * their side.
- * @param customizeCallContext Called for every parsed JSON-RPC request with the current [ApplicationCall] as the
- * receiver and the default context built from the request headers, its [ServerCallContext.tenant] set from the
- * request. The returned context is passed to the [transport] as is. It runs before the requested version is checked.
- * An exception thrown here is answered like an error of the request handler, see
- * [ai.koog.a2a.transport.ServerTransport]. By default the default context is used unchanged.
+ * @param customizeCallContext Customizes the context of a request, with the current [ApplicationCall] as the receiver
+ * and the default context built from the request headers, its [ServerCallContext.tenant] set from the request. It runs
+ * after the transport has checked the requested version and resolved the method, so it is not called for requests
+ * rejected by those checks. The returned context is passed to the [transport] as is. It is meant to enrich the
+ * context, but it can reject a request by throwing: an [ai.koog.a2a.exceptions.A2AException] is answered with its code
+ * and details, any other exception as an internal error, and the server is not called; a streaming request then gets
+ * a plain JSON error, not a stream. Prefer Ktor authentication for unauthenticated requests and `checkRequest` of the
+ * server for authorization; throw here only when the context can't be built. By default the default context is used
+ * unchanged.
  */
 public fun Route.a2aJsonRpcTransportRoute(
     path: String,

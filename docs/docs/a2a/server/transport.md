@@ -65,6 +65,9 @@ The transport checks every request before it passes it to the server:
   and any other malformed request gets an Invalid Request error (`-32600`).
   Requests without an `id` and batches are not supported, because every A2A operation returns a result.
 * **Protocol version.** The client states the A2A version that it speaks in the `A2A-Version` header.
+  Only the header is read: the JSON-RPC binding requires service parameters to be sent as HTTP headers
+  ([section 9.2](https://a2a-protocol.org/v1.0.1/specification/#92-service-parameter-transmission)),
+  so an `A2A-Version` query parameter is ignored.
   The transport accepts only the versions in `supportedVersions`, which is `1.0` by default.
   Versions are compared by their major and minor numbers.
   A request without the header is treated as a version `0.3` request, as the specification requires,
@@ -355,7 +358,7 @@ It holds the following:
 
 The transport builds the context from the request, and then calls `customizeCallContext` of the route.
 Use it to put data from the HTTP call into `state`, for example, the authenticated user.
-The function is suspending, runs for every parsed JSON-RPC request,
+The function is suspending, runs for every request that passed the version and method checks,
 and has the Ktor `ApplicationCall` as its receiver.
 The context that it returns is passed to the server as is.
 
@@ -425,13 +428,17 @@ class GreetingAgentExecutor : AgentExecutor {
 
 Some details of `customizeCallContext`:
 
-* It runs after the transport has set `tenant` from the request and before the version check.
+* It runs after the transport has checked the version, resolved the method, and set `tenant` from the request,
+  so it is not called for requests rejected by those checks.
   It can change `tenant`, and the server and its storages use the tenant of the returned context.
-* It does not reject requests: it only enriches the context. To reject unauthenticated requests,
-  use Ktor authentication on the route, as above, or check the state in the agent or in `checkRequest`.
+* It is meant to enrich the context, but it can reject a request by throwing.
+  An `A2AException` is answered as a JSON-RPC error with the code and details of the exception,
+  any other exception as an internal error, and the server is not called.
+  A streaming request then gets a plain JSON error, not a stream.
+* Reject unauthenticated requests with Ktor authentication on the route, as above,
+  and authorize the operations in `checkRequest`.
+  Throw from `customizeCallContext` only when the context can't be built.
   See [Security](security.md) for a complete example of the authorization.
-* An `A2AException` that it throws is answered as a JSON-RPC error with the code of the exception,
-  and any other exception as an internal error.
 
 ## Extensions
 

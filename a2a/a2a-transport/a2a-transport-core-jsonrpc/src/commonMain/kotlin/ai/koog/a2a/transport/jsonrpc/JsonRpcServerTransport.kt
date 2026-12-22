@@ -104,10 +104,11 @@ public open class JsonRpcServerTransport(
      * @param respondStreaming Responds with a streaming response. Collect the flow inside the lambda, or hand it to a
      * coroutine that collects it concurrently. This function returns only once the stream is consumed or its collection
      * is cancelled, so a flow collected only after it returns is never completed.
-     * @param customizeCallContext Customizes [ctx] once the request is parsed and its tenant is set. The returned
-     * context is passed to the [requestHandler] as is; it is not version-checked. Not called if the request cannot be
-     * parsed, its version is not supported, or its method is unknown. An exception thrown here is answered like an error of the
-     * [requestHandler], see [ServerTransport]. Defaults to returning [ctx] unchanged.
+     * @param customizeCallContext Customizes [ctx] once its tenant is set. It runs after the version is checked and the
+     * method is resolved, so it is not called for requests rejected by those checks. The returned context is passed to
+     * the [requestHandler] as is; it is not version-checked again. It is meant to enrich the context, but it can reject
+     * a request by throwing: an [A2AException] is answered with its code and details, any other exception as an
+     * internal error, and the [requestHandler] is not called. Defaults to returning [ctx] unchanged.
      */
     public suspend fun handleRequest(
         requestRaw: String,
