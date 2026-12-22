@@ -3,6 +3,7 @@ package ai.koog.a2a.transport.jsonrpc
 import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.exceptions.A2AErrorCodes
 import ai.koog.a2a.exceptions.A2AErrorReasons
+import ai.koog.a2a.exceptions.A2AException
 import ai.koog.a2a.exceptions.A2AInternalErrorException
 import ai.koog.a2a.exceptions.A2APermissionDeniedException
 import ai.koog.a2a.exceptions.A2ATaskNotFoundException
@@ -10,6 +11,7 @@ import ai.koog.a2a.exceptions.A2AUnauthenticatedException
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.ErrorInfo
+import ai.koog.a2a.exceptions.GenericErrorData
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.CancelTaskRequest
 import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
@@ -49,11 +51,15 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -553,6 +559,60 @@ class JsonRpcServerTransportTest {
             ),
             outcome.singleError()
         )
+    }
+
+    /**
+     * Answers GetTask by throwing [exception], and returns the `data` of the error response.
+     */
+    private suspend fun errorDataOf(exception: Exception): JsonElement {
+        val handler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task = throw exception
+        }
+
+        return handle(A2AMethod.GetTask, getTaskParams, handler = handler).singleError().error.data
+    }
+
+    @Test
+    fun testA2AErrorInfoInDetailsIsMovedFirstNotDuplicated() = runTest {
+        val otherDomainInfo = ErrorInfo(reason = A2AErrorReasons.TASK_NOT_FOUND, domain = "example.com")
+        val a2aInfo = ErrorInfo(reason = A2AErrorReasons.TASK_NOT_FOUND, metadata = mapOf("taskId" to "task-1"))
+
+        val data = errorDataOf(A2ATaskNotFoundException("Task not found", details = listOf(otherDomainInfo, a2aInfo)))
+
+        assertEquals(json.encodeToJsonElement<List<ErrorData>>(listOf(a2aInfo, otherDomainInfo)), data)
+    }
+
+    @Test
+    fun testRethrownReceivedA2AErrorKeepsSingleA2AErrorInfo() = runTest {
+        // The details of an exception that a client received, with the A2A ErrorInfo that the other server put first
+        val details = listOf(
+            ErrorInfo(reason = A2AErrorReasons.TASK_NOT_FOUND),
+            ErrorInfo(reason = "QUOTA_EXCEEDED", domain = "example.com"),
+        )
+
+        val data = errorDataOf(A2AException.create("Task not found", A2AErrorCodes.TASK_NOT_FOUND, details))
+
+        assertEquals(json.encodeToJsonElement<List<ErrorData>>(details), data)
+    }
+
+    @Test
+    fun testRethrownReceivedUndecodableA2AErrorInfoIsNotDuplicated() = runTest {
+        // An A2A ErrorInfo whose metadata has a non-string value, which a client keeps as GenericErrorData
+        val receivedInfo = GenericErrorData(
+            raw = buildJsonObject {
+                put(ErrorData.TYPE_KEY, ErrorInfo.TYPE)
+                put("reason", A2AErrorReasons.TASK_NOT_FOUND)
+                put("domain", ErrorInfo.A2A_DOMAIN)
+                putJsonObject("metadata") { put("attempt", 1) }
+            },
+            type = ErrorInfo.TYPE,
+        )
+
+        val data = errorDataOf(
+            A2AException.create("Task not found", A2AErrorCodes.TASK_NOT_FOUND, listOf(receivedInfo))
+        )
+
+        assertEquals(JsonArray(listOf(receivedInfo.raw)), data)
     }
 
     @Test

@@ -45,6 +45,8 @@ An error has a message and a list of `details`, which are structured entries tha
 For every error with an A2A-specific code, the first entry is an
 [`ErrorInfo`](api:a2a-core::ai.koog.a2a.exceptions.ErrorInfo) with the domain `a2a-protocol.org`, and the reason
 that is the name of the error in upper case, for example, `TASK_NOT_FOUND`.
+If the `details` of an exception that the server sends already contain this entry, for example, with metadata,
+or because the exception was received from another agent, the server moves it to the front instead of adding another one.
 
 `A2AException.reason` does not read the details. It is derived from the error code of the exception,
 so it is `null` for the standard JSON-RPC codes, such as `-32603`.

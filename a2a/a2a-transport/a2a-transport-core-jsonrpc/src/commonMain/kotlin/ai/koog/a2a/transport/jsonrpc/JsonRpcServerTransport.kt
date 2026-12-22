@@ -11,6 +11,7 @@ import ai.koog.a2a.exceptions.A2AParseException
 import ai.koog.a2a.exceptions.A2AVersionNotSupportedException
 import ai.koog.a2a.exceptions.ErrorData
 import ai.koog.a2a.exceptions.ErrorInfo
+import ai.koog.a2a.exceptions.GenericErrorData
 import ai.koog.a2a.model.Request
 import ai.koog.a2a.serialization.A2AJson
 import ai.koog.a2a.serialization.SnakeCaseKeyNormalizer
@@ -419,16 +420,37 @@ public open class JsonRpcServerTransport(
      * Builds the `data` array entries of the error response from [A2AException.details].
      *
      * For A2A-specific errors, i.e. those with an [A2AException.reason], an [ErrorInfo] with that reason and the
-     * [ErrorInfo.A2A_DOMAIN] domain comes first, followed by all the details,
-     * [as per A2A spec](https://a2a-protocol.org/v1.0.1/specification/#95-error-handling). Other errors carry just
-     * the details.
+     * [ErrorInfo.A2A_DOMAIN] domain comes first, followed by the other details,
+     * [as per A2A spec](https://a2a-protocol.org/v1.0.1/specification/#95-error-handling). If the details already
+     * contain such an entry, e.g. with metadata or received from another agent, the first one is moved to the front
+     * instead of adding a new one. Other errors carry just the details.
      *
      * @param e The exception to build the error data for.
      */
     protected open fun toErrorData(e: A2AException): List<ErrorData> {
         val reason = e.reason ?: return e.details
+        val index = e.details.indexOfFirst { it.isA2AErrorInfo(reason) }
 
-        return listOf(ErrorInfo(reason = reason)) + e.details
+        return if (index < 0) {
+            listOf(ErrorInfo(reason = reason)) + e.details
+        } else {
+            listOf(e.details[index]) + e.details.filterIndexed { i, _ -> i != index }
+        }
+    }
+
+    /**
+     * Whether this entry is an [ErrorInfo] with [reason] and the [ErrorInfo.A2A_DOMAIN] domain.
+     */
+    private fun ErrorData.isA2AErrorInfo(reason: String): Boolean = when (this) {
+        is ErrorInfo -> this.reason == reason && domain == ErrorInfo.A2A_DOMAIN
+
+        // A received ErrorInfo that failed typed decoding, e.g. because its metadata has non-string values
+        is GenericErrorData ->
+            type == ErrorInfo.TYPE &&
+                (raw["reason"] as? JsonPrimitive)?.content == reason &&
+                (raw["domain"] as? JsonPrimitive)?.content == ErrorInfo.A2A_DOMAIN
+
+        else -> false
     }
 
     /**
