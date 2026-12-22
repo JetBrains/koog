@@ -2,7 +2,9 @@
 
 package ai.koog.a2a.transport.jsonrpc.model
 
-import ai.koog.a2a.transport.RequestId
+import ai.koog.a2a.transport.jsonrpc.serialization.JsonRpcErrorResponseSerializer
+import ai.koog.a2a.transport.jsonrpc.serialization.JsonRpcMessageSerializer
+import ai.koog.a2a.transport.jsonrpc.serialization.JsonRpcResponseSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -12,46 +14,46 @@ import kotlinx.serialization.json.JsonNull
  */
 public const val JSONRPC_VERSION: String = "2.0"
 
-@Serializable(with = JSONRPCMessageSerializer::class)
-public sealed interface JSONRPCMessage {
+@Serializable(with = JsonRpcMessageSerializer::class)
+public sealed interface JsonRpcMessage {
     public val jsonrpc: String
 }
 
-@Serializable(with = JSONRPCResponseSerializer::class)
-public sealed interface JSONRPCResponse : JSONRPCMessage
+@Serializable(with = JsonRpcResponseSerializer::class)
+public sealed interface JsonRpcResponse : JsonRpcMessage
 
 @Serializable
-public data class JSONRPCRequest(
+public data class JsonRpcRequest(
     public val id: RequestId,
     val method: String,
     val params: JsonElement = JsonNull,
     override val jsonrpc: String,
-) : JSONRPCMessage
+) : JsonRpcMessage
 
 @Serializable
-public data class JSONRPCNotification(
+public data class JsonRpcNotification(
     val method: String,
     val params: JsonElement = JsonNull,
     override val jsonrpc: String,
-) : JSONRPCMessage
+) : JsonRpcMessage
 
 @Serializable
-public data class JSONRPCSuccessResponse(
+public data class JsonRpcSuccessResponse(
     public val id: RequestId,
     public val result: JsonElement = JsonNull,
     override val jsonrpc: String,
-) : JSONRPCResponse
+) : JsonRpcResponse
 
 @Serializable
-public data class JSONRPCError(
+public data class JsonRpcError(
     val code: Int,
     val message: String,
     val data: JsonElement = JsonNull,
 )
 
-@Serializable
-public data class JSONRPCErrorResponse(
+@Serializable(with = JsonRpcErrorResponseSerializer::class)
+public data class JsonRpcErrorResponse(
     public val id: RequestId?,
-    public val error: JSONRPCError,
+    public val error: JsonRpcError,
     override val jsonrpc: String,
-) : JSONRPCResponse
+) : JsonRpcResponse

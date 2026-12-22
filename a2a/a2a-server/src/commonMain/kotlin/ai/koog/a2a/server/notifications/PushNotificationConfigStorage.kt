@@ -1,43 +1,82 @@
 package ai.koog.a2a.server.notifications
 
-import ai.koog.a2a.model.PushNotificationConfig
+import ai.koog.a2a.model.DeleteTaskPushNotificationConfigRequest
+import ai.koog.a2a.model.GetTaskPushNotificationConfigRequest
+import ai.koog.a2a.model.ListTaskPushNotificationConfigsRequest
+import ai.koog.a2a.model.ListTaskPushNotificationConfigsResponse
+import ai.koog.a2a.model.TaskPushNotificationConfig
 import ai.koog.a2a.server.exceptions.PushNotificationException
+import ai.koog.a2a.transport.ServerCallContext
 
 /**
- * Interface for managing the storage of push notification configurations associated with task updates.
+ * Storage of push notification configs.
+ *
+ * - Scoping: storages may scope every method that takes a [ServerCallContext] by it, e.g. by an owner in
+ *   [ServerCallContext.state] and by [ServerCallContext.tenant]. A config not visible to the caller is reported as
+ *   absent.
+ * - Tenant: read it from the [ServerCallContext], not from a request's `tenant`.
+ * - [getAll] is not scoped: notifications are dispatched with it to the configs of every caller.
+ * - [ai.koog.a2a.server.A2AServer] checks the task before the RPC methods and reports absence as `TaskNotFound`, so
+ *   storages only report absence (`null`, empty list, no-op).
  *
  * Implementations must ensure concurrency safety.
+ *
+ * Let a [kotlinx.coroutines.CancellationException] escape only for the caller's own cancellation; wrap an internal
+ * timeout, e.g. of [kotlinx.coroutines.withTimeout], in an ordinary exception.
  */
 public interface PushNotificationConfigStorage {
     /**
-     * Saves a push notification configuration for a specified task ID.
+     * Serves `CreateTaskPushNotificationConfig`, and the inline config of SendMessage, see
+     * [ai.koog.a2a.server.A2AServer.onSendMessage]. Creates the config, or replaces the task's config with the same id; the server has set the task id and the id.
      *
-     * @param taskId Task ID for which to save the configration.
-     * @param pushNotificationConfig Config instance containing the details of the notification setup.
-     * @throws PushNotificationException if the configuration cannot be saved.
+     * @return The config as stored, which [get] and [list] return unchanged.
+     * @throws PushNotificationException If the config can't be saved.
      */
-    public suspend fun save(taskId: String, pushNotificationConfig: PushNotificationConfig)
+    public suspend fun save(
+        config: TaskPushNotificationConfig,
+        callContext: ServerCallContext
+    ): TaskPushNotificationConfig
 
     /**
-     * Retrieves a push notification configuration for a specified task ID and configuration ID.
-     * @param taskId Task ID for which to retrieve the configuration.
-     * @param configId Configuration ID for which to retrieve the configuration.
+     * Serves `GetTaskPushNotificationConfig`.
+     *
+     * @return The config, or `null` if it doesn't exist or isn't visible to [callContext].
      */
-    public suspend fun get(taskId: String, configId: String?): PushNotificationConfig?
+    public suspend fun get(
+        request: GetTaskPushNotificationConfigRequest,
+        callContext: ServerCallContext
+    ): TaskPushNotificationConfig?
 
     /**
-     * Retrieves all push notification configurations associated with the given task ID.
+     * Serves `ListTaskPushNotificationConfigs`.
      *
-     * @param taskId Task ID for which to retrieve the configurations.
+     * @return The configs of the task visible to [callContext].
      */
-    public suspend fun getAll(taskId: String): List<PushNotificationConfig>
+    public suspend fun list(
+        request: ListTaskPushNotificationConfigsRequest,
+        callContext: ServerCallContext
+    ): ListTaskPushNotificationConfigsResponse
 
     /**
-     * Deletes all push notification configurations for a specified task ID, optionally deleting a specific configuration instead.
+     * Serves `DeleteTaskPushNotificationConfig`. A missing config is a no-op.
      *
-     * @param taskId Task ID for which to delete the configurations.
-     * @param configId Optional configuration ID to delete. Defaults to `null`, meaning all configurations for the task will be deleted.
-     * @throws PushNotificationException if the configuration cannot be deleted.
+     * @throws PushNotificationException If the config can't be deleted.
      */
-    public suspend fun delete(taskId: String, configId: String? = null)
+    public suspend fun delete(request: DeleteTaskPushNotificationConfigRequest, callContext: ServerCallContext)
+
+    /**
+     * The dispatch read, not scoped.
+     *
+     * @return The configs of [taskId] saved by every caller.
+     */
+    public suspend fun getAll(taskId: String): List<TaskPushNotificationConfig>
+
+    /**
+     * Deletes the configs of [taskId] when a turn that saved one inline ends without creating its task. A no-op if
+     * there are none.
+     *
+     * @param callContext The context of that turn; an owner-aware storage may delete only the configs saved with it.
+     * @throws PushNotificationException If the configs can't be deleted.
+     */
+    public suspend fun deleteAll(taskId: String, callContext: ServerCallContext)
 }

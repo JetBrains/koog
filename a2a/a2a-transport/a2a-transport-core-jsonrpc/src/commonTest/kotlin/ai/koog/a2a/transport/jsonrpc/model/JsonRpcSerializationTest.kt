@@ -1,27 +1,52 @@
 package ai.koog.a2a.transport.jsonrpc.model
 
-import ai.koog.a2a.transport.RequestId
+import ai.koog.a2a.model.ListTasksResponse
+import ai.koog.a2a.serialization.A2AJson
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class JsonRpcSerializationTest {
     @Test
-    fun testJSONRPCError() {
-        val error = JSONRPCError(code = -32700, message = "Parse error", data = JsonPrimitive("some data"))
+    fun testRequestIdStringId() {
+        val requestId = RequestId.StringId("test-id")
+        val requestIdJson = """"test-id""""
+
+        val serialized = A2AJson.encodeToString<RequestId>(requestId)
+        assertEquals(requestIdJson, serialized)
+
+        val deserialized = A2AJson.decodeFromString<RequestId>(requestIdJson)
+        assertEquals(requestId, deserialized)
+    }
+
+    @Test
+    fun testRequestIdNumberId() {
+        val requestId = RequestId.NumberId(123L)
+        val requestIdJson = """123"""
+
+        val serialized = A2AJson.encodeToString<RequestId>(requestId)
+        assertEquals(requestIdJson, serialized)
+
+        val deserialized = A2AJson.decodeFromString<RequestId>(requestIdJson)
+        assertEquals(requestId, deserialized)
+    }
+
+    @Test
+    fun testJsonRpcError() {
+        val error = JsonRpcError(code = -32700, message = "Parse error", data = JsonPrimitive("some data"))
         //language=JSON
         val errorJson = """{"code":-32700,"message":"Parse error","data":"some data"}"""
 
-        val serialized = JSONRPCJson.encodeToString(error)
+        val serialized = A2AJson.encodeToString(error)
         assertEquals(errorJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCError>(errorJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcError>(errorJson)
         assertEquals(error, deserialized)
     }
 
     @Test
-    fun testJSONRPCRequest() {
-        val request: JSONRPCMessage = JSONRPCRequest(
+    fun testJsonRpcRequest() {
+        val request: JsonRpcMessage = JsonRpcRequest(
             id = RequestId.NumberId(42),
             method = "add",
             jsonrpc = JSONRPC_VERSION,
@@ -30,16 +55,16 @@ class JsonRpcSerializationTest {
         //language=JSON
         val requestJson = """{"id":42,"method":"add","jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(request)
+        val serialized = A2AJson.encodeToString(request)
         assertEquals(requestJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(requestJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(requestJson)
         assertEquals(request, deserialized)
     }
 
     @Test
-    fun testJSONRPCNotification() {
-        val request: JSONRPCMessage = JSONRPCNotification(
+    fun testJsonRpcNotification() {
+        val request: JsonRpcMessage = JsonRpcNotification(
             method = "update",
             params = JsonPrimitive("notification-params"),
             jsonrpc = JSONRPC_VERSION,
@@ -48,16 +73,16 @@ class JsonRpcSerializationTest {
         //language=JSON
         val notificationJson = """{"method":"update","params":"notification-params","jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(request)
+        val serialized = A2AJson.encodeToString(request)
         assertEquals(notificationJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(notificationJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(notificationJson)
         assertEquals(request, deserialized)
     }
 
     @Test
-    fun testJSONRPCNotificationWithoutParams() {
-        val request: JSONRPCMessage = JSONRPCNotification(
+    fun testJsonRpcNotificationWithoutParams() {
+        val request: JsonRpcMessage = JsonRpcNotification(
             method = "notify",
             jsonrpc = JSONRPC_VERSION,
         )
@@ -65,16 +90,16 @@ class JsonRpcSerializationTest {
         //language=JSON
         val notificationWithoutParamsJson = """{"method":"notify","jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(request)
+        val serialized = A2AJson.encodeToString(request)
         assertEquals(notificationWithoutParamsJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(notificationWithoutParamsJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(notificationWithoutParamsJson)
         assertEquals(request, deserialized)
     }
 
     @Test
-    fun testJSONRPCSuccessResponse() {
-        val response: JSONRPCMessage = JSONRPCSuccessResponse(
+    fun testJsonRpcSuccessResponse() {
+        val response: JsonRpcMessage = JsonRpcSuccessResponse(
             id = RequestId.NumberId(99),
             result = JsonPrimitive(100),
             jsonrpc = JSONRPC_VERSION,
@@ -83,46 +108,64 @@ class JsonRpcSerializationTest {
         //language=JSON
         val successResponseJson = """{"id":99,"result":100,"jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(response)
+        val serialized = A2AJson.encodeToString(response)
         assertEquals(successResponseJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(successResponseJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(successResponseJson)
         assertEquals(response, deserialized)
     }
 
     @Test
-    fun testJSONRPCErrorResponse() {
-        val response: JSONRPCMessage = JSONRPCErrorResponse(
+    fun testJsonRpcErrorResponse() {
+        val response: JsonRpcMessage = JsonRpcErrorResponse(
             id = RequestId.NumberId(123),
-            error = JSONRPCError(code = -32602, message = "Invalid params"),
+            error = JsonRpcError(code = -32602, message = "Invalid params"),
             jsonrpc = JSONRPC_VERSION,
         )
 
         //language=JSON
         val errorResponseJson = """{"id":123,"error":{"code":-32602,"message":"Invalid params"},"jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(response)
+        val serialized = A2AJson.encodeToString(response)
         assertEquals(errorResponseJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(errorResponseJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(errorResponseJson)
         assertEquals(response, deserialized)
     }
 
     @Test
-    fun testJSONRPCErrorResponseWithoutId() {
-        val response: JSONRPCMessage = JSONRPCErrorResponse(
+    fun testJsonRpcErrorResponseNullId() {
+        val response: JsonRpcMessage = JsonRpcErrorResponse(
             id = null,
-            error = JSONRPCError(code = -32700, message = "Parse error"),
+            error = JsonRpcError(code = -32700, message = "Parse error"),
             jsonrpc = JSONRPC_VERSION,
         )
 
+        // JSON-RPC 2.0 requires an explicit null id when the request id is unknown
         //language=JSON
-        val errorResponseWithoutIdJson = """{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"""
+        val errorResponseNullIdJson = """{"id":null,"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"""
 
-        val serialized = JSONRPCJson.encodeToString(response)
-        assertEquals(errorResponseWithoutIdJson, serialized)
+        val serialized = A2AJson.encodeToString(response)
+        assertEquals(errorResponseNullIdJson, serialized)
 
-        val deserialized = JSONRPCJson.decodeFromString<JSONRPCMessage>(errorResponseWithoutIdJson)
+        val deserialized = A2AJson.decodeFromString<JsonRpcMessage>(errorResponseNullIdJson)
         assertEquals(response, deserialized)
+
+        // Be lenient and accept a missing id too
+        //language=JSON
+        val errorResponseMissingIdJson = """{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"""
+
+        assertEquals(response, A2AJson.decodeFromString<JsonRpcMessage>(errorResponseMissingIdJson))
+    }
+
+    @Test
+    fun testEmptyNextPageTokenOfListTasksResponseIsEncoded() {
+        // `nextPageToken` is REQUIRED in the ProtoJSON response: it must be present as an empty string on the last page.
+        val response = ListTasksResponse(tasks = emptyList(), nextPageToken = "", pageSize = 50, totalSize = 0)
+        //language=JSON
+        val responseJson = """{"tasks":[],"nextPageToken":"","pageSize":50,"totalSize":0}"""
+
+        assertEquals(responseJson, A2AJson.encodeToString(response))
+        assertEquals(response, A2AJson.decodeFromString<ListTasksResponse>(responseJson))
     }
 }

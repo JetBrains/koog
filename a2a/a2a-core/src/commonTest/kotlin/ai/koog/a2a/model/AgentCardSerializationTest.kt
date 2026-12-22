@@ -1,22 +1,26 @@
 package ai.koog.a2a.model
 
+import ai.koog.a2a.serialization.A2AJson
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class AgentCardSerializationTest {
     @Suppress("PrivatePropertyName")
-    private val TestJson = Json {
-        prettyPrint = true
-        encodeDefaults = false
-    }
+    private val TestJson = Json(from = A2AJson) { prettyPrint = true }
 
     @Test
     fun testMinimalAgentCardSerialization() {
         val agentCard = AgentCard(
             name = "Test Agent",
             description = "A test agent",
-            url = "https://api.example.com/a2a",
+            supportedInterfaces = listOf(
+                AgentInterface(
+                    url = "https://api.example.com/a2a",
+                    protocolBinding = TransportProtocol.JSONRPC,
+                    protocolVersion = "1.0"
+                )
+            ),
             version = "1.0.0",
             capabilities = AgentCapabilities(),
             defaultInputModes = listOf("text/plain"),
@@ -34,13 +38,16 @@ class AgentCardSerializationTest {
         //language=JSON
         val expectedJson = """
             {
-                "protocolVersion": "0.3.0",
                 "name": "Test Agent",
                 "description": "A test agent",
-                "url": "https://api.example.com/a2a",
-                "preferredTransport": "JSONRPC",
+                "supportedInterfaces": [
+                    {
+                        "url": "https://api.example.com/a2a",
+                        "protocolBinding": "JSONRPC",
+                        "protocolVersion": "1.0"
+                    }
+                ],
                 "version": "1.0.0",
-                "capabilities": {},
                 "defaultInputModes": [
                     "text/plain"
                 ],
@@ -56,14 +63,14 @@ class AgentCardSerializationTest {
                             "test"
                         ]
                     }
-                ]
+                ],
+                "capabilities": {}
             }
         """.trimIndent()
 
         val actualJson = TestJson.encodeToString(agentCard)
         assertEquals(expectedJson, actualJson)
 
-        // Test deserialization
         val deserializedCard = TestJson.decodeFromString<AgentCard>(actualJson)
         assertEquals(agentCard, deserializedCard)
     }
@@ -73,19 +80,21 @@ class AgentCardSerializationTest {
         val agentCard = AgentCard(
             name = "GeoSpatial Route Planner Agent",
             description = "Provides advanced route planning, traffic analysis, and custom map generation services. This agent can calculate optimal routes, estimate travel times considering real-time traffic, and create personalized maps with points of interest.",
-            url = "https://georoute-agent.example.com/a2a/v1",
-            additionalInterfaces = listOf(
+            supportedInterfaces = listOf(
                 AgentInterface(
                     url = "https://georoute-agent.example.com/a2a/v1",
-                    transport = TransportProtocol.JSONRPC
+                    protocolBinding = TransportProtocol.JSONRPC,
+                    protocolVersion = "1.0"
                 ),
                 AgentInterface(
                     url = "https://georoute-agent.example.com/a2a/grpc",
-                    transport = TransportProtocol.GRPC
+                    protocolBinding = TransportProtocol.GRPC,
+                    protocolVersion = "1.0"
                 ),
                 AgentInterface(
                     url = "https://georoute-agent.example.com/a2a/json",
-                    transport = TransportProtocol.HTTP_JSON_REST
+                    protocolBinding = TransportProtocol.HTTP_JSON,
+                    protocolVersion = "1.0"
                 )
             ),
             provider = AgentProvider(
@@ -98,15 +107,17 @@ class AgentCardSerializationTest {
             capabilities = AgentCapabilities(
                 streaming = true,
                 pushNotifications = true,
-                stateTransitionHistory = false
+                extendedAgentCard = true
             ),
             securitySchemes = mapOf(
                 "google" to OpenIdConnectSecurityScheme(
                     openIdConnectUrl = "https://accounts.google.com/.well-known/openid-configuration"
                 )
             ),
-            security = listOf(
-                mapOf("google" to listOf("openid", "profile", "email"))
+            securityRequirements = listOf(
+                SecurityRequirement(
+                    schemes = mapOf("google" to StringList(listOf("openid", "profile", "email")))
+                )
             ),
             defaultInputModes = listOf("application/json", "text/plain"),
             defaultOutputModes = listOf("application/json", "image/png"),
@@ -145,7 +156,6 @@ class AgentCardSerializationTest {
                     )
                 )
             ),
-            supportsAuthenticatedExtendedCard = true,
             signatures = listOf(
                 AgentCardSignature(
                     `protected` = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpPU0UiLCJraWQiOiJrZXktMSIsImprdSI6Imh0dHBzOi8vZXhhbXBsZS5jb20vYWdlbnQvandrcy5qc29uIn0",
@@ -157,52 +167,26 @@ class AgentCardSerializationTest {
         //language=JSON
         val expectedJson = """
         {
-            "protocolVersion": "0.3.0",
             "name": "GeoSpatial Route Planner Agent",
             "description": "Provides advanced route planning, traffic analysis, and custom map generation services. This agent can calculate optimal routes, estimate travel times considering real-time traffic, and create personalized maps with points of interest.",
-            "url": "https://georoute-agent.example.com/a2a/v1",
-            "preferredTransport": "JSONRPC",
-            "additionalInterfaces": [
+            "supportedInterfaces": [
                 {
                     "url": "https://georoute-agent.example.com/a2a/v1",
-                    "transport": "JSONRPC"
+                    "protocolBinding": "JSONRPC",
+                    "protocolVersion": "1.0"
                 },
                 {
                     "url": "https://georoute-agent.example.com/a2a/grpc",
-                    "transport": "GRPC"
+                    "protocolBinding": "GRPC",
+                    "protocolVersion": "1.0"
                 },
                 {
                     "url": "https://georoute-agent.example.com/a2a/json",
-                    "transport": "HTTP+JSON/REST"
+                    "protocolBinding": "HTTP+JSON",
+                    "protocolVersion": "1.0"
                 }
             ],
-            "iconUrl": "https://georoute-agent.example.com/icon.png",
-            "provider": {
-                "organization": "Example Geo Services Inc.",
-                "url": "https://www.examplegeoservices.com"
-            },
             "version": "1.2.0",
-            "documentationUrl": "https://docs.examplegeoservices.com/georoute-agent/api",
-            "capabilities": {
-                "streaming": true,
-                "pushNotifications": true,
-                "stateTransitionHistory": false
-            },
-            "securitySchemes": {
-                "google": {
-                    "openIdConnectUrl": "https://accounts.google.com/.well-known/openid-configuration",
-                    "type": "openIdConnect"
-                }
-            },
-            "security": [
-                {
-                    "google": [
-                        "openid",
-                        "profile",
-                        "email"
-                    ]
-                }
-            ],
             "defaultInputModes": [
                 "application/json",
                 "text/plain"
@@ -262,7 +246,37 @@ class AgentCardSerializationTest {
                     ]
                 }
             ],
-            "supportsAuthenticatedExtendedCard": true,
+            "iconUrl": "https://georoute-agent.example.com/icon.png",
+            "provider": {
+                "organization": "Example Geo Services Inc.",
+                "url": "https://www.examplegeoservices.com"
+            },
+            "documentationUrl": "https://docs.examplegeoservices.com/georoute-agent/api",
+            "capabilities": {
+                "streaming": true,
+                "pushNotifications": true,
+                "extendedAgentCard": true
+            },
+            "securitySchemes": {
+                "google": {
+                    "openIdConnectSecurityScheme": {
+                        "openIdConnectUrl": "https://accounts.google.com/.well-known/openid-configuration"
+                    }
+                }
+            },
+            "securityRequirements": [
+                {
+                    "schemes": {
+                        "google": {
+                            "list": [
+                                "openid",
+                                "profile",
+                                "email"
+                            ]
+                        }
+                    }
+                }
+            ],
             "signatures": [
                 {
                     "protected": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpPU0UiLCJraWQiOiJrZXktMSIsImprdSI6Imh0dHBzOi8vZXhhbXBsZS5jb20vYWdlbnQvandrcy5qc29uIn0",
@@ -273,25 +287,67 @@ class AgentCardSerializationTest {
         """.trimIndent()
 
         val actualJson = TestJson.encodeToString(agentCard)
-
         assertEquals(expectedJson, actualJson)
+
+        val deserializedCard = TestJson.decodeFromString<AgentCard>(actualJson)
+        assertEquals(agentCard, deserializedCard)
+    }
+
+    @Test
+    fun testAgentCardWithOmittedEmptyFields() {
+        // ProtoJSON omits empty lists and unset messages, so these keys may be missing on the wire.
+        val withoutKeys =
+            """{"name":"Test Agent","description":"A test agent","version":"1.0.0"}"""
+        val expectedCard = AgentCard(
+            name = "Test Agent",
+            description = "A test agent",
+            supportedInterfaces = emptyList(),
+            version = "1.0.0",
+            defaultInputModes = emptyList(),
+            defaultOutputModes = emptyList(),
+            skills = emptyList(),
+            capabilities = AgentCapabilities()
+        )
+        assertEquals(expectedCard, A2AJson.decodeFromString<AgentCard>(withoutKeys))
+
+        assertEquals(
+            """{"name":"Test Agent","description":"A test agent","supportedInterfaces":[],"version":"1.0.0",""" +
+                """"defaultInputModes":[],"defaultOutputModes":[],"skills":[],"capabilities":{}}""",
+            A2AJson.encodeToString(expectedCard)
+        )
+    }
+
+    @Test
+    fun testAgentSkillWithOmittedTags() {
+        val withoutTags = """{"id":"test-skill","name":"Test Skill","description":"A test skill"}"""
+        val expectedSkill = AgentSkill(
+            id = "test-skill",
+            name = "Test Skill",
+            description = "A test skill",
+            tags = emptyList()
+        )
+        assertEquals(expectedSkill, A2AJson.decodeFromString<AgentSkill>(withoutTags))
+
+        assertEquals(
+            """{"id":"test-skill","name":"Test Skill","description":"A test skill","tags":[]}""",
+            A2AJson.encodeToString(expectedSkill)
+        )
     }
 
     @Test
     fun testTransportProtocolSerialization() {
         val jsonRpc = TransportProtocol.JSONRPC
-        val httpJson = TransportProtocol.HTTP_JSON_REST
+        val httpJson = TransportProtocol.HTTP_JSON
         val grpc = TransportProtocol.GRPC
         val custom = TransportProtocol("CUSTOM")
 
         assertEquals("\"JSONRPC\"", TestJson.encodeToString(jsonRpc))
-        assertEquals("\"HTTP+JSON/REST\"", TestJson.encodeToString(httpJson))
+        assertEquals("\"HTTP+JSON\"", TestJson.encodeToString(httpJson))
         assertEquals("\"GRPC\"", TestJson.encodeToString(grpc))
         assertEquals("\"CUSTOM\"", TestJson.encodeToString(custom))
 
-        // Test deserialization
         assertEquals(jsonRpc, TestJson.decodeFromString("\"JSONRPC\""))
-        assertEquals(httpJson, TestJson.decodeFromString("\"HTTP+JSON/REST\""))
+        assertEquals(httpJson, TestJson.decodeFromString("\"HTTP+JSON\""))
         assertEquals(grpc, TestJson.decodeFromString("\"GRPC\""))
         assertEquals(custom, TestJson.decodeFromString("\"CUSTOM\""))
     }
@@ -300,17 +356,18 @@ class AgentCardSerializationTest {
     fun testSecuritySchemeSerialization() {
         // API Key Security Scheme
         val apiKeyScheme = APIKeySecurityScheme(
-            `in` = In.Header,
+            location = In.Header,
             name = "Authorization",
             description = "Bearer token"
         )
         //language=JSON
         val apiKeyJson = """
             {
-                "in": "header",
-                "name": "Authorization",
-                "description": "Bearer token",
-                "type": "apiKey"
+                "apiKeySecurityScheme": {
+                    "location": "header",
+                    "name": "Authorization",
+                    "description": "Bearer token"
+                }
             }
         """.trimIndent()
         assertEquals(apiKeyJson, TestJson.encodeToString<SecurityScheme>(apiKeyScheme))
@@ -324,40 +381,40 @@ class AgentCardSerializationTest {
         //language=JSON
         val httpJson = """
             {
-                "scheme": "Bearer",
-                "bearerFormat": "JWT",
-                "description": "JWT Bearer token",
-                "type": "http"
+                "httpAuthSecurityScheme": {
+                    "scheme": "Bearer",
+                    "bearerFormat": "JWT",
+                    "description": "JWT Bearer token"
+                }
             }
         """.trimIndent()
         assertEquals(httpJson, TestJson.encodeToString<SecurityScheme>(httpScheme))
 
         // OAuth2 Security Scheme
         val oauth2Scheme = OAuth2SecurityScheme(
-            flows = OAuthFlows(
-                authorizationCode = AuthorizationCodeOAuthFlow(
-                    authorizationUrl = "https://auth.example.com/oauth/authorize",
-                    tokenUrl = "https://auth.example.com/oauth/token",
-                    scopes = mapOf("read" to "Read access", "write" to "Write access")
-                )
+            flows = AuthorizationCodeOAuthFlow(
+                authorizationUrl = "https://auth.example.com/oauth/authorize",
+                tokenUrl = "https://auth.example.com/oauth/token",
+                scopes = mapOf("read" to "Read access", "write" to "Write access")
             ),
             description = "OAuth2 with authorization code flow"
         )
         //language=JSON
         val expectedOAuth2Json = """
             {
-                "flows": {
-                    "authorizationCode": {
-                        "authorizationUrl": "https://auth.example.com/oauth/authorize",
-                        "tokenUrl": "https://auth.example.com/oauth/token",
-                        "scopes": {
-                            "read": "Read access",
-                            "write": "Write access"
+                "oauth2SecurityScheme": {
+                    "flows": {
+                        "authorizationCode": {
+                            "authorizationUrl": "https://auth.example.com/oauth/authorize",
+                            "tokenUrl": "https://auth.example.com/oauth/token",
+                            "scopes": {
+                                "read": "Read access",
+                                "write": "Write access"
+                            }
                         }
-                    }
-                },
-                "description": "OAuth2 with authorization code flow",
-                "type": "oauth2"
+                    },
+                    "description": "OAuth2 with authorization code flow"
+                }
             }
         """.trimIndent()
 
@@ -371,26 +428,27 @@ class AgentCardSerializationTest {
         //language=JSON
         val oidcJson = """
             {
-                "openIdConnectUrl": "https://auth.example.com/.well-known/openid_configuration",
-                "type": "openIdConnect"
+                "openIdConnectSecurityScheme": {
+                    "openIdConnectUrl": "https://auth.example.com/.well-known/openid_configuration"
+                }
             }
         """.trimIndent()
         assertEquals(oidcJson, TestJson.encodeToString<SecurityScheme>(oidcScheme))
 
         // Mutual TLS Security Scheme
-        val mtlsScheme = MutualTLSSecurityScheme(
+        val mtlsScheme = MutualTlsSecurityScheme(
             description = "Client certificate authentication"
         )
         //language=JSON
         val mtlsJson = """
             {
-                "description": "Client certificate authentication",
-                "type": "mutualTLS"
+                "mtlsSecurityScheme": {
+                    "description": "Client certificate authentication"
+                }
             }
         """.trimIndent()
         assertEquals(mtlsJson, TestJson.encodeToString<SecurityScheme>(mtlsScheme))
 
-        // Test deserialization
         assertEquals(apiKeyScheme, TestJson.decodeFromString<SecurityScheme>(apiKeyJson))
         assertEquals(httpScheme, TestJson.decodeFromString<SecurityScheme>(httpJson))
         assertEquals(oauth2Scheme, TestJson.decodeFromString<SecurityScheme>(expectedOAuth2Json))
@@ -398,32 +456,59 @@ class AgentCardSerializationTest {
         assertEquals(mtlsScheme, TestJson.decodeFromString<SecurityScheme>(mtlsJson))
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testOAuthFlowsSerialization() {
-        val flows = OAuthFlows(
-            authorizationCode = AuthorizationCodeOAuthFlow(
+        val flows: List<OAuthFlow> = listOf(
+            AuthorizationCodeOAuthFlow(
                 authorizationUrl = "https://auth.example.com/oauth/authorize",
                 tokenUrl = "https://auth.example.com/oauth/token",
                 scopes = mapOf("read" to "Read access"),
                 refreshUrl = "https://auth.example.com/oauth/refresh"
             ),
-            clientCredentials = ClientCredentialsOAuthFlow(
+            ClientCredentialsOAuthFlow(
                 tokenUrl = "https://auth.example.com/oauth/token",
                 scopes = mapOf("admin" to "Admin access")
             ),
-            implicit = ImplicitOAuthFlow(
+            ImplicitOAuthFlow(
                 authorizationUrl = "https://auth.example.com/oauth/authorize",
                 scopes = mapOf("read" to "Read access")
             ),
-            password = PasswordOAuthFlow(
+            PasswordOAuthFlow(
                 tokenUrl = "https://auth.example.com/oauth/token",
                 scopes = mapOf("user" to "User access")
             )
         )
 
-        val json = TestJson.encodeToString(flows)
-        val deserialized = TestJson.decodeFromString<OAuthFlows>(json)
-        assertEquals(flows, deserialized)
+        flows.forEach { flow ->
+            val json = TestJson.encodeToString<OAuthFlow>(flow)
+            val deserialized = TestJson.decodeFromString<OAuthFlow>(json)
+            assertEquals(flow, deserialized)
+        }
+    }
+
+    @Test
+    fun testOAuthFlowsWithoutScopes() {
+        // ProtoJSON omits an empty map, so a flow without scopes arrives without the key.
+        val flows: Map<OAuthFlow, String> = mapOf(
+            AuthorizationCodeOAuthFlow(
+                authorizationUrl = "https://auth.example.com/authorize",
+                tokenUrl = "https://auth.example.com/token"
+            ) to """{"authorizationCode":{"authorizationUrl":"https://auth.example.com/authorize","tokenUrl":"https://auth.example.com/token","scopes":{}}}""",
+            ClientCredentialsOAuthFlow(
+                tokenUrl = "https://auth.example.com/token"
+            ) to """{"clientCredentials":{"tokenUrl":"https://auth.example.com/token","scopes":{}}}""",
+            DeviceCodeOAuthFlow(
+                deviceAuthorizationUrl = "https://auth.example.com/device",
+                tokenUrl = "https://auth.example.com/token"
+            ) to """{"deviceCode":{"deviceAuthorizationUrl":"https://auth.example.com/device","tokenUrl":"https://auth.example.com/token","scopes":{}}}"""
+        )
+
+        flows.forEach { (flow, expectedJson) ->
+            val withoutScopes = expectedJson.replace(""","scopes":{}""", "")
+            assertEquals(flow, Json.decodeFromString<OAuthFlow>(withoutScopes))
+            assertEquals(expectedJson, Json.encodeToString<OAuthFlow>(flow))
+        }
     }
 
     @Test
@@ -440,7 +525,7 @@ class AgentCardSerializationTest {
         val fullCapabilities = AgentCapabilities(
             streaming = true,
             pushNotifications = true,
-            stateTransitionHistory = true,
+            extendedAgentCard = true,
             extensions = listOf(
                 AgentExtension(
                     uri = "https://example.com/ext/v1",
@@ -454,21 +539,20 @@ class AgentCardSerializationTest {
             {
                 "streaming": true,
                 "pushNotifications": true,
-                "stateTransitionHistory": true,
                 "extensions": [
                     {
                         "uri": "https://example.com/ext/v1",
                         "description": "Test extension",
                         "required": true
                     }
-                ]
+                ],
+                "extendedAgentCard": true
             }
         """.trimIndent()
 
         val fullJson = TestJson.encodeToString(fullCapabilities)
         assertEquals(expectedFullJson, fullJson)
 
-        // Test deserialization
         assertEquals(fullCapabilities, TestJson.decodeFromString<AgentCapabilities>(expectedFullJson))
     }
 
@@ -482,9 +566,9 @@ class AgentCardSerializationTest {
             examples = listOf("How to test?", "Show me a demo"),
             inputModes = listOf("text/plain", "application/json"),
             outputModes = listOf("text/plain"),
-            security = listOf(
-                mapOf("oauth" to listOf("read", "write")),
-                mapOf("api-key" to emptyList())
+            securityRequirements = listOf(
+                SecurityRequirement(mapOf("oauth" to StringList(listOf("read", "write")))),
+                SecurityRequirement(mapOf("api-key" to StringList()))
             )
         )
 
@@ -509,15 +593,21 @@ class AgentCardSerializationTest {
                 "outputModes": [
                     "text/plain"
                 ],
-                "security": [
+                "securityRequirements": [
                     {
-                        "oauth": [
-                            "read",
-                            "write"
-                        ]
+                        "schemes": {
+                            "oauth": {
+                                "list": [
+                                    "read",
+                                    "write"
+                                ]
+                            }
+                        }
                     },
                     {
-                        "api-key": []
+                        "schemes": {
+                            "api-key": {}
+                        }
                     }
                 ]
             }
@@ -539,6 +629,27 @@ class AgentCardSerializationTest {
         assertEquals(In.Cookie, TestJson.decodeFromString("\"cookie\""))
         assertEquals(In.Header, TestJson.decodeFromString("\"header\""))
         assertEquals(In.Query, TestJson.decodeFromString("\"query\""))
+    }
+
+    @Test
+    fun testAgentExtensionWithoutUriDecodes() {
+        assertEquals(
+            AgentExtension(description = "No uri"),
+            TestJson.decodeFromString<AgentExtension>("""{"description": "No uri"}""")
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun testDeprecatedOAuthFlowsWithOmittedFieldsDecode() {
+        assertEquals(
+            ImplicitOAuthFlow(authorizationUrl = "https://auth.example.com/authorize"),
+            TestJson.decodeFromString<OAuthFlow>("""{"implicit": {"authorizationUrl": "https://auth.example.com/authorize"}}""")
+        )
+        assertEquals(
+            PasswordOAuthFlow(tokenUrl = "https://auth.example.com/token"),
+            TestJson.decodeFromString<OAuthFlow>("""{"password": {"tokenUrl": "https://auth.example.com/token"}}""")
+        )
     }
 
     @Test

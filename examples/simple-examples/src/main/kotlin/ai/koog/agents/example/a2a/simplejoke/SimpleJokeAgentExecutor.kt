@@ -1,10 +1,12 @@
 package ai.koog.agents.example.a2a.simplejoke
 
 import ai.koog.a2a.exceptions.A2AUnsupportedOperationException
-import ai.koog.a2a.model.MessageSendParams
+import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.server.agent.AgentExecutor
-import ai.koog.a2a.server.session.RequestContext
-import ai.koog.a2a.server.session.SessionEventProcessor
+import ai.koog.a2a.server.messages.ContextMessageStorage
+import ai.koog.a2a.server.messages.InMemoryMessageStorage
+import ai.koog.a2a.server.turn.RequestContext
+import ai.koog.a2a.server.turn.TurnEventProcessor
 import ai.koog.agents.a2a.core.MessageA2AMetadata
 import ai.koog.agents.a2a.core.toA2AMessage
 import ai.koog.agents.a2a.core.toKoogMessage
@@ -29,10 +31,13 @@ class SimpleJokeAgentExecutor : AgentExecutor {
         LLMProvider.Google to GoogleLLMClient(ApiKeyService.googleApiKey),
     )
 
+    // Keeps the conversation history of every context across turns
+    private val messageStorage = InMemoryMessageStorage()
+
     @OptIn(ExperimentalUuidApi::class)
     override suspend fun execute(
-        context: RequestContext<MessageSendParams>,
-        eventProcessor: SessionEventProcessor
+        context: RequestContext<SendMessageRequest>,
+        eventProcessor: TurnEventProcessor
     ) {
         val userMessage = context.params.message
 
@@ -40,11 +45,14 @@ class SimpleJokeAgentExecutor : AgentExecutor {
             throw A2AUnsupportedOperationException("This agent doesn't support tasks")
         }
 
+        // Bind the storage to the context of the current turn
+        val contextMessages = ContextMessageStorage(context.contextId, context.callContext, messageStorage)
+
         // Save incoming message to the current context
-        context.messageStorage.save(userMessage)
+        contextMessages.save(userMessage)
 
         // Load all messages from the current context
-        val contextMessages = context.messageStorage.getAll().map { it.toKoogMessage() }
+        val history = contextMessages.getAll().map { it.toKoogMessage() }
 
         val prompt = prompt("joke-generation") {
             system {
@@ -52,7 +60,7 @@ class SimpleJokeAgentExecutor : AgentExecutor {
             }
 
             // Append current message context
-            messages(contextMessages)
+            messages(history)
         }
 
         // Get a response from the LLM
@@ -65,7 +73,7 @@ class SimpleJokeAgentExecutor : AgentExecutor {
             )
 
         // Save the response to the current context
-        context.messageStorage.save(responseMessage)
+        contextMessages.save(responseMessage)
 
         // Reply with message
         eventProcessor.sendMessage(responseMessage)

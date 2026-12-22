@@ -5,11 +5,12 @@ package ai.koog.agents.example.a2a.simplejoke
 import ai.koog.a2a.client.A2AClient
 import ai.koog.a2a.client.UrlAgentCardResolver
 import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.MessageSendParams
+import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.Role
 import ai.koog.a2a.model.TextPart
-import ai.koog.a2a.transport.Request
-import ai.koog.a2a.transport.client.jsonrpc.http.HttpJSONRPCClientTransport
+import ai.koog.a2a.model.TransportProtocol
+import ai.koog.a2a.transport.client.jsonrpc.http.HttpJsonRpcClientTransport
+import ai.koog.a2a.validation.hasMajorVersion
 import ai.koog.agents.a2a.core.toKoogMessage
 import ai.koog.prompt.message.MessagePart
 import kotlin.uuid.ExperimentalUuidApi
@@ -26,26 +27,23 @@ suspend fun main() {
     println()
     println("${YELLOW}Starting Joke Generator A2A Client$RESET\n")
 
-    // Set up the HTTP JSON-RPC transport
-    val transport = HttpJSONRPCClientTransport(
-        url = "http://localhost:9998$JOKE_GENERATOR_AGENT_PATH"
-    )
-
-    // Set up the agent card resolver
-    val agentCardResolver = UrlAgentCardResolver(
+    // Fetch the agent card
+    val agentCard = UrlAgentCardResolver(
         baseUrl = "http://localhost:9998",
         path = JOKE_GENERATOR_AGENT_CARD_PATH
-    )
+    ).use { it.resolve() }
+
+    // Pick the first JSON-RPC interface with protocol version 1.x: the card may also list other versions
+    val agentInterface = agentCard.supportedInterfaces.first {
+        it.protocolBinding == TransportProtocol.JSONRPC && hasMajorVersion(it.protocolVersion, major = 1)
+    }
+
+    // Set up the HTTP JSON-RPC transport for the selected interface
+    val transport = HttpJsonRpcClientTransport(agentInterface)
 
     // Create the A2A client
-    val client = A2AClient(
-        transport = transport,
-        agentCardResolver = agentCardResolver
-    )
+    val client = A2AClient(card = agentCard, transport = transport)
 
-    // Connect and fetch agent card
-    client.connect()
-    val agentCard = client.cachedAgentCard()
     println("${YELLOW}Connected to agent:$RESET\n${agentCard.name} (${agentCard.description})\n")
 
     // Read context ID
@@ -65,16 +63,14 @@ suspend fun main() {
 
         val message = Message(
             messageId = Uuid.random().toString(),
-            role = Role.User,
+            role = Role.ROLE_USER,
             parts = listOf(TextPart(request)),
             contextId = contextId
         )
 
-        val response = client.sendMessage(
-            Request(MessageSendParams(message = message))
-        )
+        val response = client.sendMessage(SendMessageRequest(message = message))
 
-        val reply = (response.data as Message).toKoogMessage().parts
+        val reply = (response as Message).toKoogMessage().parts
             .filterIsInstance<MessagePart.Text>()
             .joinToString("\n") { it.text }
         println("${BRIGHT_MAGENTA}Agent response:${RESET}\n$reply\n")
@@ -82,6 +78,6 @@ suspend fun main() {
 
     println("${RED}Conversation complete!$RESET")
 
-    // Clean up
-    transport.close()
+    // Clean up: the client owns the transport and closes it
+    client.close()
 }

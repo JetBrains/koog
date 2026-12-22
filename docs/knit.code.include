@@ -1,4 +1,9 @@
 // This file was automatically generated from ${file.name} by Knit tool. Do not edit.
-<#if !knit.name?contains("Java")>
+<#if knit.name?contains("Legacy")>
+// The 0.3 SDK is deprecated, and its snippets are compiled with the deprecation warnings suppressed.
+@file:Suppress("DEPRECATION")
+
+</#if>
+<#if !knit.name?contains("Java") && !knit.name?contains("OwnPackage")>
 package ${knit.package}.${knit.name}
 </#if>
