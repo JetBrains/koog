@@ -26,7 +26,10 @@ import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.transport.ClientCallContext
 import ai.koog.a2a.transport.ClientTransport
 import ai.koog.agents.core.agent.AIAgent
+import ai.koog.agents.core.agent.context.AIAgentContext
 import ai.koog.agents.core.agent.functionalStrategy
+import ai.koog.agents.core.dsl.builder.node
+import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.testing.tools.getMockExecutor
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
@@ -107,17 +110,21 @@ class A2AAgentClientTest {
         private fun unexpected(): Nothing = throw UnsupportedOperationException("Not expected to be called")
     }
 
-    private fun askAgent(agentId: String, clients: Map<String, A2AClient>): AIAgent<String, String> {
-        val strategy = functionalStrategy<String, String>("ask-a2a-agent") { question ->
-            withA2AAgentClient {
-                val request = SendMessageRequest(
-                    message = Message(messageId = "question-1", role = Role.ROLE_USER, parts = listOf(TextPart(question)))
-                )
-                val reply = a2aClientOrThrow(agentId).sendMessage(request)
-                assertIs<Message>(reply)
-                reply.parts.filterIsInstance<TextPart>().joinToString("\n") { it.text }
-            }
+    /**
+     * Sends [question] to the agent registered as [agentId] and returns the text of its reply.
+     */
+    private suspend fun AIAgentContext.ask(agentId: String, question: String): String =
+        withA2AAgentClient {
+            val request = SendMessageRequest(
+                message = Message(messageId = "question-1", role = Role.ROLE_USER, parts = listOf(TextPart(question)))
+            )
+            val reply = a2aClientOrThrow(agentId).sendMessage(request)
+            assertIs<Message>(reply)
+            reply.parts.filterIsInstance<TextPart>().joinToString("\n") { it.text }
         }
+
+    private fun askAgent(agentId: String, clients: Map<String, A2AClient>): AIAgent<String, String> {
+        val strategy = functionalStrategy<String, String>("ask-a2a-agent") { question -> ask(agentId, question) }
 
         return AIAgent(
             promptExecutor = getMockExecutor {},
@@ -155,5 +162,37 @@ class A2AAgentClientTest {
         assertFailsWith<NoSuchElementException> {
             agent.run("What is the weather?")
         }
+    }
+
+    @Test
+    fun testGraphStrategyNodeSendsMessageThroughRegisteredClient() = runTest {
+        val transport = ReplyingTransport("Sunny")
+        val graphStrategy = strategy<String, String>("ask-a2a-agent-graph") {
+            val askWeatherAgent by node<String, String> { question -> ask("weather", question) }
+
+            edge(nodeStart forwardTo askWeatherAgent)
+            edge(askWeatherAgent forwardTo nodeFinish)
+        }
+        val agent = AIAgent(
+            promptExecutor = getMockExecutor {},
+            llmModel = LLModel(LLMProvider.OpenAI, "test-model"),
+            strategy = graphStrategy,
+        ) {
+            install(A2AAgentClient) {
+                a2aClients = mapOf("weather" to A2AClient(agentCard, transport))
+            }
+        }
+
+        val answer = agent.run("What is the weather?")
+
+        assertEquals("Sunny", answer)
+        assertEquals(
+            listOf(
+                SendMessageRequest(
+                    Message(messageId = "question-1", role = Role.ROLE_USER, parts = listOf(TextPart("What is the weather?")))
+                )
+            ),
+            transport.requests,
+        )
     }
 }

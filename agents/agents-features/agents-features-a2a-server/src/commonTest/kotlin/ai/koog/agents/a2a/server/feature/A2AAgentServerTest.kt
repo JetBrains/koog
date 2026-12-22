@@ -20,6 +20,8 @@ import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.agents.core.agent.AIAgent
 import ai.koog.agents.core.agent.context.AIAgentFunctionalContext
 import ai.koog.agents.core.agent.functionalStrategy
+import ai.koog.agents.core.dsl.builder.node
+import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.testing.tools.getMockExecutor
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
@@ -109,6 +111,49 @@ class A2AAgentServerTest {
                 )
             }
             ""
+        }
+        val server = A2AServer(executor, agentCard, coroutineScope = backgroundScope)
+
+        val response = server.onSendMessage(request, ServerCallContext())
+
+        assertIs<Task>(response)
+        assertEquals(TaskState.TASK_STATE_COMPLETED, response.status.state)
+        assertEquals(listOf(TextPart("Hi there")), response.status.message?.parts)
+    }
+
+    @Test
+    fun testGraphStrategyNodeSendsEventsThroughEventProcessorOfTheTurn() = runTest {
+        val graphStrategy = strategy<String, String>("a2a-server-graph-test") {
+            val completeTask by node<String, String> { answer ->
+                withA2AAgentServer {
+                    eventProcessor.sendTask(
+                        TaskState.TASK_STATE_COMPLETED,
+                        eventProcessor.agentMessage(listOf(TextPart(answer))),
+                    )
+                }
+                answer
+            }
+
+            edge(nodeStart forwardTo completeTask)
+            edge(completeTask forwardTo nodeFinish)
+        }
+        val executor = object : AgentExecutor {
+            override suspend fun execute(
+                context: RequestContext<SendMessageRequest>,
+                eventProcessor: TurnEventProcessor
+            ) {
+                val agent = AIAgent(
+                    promptExecutor = getMockExecutor {},
+                    llmModel = LLModel(LLMProvider.OpenAI, "test-model"),
+                    strategy = graphStrategy,
+                ) {
+                    install(A2AAgentServer) {
+                        this.context = context
+                        this.eventProcessor = eventProcessor
+                    }
+                }
+                agent.run("Hi there")
+            }
         }
         val server = A2AServer(executor, agentCard, coroutineScope = backgroundScope)
 
