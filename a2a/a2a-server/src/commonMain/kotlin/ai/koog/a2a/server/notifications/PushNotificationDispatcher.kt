@@ -24,11 +24,14 @@ import kotlinx.coroutines.withContext
 /**
  * Sends a push notification for every persisted task event to every push notification config of its task.
  *
- * Each task with pending events has a router, which reads the task's configs for each event in enqueue order and
- * appends the event to every config's queue; each config with pending events has a worker that sends them in order, so
- * a slow webhook delays neither the other configs of its task nor other tasks. Configs are read when the router reaches
- * an event: a config missing then drops its pending events (one deleted after the task's last event still gets them),
- * and a new one may get events persisted before it was created.
+ * Each task with pending events has a router, which takes all of them at once, reads the task's configs once for that
+ * batch, and appends its events in enqueue order to every config's queue; each config with pending events has a worker
+ * that sends them in order, so a slow webhook delays neither the other configs of its task nor other tasks. Configs are
+ * read when the router reaches a batch: a config missing then drops its pending events (one deleted after the task's
+ * last event still gets them), and a new one may get events persisted before it was created.
+ *
+ * In [PushDeliveryConfig.Resync] mode the router's queue is bounded too, so it stays small while the config storage is
+ * slow or stalled: on overflow, its events are replaced by a marker that resyncs every config of the task.
  */
 internal class PushNotificationDispatcher(
     private val scope: CoroutineScope,
@@ -42,9 +45,20 @@ internal class PushNotificationDispatcher(
     }
 
     /**
+     * An entry of a task's router queue.
+     */
+    private sealed interface Routed
+
+    /**
      * A persisted event with the call context of the turn that published it.
      */
-    private class Persisted(val event: TaskEvent, val callContext: ServerCallContext)
+    private class Persisted(val event: TaskEvent, val callContext: ServerCallContext) : Routed
+
+    /**
+     * Replaces the events dropped when the router queue overflowed: resyncs every config of the task with the current
+     * task, read with [callContext], the call context of the last dropped event.
+     */
+    private class ResyncAll(val callContext: ServerCallContext) : Routed
 
     /**
      * The pending events of one config of a task.
@@ -53,14 +67,18 @@ internal class PushNotificationDispatcher(
         val events = ArrayDeque<TaskEvent>()
 
         /**
-         * Set when the queue has overflowed: the call context to read the current task with, which is sent before
-         * [events].
+         * Set on a resync: the call context to read the current task with, which is sent before [events].
          */
         var resyncContext: ServerCallContext? = null
 
         fun clear() {
             events.clear()
             resyncContext = null
+        }
+
+        fun resync(callContext: ServerCallContext) {
+            events.clear()
+            resyncContext = callContext
         }
     }
 
@@ -81,7 +99,7 @@ internal class PushNotificationDispatcher(
     /**
      * Events waiting for their router, by task id. A key exists if and only if the router of that task runs.
      */
-    private val taskQueues = mutableMapOf<String, ArrayDeque<Persisted>>()
+    private val taskQueues = mutableMapOf<String, ArrayDeque<Routed>>()
 
     /**
      * Queues by task id and config id. A config's entry exists if and only if its worker runs, and a task's entry
@@ -95,8 +113,13 @@ internal class PushNotificationDispatcher(
     private val workers = MutableStateFlow(0)
 
     /**
+     * The capacity of [PushDeliveryConfig.Resync], or `null` for [PushDeliveryConfig.Unbounded].
+     */
+    private val capacity: Int? = (delivery as? PushDeliveryConfig.Resync)?.capacity
+
+    /**
      * Queues [event] of [taskId], starting a router if the task has none. Waits only for the leaf lock and isn't
-     * cancellable, so a persisted event is never lost here.
+     * cancellable, so a persisted event is never lost here; only an overflow in Resync mode replaces it.
      */
     suspend fun enqueue(taskId: String, event: TaskEvent, callContext: ServerCallContext): Unit =
         withContext(NonCancellable) {
@@ -105,12 +128,24 @@ internal class PushNotificationDispatcher(
                 val queue = taskQueues[taskId]
 
                 if (queue == null) {
-                    ArrayDeque(listOf(persisted)).also {
+                    ArrayDeque<Routed>(listOf(persisted)).also {
                         taskQueues[taskId] = it
                         workers.value += 1
                     }
                 } else {
-                    queue.addLast(persisted)
+                    // A resync marker, if any, is the first entry: it is never added behind an event.
+                    val events = if (queue.firstOrNull() is ResyncAll) queue.size - 1 else queue.size
+                    if (capacity != null && events >= capacity) {
+                        logger.warn {
+                            "Push notification router queue for taskId='$taskId' is full; " +
+                                "dropping its events and sending the current task to every config instead"
+                        }
+                        // The same deque, not a new one: the router holds it.
+                        queue.clear()
+                        queue.addLast(ResyncAll(callContext))
+                    } else {
+                        queue.addLast(persisted)
+                    }
                     null
                 }
             }
@@ -131,7 +166,7 @@ internal class PushNotificationDispatcher(
         scope.launch(start = CoroutineStart.ATOMIC) { block() }
     }
 
-    private suspend fun route(taskId: String, queue: ArrayDeque<Persisted>) {
+    private suspend fun route(taskId: String, queue: ArrayDeque<Routed>) {
         try {
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -140,11 +175,13 @@ internal class PushNotificationDispatcher(
                  * The emptiness check and the removal of the key are atomic, so a concurrent enqueue either lands in
                  * this queue or starts a new router.
                  */
-                val persisted = lock.withLock {
-                    queue.removeFirstOrNull() ?: run {
+                val batch = lock.withLock {
+                    if (queue.isEmpty()) {
                         taskQueues -= taskId
                         workers.value -= 1
                         null
+                    } else {
+                        queue.toList().also { queue.clear() }
                     }
                 } ?: return
 
@@ -152,11 +189,14 @@ internal class PushNotificationDispatcher(
                     configStorage.getAll(taskId)
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
-                    logger.warn(e) { "Failed to load push notification configs for taskId='$taskId'" }
+                    logger.warn(e) {
+                        "Failed to load push notification configs for taskId='$taskId'; " +
+                            "dropping ${batch.size} pending notifications"
+                    }
                     continue
                 }
 
-                lock.withLock { append(taskId, persisted, configs) }
+                lock.withLock { append(taskId, batch, configs) }
                     .forEach { (configId, newQueue) -> start { deliver(taskId, configId, newQueue) } }
             }
         } finally {
@@ -173,12 +213,12 @@ internal class PushNotificationDispatcher(
     }
 
     /**
-     * Appends [persisted] to the queue of every config in [configs], and drops the pending events of the task's other
-     * configs. Returns the queues created, whose workers must be started. Called under [lock].
+     * Appends [batch] in order to the queue of every config in [configs], and drops the pending events of the task's
+     * other configs. Returns the queues created, whose workers must be started. Called under [lock].
      */
     private fun append(
         taskId: String,
-        persisted: Persisted,
+        batch: List<Routed>,
         configs: List<TaskPushNotificationConfig>,
     ): List<Pair<String?, ConfigQueue>> {
         val configIds = configs.mapTo(HashSet()) { it.id }
@@ -193,16 +233,20 @@ internal class PushNotificationDispatcher(
             }
             queue.config = config
 
-            val capacity = (delivery as? PushDeliveryConfig.Resync)?.capacity
-            if (capacity != null && queue.events.size >= capacity) {
-                logger.warn {
-                    "Push notification queue for taskId='$taskId' configId='${config.id}' is full; " +
-                        "dropping its events and sending the current task instead"
+            batch.forEach { routed ->
+                when (routed) {
+                    is ResyncAll -> queue.resync(routed.callContext)
+
+                    is Persisted -> if (capacity != null && queue.events.size >= capacity) {
+                        logger.warn {
+                            "Push notification queue for taskId='$taskId' configId='${config.id}' is full; " +
+                                "dropping its events and sending the current task instead"
+                        }
+                        queue.resync(routed.callContext)
+                    } else {
+                        queue.events.addLast(routed.event)
+                    }
                 }
-                queue.events.clear()
-                queue.resyncContext = persisted.callContext
-            } else {
-                queue.events.addLast(persisted.event)
             }
 
             if (existing == null) config.id to queue else null
@@ -251,7 +295,7 @@ internal class PushNotificationDispatcher(
     }
 
     /**
-     * Reads the task to resync a config whose queue overflowed, or returns `null` if that fails.
+     * Reads the task to resync a config after an overflow, or returns `null` if that fails.
      */
     private suspend fun currentTask(taskId: String, callContext: ServerCallContext): Task? {
         val task = try {
