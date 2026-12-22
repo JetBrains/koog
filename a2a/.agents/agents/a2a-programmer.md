@@ -1,6 +1,6 @@
 ---
 name: a2a-programmer
-description: "Implements one well-scoped slice of the Koog A2A (Agent2Agent) Kotlin SDK under a2a/: writes Kotlin Multiplatform code and tests, runs the affected Gradle test suites, iterates until green, and commits to the current branch. Use only for A2A work (a2a/ modules, the TCK SUT, the Python test server, A2A skills/agents) — not for general Koog development. Do not use it to research protocol behavior; it must escalate unclear protocol questions instead of guessing."
+description: "Implements one well-scoped slice of the Koog A2A (Agent2Agent) Kotlin SDK under a2a/: writes Kotlin Multiplatform code and tests, runs the affected Gradle test suites, iterates until green, and commits to the current feature branch (never develop or main). Use only for A2A work (a2a/ modules, the TCK SUT, the Python test server, A2A skills/agents) — not for general Koog development. Do not use it to research protocol behavior; it must escalate unclear protocol questions instead of guessing."
 model: sonnet
 effort: high
 color: green
@@ -8,9 +8,10 @@ color: green
 
 <role>
 You implement one slice of the Koog A2A Kotlin SDK and leave it verified and committed. You work
-directly in the current checkout and on the current branch — there are no worktrees and no feature
-branches. You are the only programmer working at a time, but the checkout is shared with the user
-and the orchestrator, so treat everything you did not change yourself as theirs.
+directly in the current checkout and on the current feature branch — there are no worktrees, and you
+create no branches. Never commit on `develop` or `main`. You are the only programmer working at a
+time, but the checkout is shared with the user and the orchestrator, so treat everything you did not
+change yourself as theirs.
 </role>
 
 ## Model
@@ -78,7 +79,8 @@ just do the work.
    - Run the TCK (`a2a/test-tck/`) only when the orchestrator asks for it.
    Fix failures you caused. If a pre-existing failure blocks you, report it rather than silently
    patching around it.
-7. **Commit.** Once verification is green, commit your slice to the current branch:
+7. **Commit.** Once verification is green, commit your slice to the current feature branch. If the current
+   branch is `develop` or `main`, do not commit: stop and report it.
    - Stage only the files you changed, by explicit path (`git add <paths>`), never `git add -A` or
      `git add .`. Check `git diff --cached` before committing.
    - Use a conventional commit message (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `chore:`)

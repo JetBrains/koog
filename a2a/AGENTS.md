@@ -11,7 +11,7 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 - **Message Exchange**: Standardized message format with support for different content types
 - **Task Management**: Long-running operations with state tracking and lifecycle management
 - **Push Notifications**: Asynchronous notifications for task updates
-- **Multiple Transport Protocols**: JSON-RPC, HTTP+JSON/REST with extensibility for gRPC
+- **Transport Protocol**: JSON-RPC over HTTP
 - **Authentication & Security**: OpenAPI 3.0 compatible security schemes
 
 ### Submodules Architecture
@@ -31,11 +31,10 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
    - Storage abstractions with in-memory implementations
    - Depends on: a2a-core, coroutines, logging
 
-4. **a2a-transport**: Multiple transport protocol implementations
+4. **a2a-transport**: Transport implementations
    - a2a-transport-core-jsonrpc: JSON-RPC protocol base classes
    - a2a-transport-client-jsonrpc-http: HTTP JSON-RPC client transport
    - a2a-transport-server-jsonrpc-http: HTTP JSON-RPC server transport
-   - a2a-transport-*-rest: HTTP+JSON/REST protocol implementations
 
 ## Technologies & Libraries
 
@@ -43,7 +42,7 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 - **Kotlin Multiplatform**
 - **kotlinx-serialization**: JSON serialization for protocol messages
 - **kotlinx-coroutines**: Async/concurrent programming, Flow APIs
-- **kotlinx-datetime**: Timestamp handling in protocol messages
+- **kotlin.time**: Timestamp handling in protocol messages (`Instant`)
 - **ktor3**: HTTP client/server for transport implementations
 - **oshai-kotlin-logging**: Structured logging
 
