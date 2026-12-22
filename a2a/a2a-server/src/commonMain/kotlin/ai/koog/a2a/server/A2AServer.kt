@@ -1012,7 +1012,8 @@ public open class A2AServer(
      *
      * - Every later request fails with [A2AInternalErrorException] "Server is shut down".
      * - Every open stream (SendStreamingMessage, SubscribeToTask) that hasn't delivered a terminal state of its task
-     *   yet ends with that error as its last event, and every waiting blocking SendMessage fails with it.
+     *   yet ends with that error as its last event, and every waiting blocking SendMessage fails with it. A blocking
+     *   SendMessage queued behind a running turn of its task fails once that turn has ended.
      * - The running agents are cancelled and their tasks keep their last persisted state.
      * - Pending push notifications are dropped.
      *

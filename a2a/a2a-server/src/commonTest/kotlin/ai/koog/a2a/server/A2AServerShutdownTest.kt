@@ -453,6 +453,29 @@ class A2AServerShutdownTest {
     }
 
     @Test
+    fun testFollowUpWaitingForTurnThatCompletesTaskGetsShutdownErrorWhileDraining() = runTest(timeout = TEST_TIMEOUT) {
+        taskStorage.update(task(TaskState.TASK_STATE_INPUT_REQUIRED), ctx)
+        val work = GatedAgent(finalState = TaskState.TASK_STATE_COMPLETED)
+        val hold = GatedAgent()
+        val server = createServer(mapOf("work" to work.script, "hold" to hold.script, "finish" to AgentScript { _, _ -> }))
+        holdDrain(server, hold)
+        server.onSendMessage(request("work", TASK_ID, returnImmediately = true), ctx)
+        work.started.await()
+
+        val followUp = async { runCatching { server.onSendMessage(request("finish", TASK_ID), ctx) } }
+        runCurrent()
+        val shutdown = async { server.shutdown(1.minutes) }
+        runCurrent()
+        work.release.complete(Unit)
+
+        // The shutdown error, not the error for a follow-up of a completed task.
+        assertEquals(shuttingDown, followUp.await().exceptionOrNull()?.let { it::class to it.message })
+
+        hold.release.complete(Unit)
+        shutdown.await()
+    }
+
+    @Test
     fun testTurnStillStartingIsWaitedFor() = runTest(timeout = TEST_TIMEOUT) {
         val saves = GatedSaveConfigStorage(pushConfigStorage)
         val server = createServer(

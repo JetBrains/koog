@@ -281,6 +281,9 @@ internal class TurnManager(
             var shutdownHandle: DisposableHandle? = null
 
             try {
+                // Not decisive (see below), but a waiter that proceeds after a shutdown gets the shutdown error.
+                lifecycleState.checkAccepting(message.taskId)
+
                 /*
                  * With the slot and the gate, nothing publishes to the task until this turn's agent does, so the task
                  * read here is the snapshot as of right before the turn's first event. The turn becomes visible only
