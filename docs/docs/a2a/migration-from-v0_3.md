@@ -36,7 +36,6 @@ modules.
 | `a2a-v0_3-core`                             | `a2a-core`                            |
 | `a2a-v0_3-client`                           | `a2a-client`                          |
 | `a2a-v0_3-server`                           | `a2a-server`                          |
-| `a2a-v0_3-test`                             | `a2a-test`                            |
 | `a2a-v0_3-transport-core-jsonrpc`           | `a2a-transport-core-jsonrpc`          |
 | `a2a-v0_3-transport-client-jsonrpc-http`    | `a2a-transport-client-jsonrpc-http`   |
 | `a2a-v0_3-transport-server-jsonrpc-http`    | `a2a-transport-server-jsonrpc-http`   |
@@ -219,7 +218,7 @@ The class names of the 0.3 API are in the `ai.koog.a2a.v0_3` packages.
 | `A2AClient` is not closeable                                                 | `A2AClient` is `AutoCloseable` and owns the transport: `close()` closes it.                                   |
 | `Role.User`, `Role.Agent`                                                    | `Role.ROLE_USER`, `Role.ROLE_AGENT`                                                                           |
 | `TaskState.Working`, `Completed`, `InputRequired`, ...                       | `TaskState.TASK_STATE_WORKING`, `TASK_STATE_COMPLETED`, `TASK_STATE_INPUT_REQUIRED`, ...                      |
-| `TaskEvent.final`, `event.kind`                                              | `event.status.state.terminal`. There is no `kind`: match the event by its type.                               |
+| `TaskStatusUpdateEvent.final`, `event.kind`                                  | `event.status.state.terminal`. There is no `kind`: match the event by its type.                               |
 | `FilePart(FileWithBytes)`, `FilePart(FileWithUri)`                           | `FileBytesPart`, `FileUrlPart`; `filename` and `mediaType` are on every part.                                 |
 | `blocking = true` in the configuration                                       | The default. Set `returnImmediately = true` for the old default behavior.                                     |
 
