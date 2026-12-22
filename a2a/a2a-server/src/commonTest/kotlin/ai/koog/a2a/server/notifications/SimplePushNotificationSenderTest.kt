@@ -8,13 +8,16 @@ import ai.koog.a2a.model.TaskState
 import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.model.TaskStatusUpdateEvent
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.RedirectResponseException
 import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
@@ -23,6 +26,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
 import io.ktor.utils.io.InternalAPI
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +172,47 @@ class SimplePushNotificationSenderTest {
                 assertFailsWith<HttpRequestTimeoutException> { sender.send(config, task) }
             }
         }
+    }
+
+    /**
+     * A client whose webhook URL redirects with a 307 to another URL.
+     */
+    private fun redirectingClient(recorder: Recorder, configure: HttpClientConfig<*>.() -> Unit = {}) = HttpClient(
+        MockEngine { request ->
+            recorder.requests += request
+            if (request.url.toString() == config.url) {
+                val location = headersOf(HttpHeaders.Location, "https://example.org/other")
+                respond("", HttpStatusCode.TemporaryRedirect, location)
+            } else {
+                respond("", HttpStatusCode.OK)
+            }
+        },
+        configure,
+    )
+
+    @Test
+    fun testRedirectIsNotFollowed() = runTest {
+        val recorder = Recorder()
+        val sender = SimplePushNotificationSender(redirectingClient(recorder))
+
+        val e = assertFailsWith<RedirectResponseException> { sender.send(config, task) }
+
+        assertEquals(HttpStatusCode.TemporaryRedirect, e.response.status)
+        assertEquals(listOf(config.url), recorder.requests.map { it.url.toString() })
+    }
+
+    @Test
+    fun testRedirectIsNotFollowedWhenSuppliedClientFollowsPostRedirects() = runTest {
+        val recorder = Recorder()
+        val baseHttpClient = redirectingClient(recorder) {
+            install(HttpRedirect) { checkHttpMethod = false }
+        }
+        val sender = SimplePushNotificationSender(baseHttpClient)
+
+        val e = assertFailsWith<RedirectResponseException> { sender.send(config, task) }
+
+        assertEquals(HttpStatusCode.TemporaryRedirect, e.response.status)
+        assertEquals(listOf(config.url), recorder.requests.map { it.url.toString() })
     }
 
     @OptIn(InternalAPI::class)

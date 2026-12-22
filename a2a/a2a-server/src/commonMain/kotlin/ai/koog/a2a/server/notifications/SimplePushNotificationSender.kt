@@ -8,6 +8,7 @@ import ai.koog.a2a.serialization.EventSerializer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.ResponseException
@@ -38,6 +39,7 @@ import kotlin.time.Duration.Companion.seconds
  * - If [TaskPushNotificationConfig.token] is non-empty, it is sent in the [A2AHeaders.X_A2A_NOTIFICATION_TOKEN] header.
  *   This is a convention of the Python A2A SDK, not a part of the specification.
  * - The request is bound by [timeout]. The specification recommends 10-30 seconds.
+ * - Redirects are never followed, even if [baseHttpClient] follows them, so a notification only reaches the config URL.
  * - A failure is thrown:
  *   - an HTTP status of 300 or above as a [ResponseException] (for example, a [ServerResponseException] for a 5xx
  *     status);
@@ -90,6 +92,17 @@ public class SimplePushNotificationSender(
             }
 
             expectSuccess = true
+
+            /*
+             * A redirect would send the notification to a URL the config validation never saw.
+             * followRedirects = false turns off the redirects of the JS fetch engine and the implicit HttpRedirect.
+             * Installing HttpRedirect again overrides the config of one the base client installed explicitly, which
+             * the derived client inherits: with checkHttpMethod, a POST is never redirected.
+             */
+            followRedirects = false
+            install(HttpRedirect) {
+                checkHttpMethod = true
+            }
         }
 
         baseHttpClient?.config(configure) ?: HttpClient(configure)
