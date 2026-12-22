@@ -12,6 +12,10 @@ import kotlin.jvm.JvmInline
  * The [AgentCard] is a self-describing manifest for an agent. It provides essential metadata including the agent's
  * identity, capabilities, skills, supported communication methods, and security requirements.
  *
+ * Some peers omit empty lists and unset objects on the wire, so [supportedInterfaces], [defaultInputModes],
+ * [defaultOutputModes], [skills] and [capabilities] decode to empty values when absent, although the spec requires them
+ * (and at least one element in each list). They are always emitted.
+ *
  * @property name A human-readable name for the agent. Examples: ["Recipe Agent"].
  * @property description A human-readable description of the agent, assisting users and other agents in understanding
  * its purpose.
@@ -46,15 +50,20 @@ import kotlin.jvm.JvmInline
 public data class AgentCard(
     public val name: String,
     public val description: String,
-    public val supportedInterfaces: List<AgentInterface>,
+    @EncodeDefault
+    public val supportedInterfaces: List<AgentInterface> = emptyList(),
     public val version: String,
-    public val defaultInputModes: List<String>,
-    public val defaultOutputModes: List<String>,
-    public val skills: List<AgentSkill>,
+    @EncodeDefault
+    public val defaultInputModes: List<String> = emptyList(),
+    @EncodeDefault
+    public val defaultOutputModes: List<String> = emptyList(),
+    @EncodeDefault
+    public val skills: List<AgentSkill> = emptyList(),
     public val iconUrl: String? = null,
     public val provider: AgentProvider? = null,
     public val documentationUrl: String? = null,
-    public val capabilities: AgentCapabilities,
+    @EncodeDefault
+    public val capabilities: AgentCapabilities = AgentCapabilities(),
     public val securitySchemes: SecuritySchemes? = null,
     public val securityRequirements: List<SecurityRequirement>? = null,
     public val signatures: List<AgentCardSignature>? = null
@@ -426,7 +435,8 @@ public data class MutualTlsSecurityScheme(
  * @property description A detailed description of the skill, intended to help clients or users understand its purpose
  * and functionality.
  * @property tags A set of keywords describing the skill's capabilities. Examples: ["cooking", "customer support",
- * "billing"].
+ * "billing"]. Decodes as empty when absent, as some peers omit empty lists; the spec requires at least one element.
+ * Always emitted.
  * @property examples Example prompts or scenarios that this skill can handle. Provides a hint to the client on how to
  * use the skill. Examples: ["I need a recipe for bread"].
  * @property inputModes The set of supported input MIME types for this skill, overriding the agent's defaults.
@@ -440,7 +450,8 @@ public data class AgentSkill(
     public val id: String,
     public val name: String,
     public val description: String,
-    public val tags: List<String>,
+    @EncodeDefault
+    public val tags: List<String> = emptyList(),
     public val examples: List<String>? = null,
     public val inputModes: List<String>? = null,
     public val outputModes: List<String>? = null,

@@ -294,6 +294,47 @@ class AgentCardSerializationTest {
     }
 
     @Test
+    fun testAgentCardWithOmittedEmptyFields() {
+        // ProtoJSON omits empty lists and unset messages, so these keys may be missing on the wire.
+        val withoutKeys =
+            """{"name":"Test Agent","description":"A test agent","version":"1.0.0"}"""
+        val expectedCard = AgentCard(
+            name = "Test Agent",
+            description = "A test agent",
+            supportedInterfaces = emptyList(),
+            version = "1.0.0",
+            defaultInputModes = emptyList(),
+            defaultOutputModes = emptyList(),
+            skills = emptyList(),
+            capabilities = AgentCapabilities()
+        )
+        assertEquals(expectedCard, A2AJson.decodeFromString<AgentCard>(withoutKeys))
+
+        assertEquals(
+            """{"name":"Test Agent","description":"A test agent","supportedInterfaces":[],"version":"1.0.0",""" +
+                """"defaultInputModes":[],"defaultOutputModes":[],"skills":[],"capabilities":{}}""",
+            A2AJson.encodeToString(expectedCard)
+        )
+    }
+
+    @Test
+    fun testAgentSkillWithOmittedTags() {
+        val withoutTags = """{"id":"test-skill","name":"Test Skill","description":"A test skill"}"""
+        val expectedSkill = AgentSkill(
+            id = "test-skill",
+            name = "Test Skill",
+            description = "A test skill",
+            tags = emptyList()
+        )
+        assertEquals(expectedSkill, A2AJson.decodeFromString<AgentSkill>(withoutTags))
+
+        assertEquals(
+            """{"id":"test-skill","name":"Test Skill","description":"A test skill","tags":[]}""",
+            A2AJson.encodeToString(expectedSkill)
+        )
+    }
+
+    @Test
     fun testTransportProtocolSerialization() {
         val jsonRpc = TransportProtocol.JSONRPC
         val httpJson = TransportProtocol.HTTP_JSON
