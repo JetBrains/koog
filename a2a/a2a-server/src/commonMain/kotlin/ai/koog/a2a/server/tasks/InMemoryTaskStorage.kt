@@ -1,160 +1,158 @@
 package ai.koog.a2a.server.tasks
 
 import ai.koog.a2a.annotations.InternalA2AApi
+import ai.koog.a2a.exceptions.A2AInvalidParamsException
+import ai.koog.a2a.model.GetTaskRequest
+import ai.koog.a2a.model.ListTasksRequest
+import ai.koog.a2a.model.ListTasksResponse
+import ai.koog.a2a.model.Message
 import ai.koog.a2a.model.Task
-import ai.koog.a2a.model.TaskArtifactUpdateEvent
 import ai.koog.a2a.model.TaskEvent
-import ai.koog.a2a.model.TaskStatusUpdateEvent
+import ai.koog.a2a.model.TaskState
+import ai.koog.a2a.model.TaskStatus
 import ai.koog.a2a.server.exceptions.TaskOperationException
+import ai.koog.a2a.transport.ServerCallContext
 import ai.koog.agents.lock.RWLock
-import kotlinx.serialization.json.JsonObject
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Instant
 
 /**
  * In-memory implementation of [TaskStorage] using a thread-safe map.
  *
- * This implementation stores tasks in memory and provides concurrency safety through mutex locks.
- * Tasks are indexed by both ID and context ID for efficient retrieval.
+ * The [ServerCallContext] and the requests' tenant are ignored: all tasks are visible to every caller.
+ *
+ * [list] orders the tasks by status timestamp, newest first; tasks without one go last, and ties are broken by task id
+ * in descending order (compared as strings), so the order is total.
+ *
+ * The page token holds the sort key of the last task of the previous page, so adding or removing tasks between calls
+ * doesn't shift the pages. A status update changes a task's sort key, though, so a task updated between calls may move
+ * across the cursor and be skipped or repeated.
  */
 @OptIn(InternalA2AApi::class)
 public class InMemoryTaskStorage : TaskStorage {
     private val tasks = mutableMapOf<String, Task>()
-    private val tasksByContext = mutableMapOf<String, MutableSet<String>>()
     private val rwLock = RWLock()
 
-    override suspend fun get(
-        taskId: String,
-        historyLength: Int?,
-        includeArtifacts: Boolean
-    ): Task? = rwLock.withReadLock {
-        historyLength?.let {
-            require(it >= 0) { "historyLength must be non-negative" }
-        }
+    override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? = rwLock.withReadLock {
+        tasks[request.id]?.project(TaskProjection(historyLength = request.historyLength))
+    }
 
-        val task = tasks[taskId] ?: return@withReadLock null
-        // Need to modify the original full task object to remove some information
-        val isModificationNeeded = historyLength != null || !includeArtifacts
+    override suspend fun list(request: ListTasksRequest, callContext: ServerCallContext): ListTasksResponse =
+        rwLock.withReadLock {
+            val pageSize = request.pageSize ?: DEFAULT_PAGE_SIZE
+            if (pageSize < 1) {
+                throw A2AInvalidParamsException("pageSize must be positive, but was $pageSize")
+            }
+            val projection = TaskProjection(request.historyLength, includeArtifacts = request.includeArtifacts ?: false)
+            val cursor = request.pageToken?.takeIf { it.isNotEmpty() }?.let(::decodePageToken)
 
-        if (isModificationNeeded) {
-            task.copy(
-                history = if (historyLength != null) {
-                    task.history?.takeLast(historyLength)
-                } else {
-                    task.history
-                },
-                artifacts = if (includeArtifacts) {
-                    task.artifacts
-                } else {
-                    null
+            val contextFilter = request.contextId
+            val statusFilter = request.status?.takeIf { it != TaskState.TASK_STATE_UNSPECIFIED }
+            val timestampFilter = request.statusTimestampAfter
+            val matching = tasks.values
+                .filter { task ->
+                    (contextFilter == null || task.contextId == contextFilter) &&
+                        (statusFilter == null || task.status.state == statusFilter) &&
+                        (timestampFilter == null || task.status.timestamp?.let { it >= timestampFilter } == true)
                 }
+                .sortedWith(TASK_ORDER)
+
+            val remaining = if (cursor == null) {
+                matching
+            } else {
+                matching.filter { TASK_ORDER.compare(it, cursor) > 0 }
+            }
+            val page = remaining.take(pageSize)
+            val nextPageToken = if (remaining.size > page.size) encodePageToken(page.last()) else ""
+
+            ListTasksResponse(
+                tasks = page.map { it.project(projection) },
+                nextPageToken = nextPageToken,
+                pageSize = pageSize,
+                totalSize = matching.size
             )
-        } else {
-            task
+        }
+
+    override suspend fun update(event: TaskEvent, callContext: ServerCallContext): Unit = rwLock.withWriteLock {
+        val existingTask = tasks[event.taskId]
+        tasks[event.taskId] = when {
+            existingTask != null -> existingTask.apply(event)
+            event is Task -> event
+            else -> throw TaskOperationException("Cannot apply an update to non-existing task: ${event.taskId}")
         }
     }
 
-    override suspend fun getAll(
-        taskIds: List<String>,
-        historyLength: Int?,
-        includeArtifacts: Boolean
-    ): List<Task> = rwLock.withReadLock {
-        taskIds.mapNotNull { taskId ->
-            get(taskId, historyLength, includeArtifacts)
+    override suspend fun appendHistory(taskId: String, message: Message, callContext: ServerCallContext): Unit =
+        rwLock.withWriteLock {
+            val updatedTask = tasks[taskId]?.withAppendedHistory(message) ?: return@withWriteLock
+            tasks[taskId] = updatedTask
+        }
+
+    /**
+     * Service method, not scoped.
+     *
+     * @return The full tasks of [taskIds], in that order, skipping missing ones.
+     */
+    public suspend fun getAll(taskIds: List<String>): List<Task> = rwLock.withReadLock {
+        taskIds.mapNotNull { tasks[it] }
+    }
+
+    /**
+     * Service method, not scoped: deletes the tasks of [taskIds]. Missing ones are ignored.
+     */
+    public suspend fun deleteAll(taskIds: List<String>): Unit = rwLock.withWriteLock {
+        tasks -= taskIds.toSet()
+    }
+
+    /**
+     * Returns this task with [message] added to its history by the rules of [TaskStorage.appendHistory], or `null` if
+     * the history already contains a message with the same [Message.messageId] and the task stays unchanged.
+     */
+    private fun Task.withAppendedHistory(message: Message): Task? {
+        if (history.orEmpty().any { it.messageId == message.messageId }) return null
+
+        val withStatusMessage = status.message?.let { history.plusIfAbsent(it) } ?: history
+        return copy(history = withStatusMessage.plusIfAbsent(message), status = status.copy(message = null))
+    }
+
+    /**
+     * The token is the base64url encoding of `<status timestamp in ISO-8601 or empty>|<task id>` of the last task of
+     * the page; the next page holds the tasks that sort strictly after it.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun encodePageToken(lastTask: Task): String =
+        Base64.UrlSafe.encode("${lastTask.status.timestamp?.toString().orEmpty()}|${lastTask.id}".encodeToByteArray())
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun decodePageToken(token: String): Task {
+        try {
+            val decoded = Base64.UrlSafe.decode(token).decodeToString(throwOnInvalidSequence = true)
+            val separator = decoded.indexOf('|')
+            require(separator >= 0) { "missing separator" }
+            val timestamp = decoded.substring(0, separator).takeIf { it.isNotEmpty() }?.let { Instant.parse(it) }
+            val id = decoded.substring(separator + 1)
+            // Only the sort key matters for comparison.
+            return Task(id = id, status = TaskStatus(state = TaskState.TASK_STATE_UNSPECIFIED, timestamp = timestamp))
+        } catch (e: Exception) {
+            throw A2AInvalidParamsException("Invalid page token: '$token'")
         }
     }
 
-    override suspend fun getByContext(
-        contextId: String,
-        historyLength: Int?,
-        includeArtifacts: Boolean
-    ): List<Task> = rwLock.withReadLock {
-        val contextTaskIds = tasksByContext[contextId] ?: emptySet()
-        contextTaskIds.mapNotNull { taskId ->
-            get(taskId, historyLength, includeArtifacts)
-        }
-    }
+    private companion object {
+        const val DEFAULT_PAGE_SIZE = 50
 
-    override suspend fun update(event: TaskEvent): Unit = rwLock.withWriteLock {
-        when (event) {
-            is Task -> {
-                val oldTask = tasks[event.id]
-
-                if (oldTask != null && event.contextId != oldTask.contextId) {
-                    throw TaskOperationException("Cannot change context for existing task: ${event.id}")
-                }
-
-                // Store or replace the task
-                tasks[event.id] = event
-
-                // Update context index
-                tasksByContext.getOrPut(event.contextId) { mutableSetOf() }.add(event.id)
-            }
-
-            is TaskStatusUpdateEvent -> {
-                val existingTask = tasks[event.taskId]
-                    ?: throw TaskOperationException("Cannot update status for non-existing task: ${event.taskId}")
-
-                val updatedTask = existingTask.copy(
-                    status = event.status,
-                    history = existingTask.status.message
-                        ?.let { existingTask.history.orEmpty() + it }
-                        ?: existingTask.history,
-                    metadata = existingTask.metadata
-                        ?.let { JsonObject(it + event.metadata.orEmpty()) }
-                        ?: event.metadata,
-                )
-
-                tasks[event.taskId] = updatedTask
-            }
-
-            is TaskArtifactUpdateEvent -> {
-                val existingTask = tasks[event.taskId]
-                    ?: throw TaskOperationException("Cannot update artifact for non-existing task: ${event.taskId}")
-
-                val currentArtifacts = existingTask.artifacts?.toMutableList() ?: mutableListOf()
-                val existingArtifactIndex = currentArtifacts.indexOfFirst { it.artifactId == event.artifact.artifactId }
-
-                if (existingArtifactIndex >= 0) {
-                    val existingArtifact = currentArtifacts[existingArtifactIndex]
-
-                    currentArtifacts[existingArtifactIndex] = if (event.append == true) {
-                        existingArtifact.copy(parts = existingArtifact.parts + event.artifact.parts)
-                    } else {
-                        event.artifact
-                    }
-                } else {
-                    currentArtifacts.add(event.artifact)
-                }
-
-                val updatedTask = existingTask.copy(
-                    artifacts = currentArtifacts,
-                    metadata = existingTask.metadata
-                        ?.let { JsonObject(it + event.metadata.orEmpty()) }
-                        ?: event.metadata
-                )
-
-                tasks[event.taskId] = updatedTask
-            }
-        }
-    }
-
-    override suspend fun delete(taskId: String): Unit = rwLock.withWriteLock {
-        tasks.remove(taskId)?.let { task ->
-            // Remove from context index
-            tasksByContext[task.contextId]?.remove(taskId)
-            if (tasksByContext[task.contextId]?.isEmpty() == true) {
-                tasksByContext.remove(task.contextId)
-            }
-        }
-    }
-
-    override suspend fun deleteAll(taskIds: List<String>): Unit = rwLock.withWriteLock {
-        taskIds.forEach { taskId ->
-            tasks.remove(taskId)?.let { task ->
-                // Remove from context index
-                tasksByContext[task.contextId]?.remove(taskId)
-                if (tasksByContext[task.contextId]?.isEmpty() == true) {
-                    tasksByContext.remove(task.contextId)
-                }
+        /**
+         * Newest status timestamp first; tasks without one go last; ties are broken by descending task id.
+         */
+        val TASK_ORDER: Comparator<Task> = Comparator { a, b ->
+            val timestampA = a.status.timestamp
+            val timestampB = b.status.timestamp
+            when {
+                timestampA != null && timestampB != null && timestampA != timestampB -> timestampB.compareTo(timestampA)
+                timestampA == null && timestampB != null -> 1
+                timestampA != null && timestampB == null -> -1
+                else -> b.id.compareTo(a.id)
             }
         }
     }

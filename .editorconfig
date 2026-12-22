@@ -44,3 +44,7 @@ ktlint_standard_max-line-length = disabled
 
 [*/build/**/*]
 ktlint = disabled
+
+# The frozen A2A 0.3 SDK lives in the `v0_3` package segment.
+[a2a-v0_3/**.{kt,kts}]
+ktlint_standard_package-name = disabled

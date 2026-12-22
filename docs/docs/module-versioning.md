@@ -132,10 +132,21 @@ A stable module at version `X.Y.Z` is always compatible with a beta module at ve
     | `a2a-transport-client-jsonrpc-http` | `1.4.0-beta` |
     | `a2a-transport-core-jsonrpc` | `1.4.0-beta` |
     | `a2a-transport-server-jsonrpc-http` | `1.4.0-beta` |
+    | `a2a-v0_3-client` | `1.4.0-beta` |
+    | `a2a-v0_3-core` | `1.4.0-beta` |
+    | `a2a-v0_3-server` | `1.4.0-beta` |
+    | `a2a-v0_3-test` | `1.4.0-beta` |
+    | `a2a-v0_3-test-server-tck` | `1.4.0-beta` |
+    | `a2a-v0_3-transport-client-jsonrpc-http` | `1.4.0-beta` |
+    | `a2a-v0_3-transport-core-jsonrpc` | `1.4.0-beta` |
+    | `a2a-v0_3-transport-server-jsonrpc-http` | `1.4.0-beta` |
     | `agents-ext` | `1.4.0-beta` |
     | `agents-features-a2a-client` | `1.4.0-beta` |
     | `agents-features-a2a-core` | `1.4.0-beta` |
     | `agents-features-a2a-server` | `1.4.0-beta` |
+    | `agents-features-a2a-v0_3-client` | `1.4.0-beta` |
+    | `agents-features-a2a-v0_3-core` | `1.4.0-beta` |
+    | `agents-features-a2a-v0_3-server` | `1.4.0-beta` |
     | `agents-features-acp` | `1.4.0-beta` |
     | `agents-features-chat-history-aws` | `1.4.0-beta` |
     | `agents-features-longterm-memory` | `1.4.0-beta` |

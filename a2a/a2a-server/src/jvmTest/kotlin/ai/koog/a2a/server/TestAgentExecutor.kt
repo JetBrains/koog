@@ -1,219 +1,113 @@
-@file:OptIn(ExperimentalUuidApi::class)
-
 package ai.koog.a2a.server
 
-import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.MessageSendParams
-import ai.koog.a2a.model.Role
-import ai.koog.a2a.model.Task
-import ai.koog.a2a.model.TaskIdParams
+import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.TaskState
-import ai.koog.a2a.model.TaskStatus
-import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.agent.AgentExecutor
-import ai.koog.a2a.server.session.RequestContext
-import ai.koog.a2a.server.session.SessionEventProcessor
+import ai.koog.a2a.server.turn.RequestContext
+import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.agentMessage
+import ai.koog.a2a.server.turn.sendStatusUpdate
+import ai.koog.a2a.server.turn.sendTask
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlin.time.Clock
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
+
+private fun TurnEventProcessor.textMessage(text: String, taskId: String? = this.taskId) =
+    agentMessage(listOf(TextPart(text)), taskId = taskId)
+
+private suspend fun TurnEventProcessor.sendStatusText(state: TaskState, text: String) =
+    sendStatusUpdate(state, textMessage(text))
 
 private suspend fun sayHello(
-    context: RequestContext<MessageSendParams>,
-    eventProcessor: SessionEventProcessor,
+    context: RequestContext<SendMessageRequest>,
+    eventProcessor: TurnEventProcessor,
 ) {
-    eventProcessor.sendMessage(
-        Message(
-            messageId = Uuid.random().toString(),
-            role = Role.Agent,
-            parts = listOf(TextPart("Hello World")),
-            contextId = context.contextId,
-            taskId = context.taskId
-        )
-    )
+    eventProcessor.sendMessage(eventProcessor.textMessage("Hello World", taskId = null))
 }
 
 private suspend fun doTask(
-    context: RequestContext<MessageSendParams>,
-    eventProcessor: SessionEventProcessor,
+    context: RequestContext<SendMessageRequest>,
+    eventProcessor: TurnEventProcessor,
 ) {
-    val task = Task(
-        id = context.taskId,
-        contextId = context.contextId,
-        status = TaskStatus(
-            state = TaskState.Submitted,
-            timestamp = Clock.System.now()
-        ),
-        history = listOf(context.params.message)
-    )
-
-    // Send initial task event
-    eventProcessor.sendTaskEvent(task)
-
-    // Send task working status update
-    eventProcessor.sendTaskEvent(
-        TaskStatusUpdateEvent(
-            contextId = context.contextId,
-            taskId = context.taskId,
-            status = TaskStatus(
-                state = TaskState.Working,
-                message = Message(
-                    messageId = Uuid.random().toString(),
-                    role = Role.Agent,
-                    parts = listOf(TextPart("Working on task")),
-                    contextId = context.contextId,
-                    taskId = context.taskId
-                ),
-                timestamp = Clock.System.now()
-            ),
-            final = false
-        )
-    )
-
-    // Send task completion status update
-    eventProcessor.sendTaskEvent(
-        TaskStatusUpdateEvent(
-            contextId = context.contextId,
-            taskId = context.taskId,
-            status = TaskStatus(
-                state = TaskState.Completed,
-                message = Message(
-                    messageId = Uuid.random().toString(),
-                    role = Role.Agent,
-                    parts = listOf(TextPart("Task completed")),
-                    contextId = context.contextId,
-                    taskId = context.taskId
-                ),
-                timestamp = Clock.System.now()
-            ),
-            final = true
-        )
-    )
+    eventProcessor.sendTask()
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_WORKING, "Working on task")
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_COMPLETED, "Task completed")
 }
 
 private suspend fun doCancelableTask(
-    context: RequestContext<MessageSendParams>,
-    eventProcessor: SessionEventProcessor,
+    context: RequestContext<SendMessageRequest>,
+    eventProcessor: TurnEventProcessor,
 ) {
-    val task = Task(
-        id = context.taskId,
-        contextId = context.contextId,
-        status = TaskStatus(
-            state = TaskState.Submitted,
-            timestamp = Clock.System.now()
-        ),
-        history = listOf(context.params.message)
-    )
-
-    eventProcessor.sendTaskEvent(task)
+    eventProcessor.sendTask()
 }
 
 private suspend fun doLongRunningTask(
-    context: RequestContext<MessageSendParams>,
-    eventProcessor: SessionEventProcessor,
+    context: RequestContext<SendMessageRequest>,
+    eventProcessor: TurnEventProcessor,
 ) {
-    val task = Task(
-        id = context.taskId,
-        contextId = context.contextId,
-        status = TaskStatus(
-            state = TaskState.Submitted,
-            timestamp = Clock.System.now()
-        ),
-        history = listOf(context.params.message)
-    )
-
-    eventProcessor.sendTaskEvent(task)
+    eventProcessor.sendTask()
 
     // Simulate long-running task
     repeat(4) {
         delay(200)
 
-        eventProcessor.sendTaskEvent(
-            TaskStatusUpdateEvent(
-                taskId = context.taskId,
-                contextId = context.contextId,
-                status = TaskStatus(
-                    state = TaskState.Working,
-                    message = Message(
-                        messageId = Uuid.random().toString(),
-                        role = Role.Agent,
-                        parts = listOf(TextPart("Still working $it")),
-                        contextId = context.contextId,
-                        taskId = context.taskId
-                    ),
-                    timestamp = Clock.System.now()
-                ),
-                final = false
-            )
-        )
+        eventProcessor.sendStatusText(TaskState.TASK_STATE_WORKING, "Still working $it")
     }
+
+    // Complete the task, same as the Python test server does
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_COMPLETED, "Task completed")
+}
+
+/**
+ * Creates a task and leaves it waiting for input; the turn ends.
+ */
+private suspend fun doInputRequiredTask(
+    context: RequestContext<SendMessageRequest>,
+    eventProcessor: TurnEventProcessor,
+) {
+    eventProcessor.sendTask()
+    eventProcessor.sendStatusText(TaskState.TASK_STATE_INPUT_REQUIRED, "Please provide input")
 }
 
 class TestAgentExecutor : AgentExecutor {
-    override suspend fun execute(context: RequestContext<MessageSendParams>, eventProcessor: SessionEventProcessor) {
+    override suspend fun execute(context: RequestContext<SendMessageRequest>, eventProcessor: TurnEventProcessor) {
         val userMessage = context.params.message
         val userInput = userMessage.parts.filterIsInstance<TextPart>()
             .joinToString(" ") { it.text }
             .lowercase()
 
-        // Test scenarios to test various aspects of A2A
         when (userInput) {
-            "hello world" -> {
-                sayHello(context, eventProcessor)
-            }
+            "hello world" -> sayHello(context, eventProcessor)
 
-            "do task" -> {
-                doTask(context, eventProcessor)
-            }
+            "do task" -> doTask(context, eventProcessor)
 
-            "do cancelable task" -> {
-                doCancelableTask(context, eventProcessor)
-            }
+            "do cancelable task" -> doCancelableTask(context, eventProcessor)
 
-            "do long-running task" -> {
-                doLongRunningTask(context, eventProcessor)
-            }
+            "do long-running task" -> doLongRunningTask(context, eventProcessor)
 
-            else -> {
-                eventProcessor.sendMessage(
-                    Message(
-                        messageId = Uuid.random().toString(),
-                        role = Role.Agent,
-                        parts = listOf(TextPart("Sorry, I don't understand you")),
-                        contextId = context.contextId
-                    )
-                )
-            }
+            "do input-required task" -> doInputRequiredTask(context, eventProcessor)
+
+            // A status update without a Task first is rejected by the server.
+            "do invalid task" -> eventProcessor.sendStatusText(TaskState.TASK_STATE_WORKING, "Working")
+
+            // Follow-up to a task waiting for input: completes it.
+            "provide input" -> eventProcessor.sendStatusText(TaskState.TASK_STATE_COMPLETED, "Input received")
+
+            else -> eventProcessor.sendMessage(
+                eventProcessor.textMessage("Sorry, I don't understand you", taskId = null)
+            )
         }
     }
 
     override suspend fun cancel(
-        context: RequestContext<TaskIdParams>,
-        eventProcessor: SessionEventProcessor,
+        context: RequestContext<CancelTaskRequest>,
+        eventProcessor: TurnEventProcessor,
         agentJob: Deferred<Unit>?
     ) {
         agentJob?.cancelAndJoin()
 
-        eventProcessor.sendTaskEvent(
-            TaskStatusUpdateEvent(
-                contextId = context.contextId,
-                taskId = context.taskId,
-                status = TaskStatus(
-                    state = TaskState.Canceled,
-                    message = Message(
-                        messageId = Uuid.random().toString(),
-                        role = Role.Agent,
-                        parts = listOf(TextPart("Task canceled")),
-                        contextId = context.contextId,
-                        taskId = context.taskId
-                    ),
-                    timestamp = Clock.System.now()
-                ),
-                final = true
-            )
-        )
+        eventProcessor.sendStatusText(TaskState.TASK_STATE_CANCELED, "Task canceled")
     }
 }

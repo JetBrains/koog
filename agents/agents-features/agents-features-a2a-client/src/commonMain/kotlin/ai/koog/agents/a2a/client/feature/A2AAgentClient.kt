@@ -18,34 +18,54 @@ import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
 
 /**
- * Agent feature that enables A2A client mode by providing access to registered A2A clients
- * from within agent strategies.
+ * Agent feature that keeps a registry of [A2AClient]s, reachable from any node of the agent.
  *
- * This feature allows agents to communicate with other A2A-enabled agents by making
- * [A2AClient] instances available to agent nodes. When installed, it provides access to
- * a registry of A2A clients, allowing agent nodes to:
- * - Send messages to remote A2A agents
- * - Retrieve agent cards and capabilities
- * - Manage tasks on remote agents
- * - Subscribe to task events and streaming responses
- * - Configure push notifications
+ * The feature adds no nodes: write the nodes your workflow needs, and get a client by the id it is registered with
+ * through [withA2AAgentClient] and [a2aClientOrThrow].
  *
- * The feature provides convenience nodes for common A2A client
- * operations like sending messages, retrieving tasks, and managing subscriptions.
+ * ### Example
  *
- * @property a2aClients Map of A2A clients keyed by agent ID
+ * Install the feature with the clients of the remote agents:
+ * ```kotlin
+ * val agent = AIAgent(promptExecutor, strategy = strategy, llmModel = model) {
+ *     install(A2AAgentClient) {
+ *         a2aClients = mapOf("weather" to weatherClient)
+ *     }
+ * }
+ * ```
  *
- * @see ai.koog.a2a.client.A2AClient
+ * Then use the clients in a node, for example a node factory that asks a remote agent:
+ * ```kotlin
+ * fun nodeAskA2AAgent(agentId: String, name: String? = null): AIAgentNodeDelegate<String, String> =
+ *     node(name) { question ->
+ *         withA2AAgentClient {
+ *             val request = SendMessageRequest(
+ *                 message = Message(
+ *                     messageId = Uuid.random().toString(),
+ *                     role = Role.ROLE_USER,
+ *                     parts = listOf(TextPart(question)),
+ *                 )
+ *             )
+ *             val parts = when (val response = a2aClientOrThrow(agentId).sendMessage(request)) {
+ *                 is Message -> response.parts
+ *                 is Task -> response.status.message?.parts.orEmpty()
+ *             }
+ *             parts.filterIsInstance<TextPart>().joinToString("\n") { it.text }
+ *         }
+ *     }
+ * ```
+ *
+ * @property a2aClients The A2A clients keyed by agent id.
  */
 public class A2AAgentClient(
     public val a2aClients: Map<String, A2AClient>
 ) {
     /**
-     * Configuration for the [A2AAgentClient] feature.
+     * Configuration of the [A2AAgentClient] feature.
      */
     public class Config : FeatureConfig() {
         /**
-         * Map of [A2AClient] instances keyed by agent ID for accessing remote A2A agents.
+         * The [A2AClient]s of the remote A2A agents, keyed by agent id.
          */
         public var a2aClients: Map<String, A2AClient> = mapOf()
     }
@@ -95,20 +115,16 @@ public class A2AAgentClient(
 }
 
 /**
- * Retrieves the [A2AAgentClient] feature from the agent context.
+ * Returns the [A2AAgentClient] feature installed in the agent.
  *
- * @return The installed A2AAgentClient feature
- * @throws IllegalStateException if the feature is not installed
+ * @throws IllegalStateException If the feature is not installed.
  */
 public fun AIAgentContext.a2aAgentClient(): A2AAgentClient = featureOrThrow(A2AAgentClient)
 
 /**
- * Executes an action with the [A2AAgentClient] feature as the receiver.
- * This is a convenience function that retrieves the feature and provides it as the receiver for the action block.
+ * Runs [action] with the [A2AAgentClient] feature installed in the agent as the receiver, and returns its result.
  *
- * @param action The action to execute with A2AAgentClient as receiver
- * @return The result of the action
- * @throws IllegalStateException if the feature is not installed
+ * @throws IllegalStateException If the feature is not installed.
  */
 @OptIn(ExperimentalContracts::class)
 public inline fun <T> AIAgentContext.withA2AAgentClient(action: A2AAgentClient.() -> T): T {
@@ -120,11 +136,10 @@ public inline fun <T> AIAgentContext.withA2AAgentClient(action: A2AAgentClient.(
 }
 
 /**
- * Retrieves an A2A client by agent ID or throws if not found.
+ * Returns the [A2AClient] registered with [agentId].
  *
- * @param agentId The identifier of the A2A agent to retrieve
- * @return The A2AClient instance for the specified agent ID
- * @throws NoSuchElementException if no client is registered with the given agent ID
+ * @param agentId The id the client is registered with in [A2AAgentClient.a2aClients].
+ * @throws NoSuchElementException If no client is registered with [agentId].
  */
 public fun A2AAgentClient.a2aClientOrThrow(agentId: String): A2AClient =
     a2aClients[agentId]
