@@ -257,11 +257,15 @@ private fun Part.attachment(content: AttachmentContent, mediaType: String): Mess
 }
 
 /**
- * Returns the extension of this file name, or `null` if it has none (a leading dot doesn't count).
+ * Returns the extension of the file name, or `null` if it has none (a leading dot doesn't count). Directories in a path
+ * are ignored.
  */
-private fun String.fileExtension(): String? =
-    substringAfterLast('.', missingDelimiterValue = "")
-        .takeIf { it.isNotEmpty() && lastIndexOf('.') > 0 }
+private fun String.fileExtension(): String? {
+    val name = substringAfterLast('/')
+
+    return name.substringAfterLast('.', missingDelimiterValue = "")
+        .takeIf { it.isNotEmpty() && name.lastIndexOf('.') > 0 }
+}
 
 /**
  * Returns the subtype of this MIME type without parameters: `image/png` gives `png`, `text/plain; charset=utf-8` gives

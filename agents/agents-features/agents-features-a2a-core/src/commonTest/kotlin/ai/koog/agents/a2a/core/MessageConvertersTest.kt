@@ -279,6 +279,36 @@ class MessageConvertersTest {
     }
 
     @Test
+    fun testA2AtoKoog_formatIgnoresLeadingDotOfFileNameInPath() {
+        val actual = convertPart(FileBytesPart(raw = bytes, filename = "dir/.gitignore", mediaType = "image/png"))
+
+        val expected = koogAttachment(
+            AttachmentSource.Image(
+                content = AttachmentContent.Binary.Bytes(bytes),
+                format = "png",
+                mimeType = "image/png",
+                fileName = "dir/.gitignore",
+            )
+        )
+        assertEquals(expected, actual)
+    }
+
+    @Test
+    fun testA2AtoKoog_formatIgnoresDotsInDirectoryNames() {
+        val actual = convertPart(FileBytesPart(raw = bytes, filename = "v1.0/readme", mediaType = "image/png"))
+
+        val expected = koogAttachment(
+            AttachmentSource.Image(
+                content = AttachmentContent.Binary.Bytes(bytes),
+                format = "png",
+                mimeType = "image/png",
+                fileName = "v1.0/readme",
+            )
+        )
+        assertEquals(expected, actual)
+    }
+
+    @Test
     fun testA2AtoKoog_formatIgnoresMimeParameters() {
         val actual = convertPart(FileBytesPart(raw = bytes, mediaType = "application/json; charset=utf-8"))
 
