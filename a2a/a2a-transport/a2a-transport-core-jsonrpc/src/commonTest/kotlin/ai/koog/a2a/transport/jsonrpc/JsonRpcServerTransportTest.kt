@@ -62,9 +62,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -800,6 +802,104 @@ class JsonRpcServerTransportTest {
                 ),
             ),
             streamed
+        )
+    }
+
+    @Test
+    fun testFailingRespondIsCalledOnceAndPropagates() = runTest {
+        val failingHandler = object : RequestHandler by MockRequestHandler {
+            override suspend fun onGetTask(request: GetTaskRequest, ctx: ServerCallContext): Task =
+                throw A2ATaskNotFoundException("Task not found: ${request.id}")
+        }
+
+        // A successful response and an error response of the handler
+        listOf(MockRequestHandler, failingHandler).forEach { handler ->
+            val failure = IllegalStateException("Write failed")
+            var respondCalls = 0
+
+            val thrown = assertFailsWith<IllegalStateException> {
+                JsonRpcServerTransport(handler).handleRequest(
+                    requestRaw = rawRequest(A2AMethod.GetTask.value, getTaskParams),
+                    ctx = v1Ctx,
+                    respond = {
+                        respondCalls++
+                        throw failure
+                    },
+                    respondStreaming = { error("Unexpected stream") },
+                )
+            }
+
+            assertSame(failure, thrown)
+            assertEquals(1, respondCalls)
+        }
+    }
+
+    @Test
+    fun testFailingRespondStreamingIsCalledOnceAndPropagates() = runTest {
+        val failure = IllegalStateException("Write failed")
+        var respondStreamingCalls = 0
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            JsonRpcServerTransport(MockRequestHandler).handleRequest(
+                requestRaw = rawRequest(A2AMethod.SubscribeToTask.value, subscribeParams),
+                ctx = v1Ctx,
+                respond = { error("Unexpected single response: $it") },
+                respondStreaming = {
+                    respondStreamingCalls++
+                    throw failure
+                },
+            )
+        }
+
+        // Not the same instance: coroutines' stack trace recovery may copy an exception that leaves coroutineScope
+        assertEquals(failure.message, thrown.message)
+        assertEquals(1, respondStreamingCalls)
+    }
+
+    @Test
+    fun testStreamingOverrideErrorBeforeFirstEventIsSentWithRespond() = runTest {
+        val transport = object : JsonRpcServerTransport(MockRequestHandler) {
+            override fun onRequestStreaming(request: JsonRpcRequest, ctx: ServerCallContext): Flow<JsonRpcResponse> =
+                flow { throw A2ATaskNotFoundException("Task not found: task-1") }
+        }
+
+        val outcome = transport.handle(rawRequest(A2AMethod.SubscribeToTask.value, subscribeParams))
+
+        assertEquals(
+            errorResponse(
+                requestId,
+                A2AErrorCodes.TASK_NOT_FOUND,
+                "Task not found: task-1",
+                A2AErrorReasons.TASK_NOT_FOUND
+            ),
+            outcome.singleError()
+        )
+    }
+
+    @Test
+    fun testStreamingOverrideErrorAfterFirstEventIsLastStreamEvent() = runTest {
+        val firstEvent = JsonRpcSuccessResponse(
+            id = requestId,
+            result = json.encodeToJsonElement<Event>(MockRequestHandler.taskGet),
+            jsonrpc = JSONRPC_VERSION,
+        )
+        val transport = object : JsonRpcServerTransport(MockRequestHandler) {
+            override fun onRequestStreaming(request: JsonRpcRequest, ctx: ServerCallContext): Flow<JsonRpcResponse> =
+                flow {
+                    emit(firstEvent)
+                    throw A2AInternalErrorException("Agent failed")
+                }
+        }
+
+        val outcome = transport.handle(rawRequest(A2AMethod.SubscribeToTask.value, subscribeParams))
+
+        assertEquals(emptyList(), outcome.responses)
+        assertEquals(
+            listOf(
+                firstEvent,
+                plainError(requestId, A2AErrorCodes.INTERNAL_ERROR, "Agent failed"),
+            ),
+            outcome.streamed
         )
     }
 

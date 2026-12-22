@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.serialization.KSerializer
@@ -84,6 +85,8 @@ public open class JsonRpcServerTransport(
     /**
      * Handles a raw JSON-RPC request payload.
      *
+     * ### Steps
+     *
      * The request goes through these steps:
      * - the body is parsed as JSON and its `id` is read;
      * - the JSON-RPC envelope is validated;
@@ -97,6 +100,13 @@ public open class JsonRpcServerTransport(
      * The version is checked after the envelope and before the method. So a malformed request is answered with a parse
      * error or Invalid Request whatever its version, while an unsupported version is reported even if the method is
      * unknown to this server.
+     *
+     * ### Responding
+     *
+     * [handleRequest] calls [respond] or [respondStreaming] once per request, after every error of the request has been
+     * turned into a JSON-RPC response. Exceptions thrown by [respond] and [respondStreaming] themselves, e.g. a failed
+     * write to a disconnected client, are not handled: they propagate to the caller of [handleRequest], which owns the
+     * wire and decides what to do, e.g. Ktor answers `500` if nothing was sent yet.
      *
      * @param requestRaw The raw request body.
      * @param ctx The server call context of this request.
@@ -158,17 +168,31 @@ public open class JsonRpcServerTransport(
             return
         }
 
-        try {
-            val callCtx = customizeCallContext(ctx.copy(tenant = requestTenant(jsonRpcRequest.request) ?: ctx.tenant))
+        /*
+         * Fifth step - customize the context and call the handler. The response is computed inside the try and sent
+         * outside it, so that a failure of respond or respondStreaming is not answered again.
+         */
+        val tenantCtx = ctx.copy(tenant = requestTenant(jsonRpcRequest.request) ?: ctx.tenant)
 
-            if (jsonRpcRequest.a2aMethod.streaming) {
-                respondStreamingOrError(onRequestStreaming(jsonRpcRequest.request, callCtx), respond, respondStreaming)
-            } else {
-                respond(onRequest(jsonRpcRequest.request, callCtx))
+        if (jsonRpcRequest.a2aMethod.streaming) {
+            val responses = try {
+                onRequestStreaming(jsonRpcRequest.request, customizeCallContext(tenantCtx))
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                // An error before the first event, which respondStreamingOrError sends with respond
+                flowOf(toJsonRpcErrorResponse(e, jsonRequest.requestId))
             }
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            respond(toJsonRpcErrorResponse(e, jsonRequest.requestId))
+
+            respondStreamingOrError(responses, jsonRequest.requestId, respond, respondStreaming)
+        } else {
+            val response = try {
+                onRequest(jsonRpcRequest.request, customizeCallContext(tenantCtx))
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                toJsonRpcErrorResponse(e, jsonRequest.requestId)
+            }
+
+            respond(response)
         }
     }
 
@@ -199,34 +223,52 @@ public open class JsonRpcServerTransport(
      */
     private suspend fun respondStreamingOrError(
         responses: Flow<JsonRpcResponse>,
+        requestId: RequestId?,
         respond: suspend (JsonRpcResponse) -> Unit,
         respondStreaming: suspend (Flow<JsonRpcResponse>) -> Unit,
     ): Unit = coroutineScope {
-        val events = responses.buffer(Channel.RENDEZVOUS).produceIn(this)
+        /*
+         * An exception that failed the producer would cancel this scope before it could be answered, so the errors of
+         * the stream become an error event here. onRequestStreaming already does this; this covers its overrides.
+         */
+        val events = responses
+            .catch { e ->
+                if (e !is Exception) throw e
 
-        try {
-            val first = events.receiveCatching()
-            first.exceptionOrNull()?.let { throw it }
+                currentCoroutineContext().ensureActive()
+                emit(toJsonRpcErrorResponse(e, requestId))
+            }
+            .buffer(Channel.RENDEZVOUS)
+            .produceIn(this)
 
-            when (val firstResponse = first.getOrNull()) {
-                is JsonRpcErrorResponse -> respond(firstResponse)
+        // Fails only with an Error or a cancellation, which propagate
+        val first = events.receiveCatching()
+        first.exceptionOrNull()?.let { throw it }
 
-                null -> respondStreaming(emptyFlow())
+        when (val firstResponse = first.getOrNull()) {
+            is JsonRpcErrorResponse -> {
+                events.cancel()
+                respond(firstResponse)
+            }
 
-                /*
-                 * The stream can still be collected after respondStreaming returns (e.g. by Ktor's test engine),
-                 * so the events channel is not cancelled here; emitAll cancels it if the collection stops early.
-                 */
-                else -> respondStreaming(
+            null -> respondStreaming(emptyFlow())
+
+            /*
+             * The stream can still be collected after respondStreaming returns (e.g. by Ktor's test engine),
+             * so the events channel is not cancelled here; emitAll cancels it if the collection stops early.
+             * It is cancelled if respondStreaming fails, so that the producer does not keep this scope open.
+             */
+            else -> try {
+                respondStreaming(
                     flow {
                         emit(firstResponse)
                         emitAll(events)
                     }
                 )
+            } catch (e: Throwable) {
+                events.cancel()
+                throw e
             }
-        } catch (e: Throwable) {
-            events.cancel()
-            throw e
         }
     }
 
