@@ -19,7 +19,7 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 1. **a2a-core**: Core abstractions, data models, and transport interfaces
    - AgentCard, Message, Task, Event hierarchy
    - Transport interfaces: ClientTransport, ServerTransport, RequestHandler
-   - No external dependencies beyond Kotlin stdlib and serialization
+   - Depends only on kotlinx-serialization and kotlinx-coroutines
 
 2. **a2a-client**: High-level client library for communicating with A2A servers
    - A2AClient wrapper, AgentCardResolver
@@ -29,12 +29,21 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 3. **a2a-server**: Server-side implementation for hosting A2A agents
    - A2AServer, AgentExecutor interface, turn management
    - Storage abstractions with in-memory implementations
-   - Depends on: a2a-core, coroutines, logging
+   - Push notification sending over a Ktor HTTP client
+   - Depends on: a2a-core, Ktor HTTP client, agents-utils (`RWLock`), logging
 
 4. **a2a-transport**: Transport implementations
    - a2a-transport-core-jsonrpc: JSON-RPC protocol base classes
    - a2a-transport-client-jsonrpc-http: HTTP JSON-RPC client transport
    - a2a-transport-server-jsonrpc-http: HTTP JSON-RPC server transport
+
+5. **a2a-test**: Shared test fixtures, not published
+   - `BaseHelloWorldInteropTest`: interop scenarios run by the client tests against the Python server and by the server
+     tests against the Koog server
+
+6. **Test servers**
+   - test-python-a2a-server: Python a2a-sdk server, run in Docker by the a2a-client integration tests
+   - test-tck: the Koog server under test (`a2a-test-server-tck`) and scripts that run the official A2A TCK against it
 
 ## Technologies & Libraries
 
@@ -54,9 +63,10 @@ The A2A (Agent-to-Agent) module is a **meta-module** within the larger Koog proj
 - **logback-classic**: Runtime logging for tests
 
 ### Platform Support
-- **JVM**: Full server and client support
-- **JS (Browser)**: Client-only support
-- **Future platforms**: Architecture ready for native support
+- All modules are Kotlin Multiplatform with the client and server code in `commonMain`, built for JVM, JS, wasmJs,
+  Android, and iOS
+- Tests run on JVM (`jvmTest`) and JS (`jsTest`); the HTTP integration tests and the Docker-based client tests are
+  JVM-only
 
 ## Development Guidelines
 
@@ -170,7 +180,7 @@ Long comments must be easy to scan; never a wall of text.
 ../gradlew :a2a:a2a-server:jvmTest --tests "ai.koog.a2a.server.tasks.InMemoryTaskStorageTest"
 
 # Run a specific test method
-../gradlew :a2a:a2a-client:jvmTest --tests "ai.koog.a2a.client.A2AClientIntegrationTest.test get agent card"
+../gradlew :a2a:a2a-server:jvmTest --tests "ai.koog.a2a.server.tasks.InMemoryTaskStorageTest.testStoreAndRetrieveTask"
 ```
 
 ### Testing Approach: Crucial Minimum
@@ -203,8 +213,8 @@ assertEquals(expected.status, actual.status)
 ```
 
 ### Integration Tests
-- **Docker-based testing**: a2a-client uses testcontainers with Python A2A server
-- **Docker build dependency**: Integration tests automatically build required containers
+- **Docker-based testing**: a2a-client runs its integration tests against the Python test server in a Testcontainers
+  container, built from `test-python-a2a-server`; they are skipped when Docker isn't available
 - **Test isolation**: Each test should be independent and clean up after itself
 
 ### Test Structure Examples
@@ -222,30 +232,23 @@ class InMemoryTaskStorageTest {
     @Test
     fun testStoreAndRetrieveTask() = runTest {
         val task = createTask(id = "task-1", contextId = "context-1")
-        storage.update(task)
-        val retrieved = storage.get("task-1")
+        storage.update(task, ctx)
 
-        assertNotNull(retrieved)
-        assertEquals(task, retrieved)  // Whole object assertion
+        assertEquals(task, storage.get("task-1", TaskProjection(), ctx))  // Whole object assertion
     }
 }
 ```
 
-**Integration Tests** (A2AClientIntegrationTest pattern):
+**Interop Tests** (A2AClientJsonRpcIntegrationTest pattern): a concrete class extends `BaseHelloWorldInteropTest`
+from a2a-test, supplies the client and the expected server-specific values, and re-declares each scenario with `@Test`:
 ```kotlin
-@Testcontainers
-class A2AClientIntegrationTest {
-    @Container
-    val testA2AServer = GenericContainer("test-python-a2a-server")
-        .withExposedPorts(9999)
-        .waitingFor(Wait.forListeningPort())
+@ExtendWith(DockerAvailableCondition::class)
+class A2AClientJsonRpcIntegrationTest : BaseHelloWorldInteropTest() {
+    override val expectedExtendedAgentCard = AgentCard(...)
 
     @Test
-    fun `test get agent card`() = runTest {
-        val agentCard = client.getAgentCard()
-        val expectedAgentCard = AgentCard(...)
-        assertEquals(expectedAgentCard, agentCard)  // Full object comparison
-    }
+    override fun `test send message`() =
+        super.`test send message`()
 }
 ```
 
@@ -258,30 +261,33 @@ class A2AClientIntegrationTest {
 - Use suspend functions for all transport operations
 
 ### Storage Interface Pattern
+Storage methods are `suspend` and take the request's `ServerCallContext`, so an implementation can scope data per
+caller. Each interface (`TaskStorage`, `MessageStorage`, `PushNotificationConfigStorage`) has an in-memory
+implementation guarded by an `RWLock`:
 ```kotlin
-public interface SomeStorage {
-    public suspend fun save(item: Item)
-    public suspend fun get(id: String): Item?
-    public suspend fun delete(id: String)
+public interface TaskStorage {
+    public suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task?
+    public suspend fun update(event: TaskEvent, callContext: ServerCallContext)
+    // ...
 }
 
-// In-memory implementation for testing/development
 @OptIn(InternalA2AApi::class)
-public class InMemorySomeStorage : SomeStorage {
+public class InMemoryTaskStorage : TaskStorage {
+    private val tasks = mutableMapOf<String, Task>()
     private val rwLock = RWLock()
-    private val items = mutableMapOf<String, Item>()
 
-    override suspend fun save(item: Item) = rwLock.withWriteLock {
-        items[item.id] = item
+    override suspend fun get(request: GetTaskRequest, callContext: ServerCallContext): Task? = rwLock.withReadLock {
+        // ...
     }
 }
 ```
 
 ### Turn Management Pattern
-- Use `TurnEventProcessor` for event-driven turn handling
-- Implement proper cleanup with `Closeable` interface
-- Use structured concurrency with `CoroutineScope`
-- Handle turn lifecycle properly (start → active → closed)
+- An agent publishes events only through the `TurnEventProcessor` passed to `AgentExecutor.execute` or `cancel`, and
+  only from within that call; the processor's KDoc lists its rules
+- The server's turn layer (`TurnManager`, `TaskEventStream`) owns the turn lifecycle: one turn at a time per task,
+  and the teardown on completion, cancellation, or shutdown
+- Use structured concurrency: launch an agent's child coroutines inside the `execute` call, never in an outside scope
 
 ### Agent Executor Implementation
 ```kotlin
