@@ -291,6 +291,36 @@ class JsonRpcClientTransportTest {
     }
 
     @Test
+    fun testUnknownErrorDataKeepsKeysAsReceived() {
+        //language=JSON
+        val responseJson = """
+            {
+              "jsonrpc": "2.0",
+              "id": "1",
+              "error": {
+                "code": -32001,
+                "message": "Task not found",
+                "data": [
+                  {
+                    "@type": "type.example.com/Custom",
+                    "user_id": "user-1",
+                    "nested_value": {"retry_after": 5}
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val exception = assertA2AError<A2ATaskNotFoundException>(responseJson)
+
+        val rawEntry = A2AJson.parseToJsonElement(responseJson)
+            .jsonObject.getValue("error")
+            .jsonObject.getValue("data")
+            .jsonArray.single() as JsonObject
+        assertEquals(listOf(GenericErrorData(raw = rawEntry, type = "type.example.com/Custom")), exception.details)
+    }
+
+    @Test
     fun testSnakeCaseResultIsDecoded() {
         //language=JSON
         val responseJson = """

@@ -14,8 +14,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * names, and some peers (e.g. the A2A TCK) send those. [A2AJson] ignores unknown keys, so they would be dropped
  * silently.
  *
- * This is an input tolerance applied by the SDK where it decodes peer data (JSON-RPC `params`, `result` and error
- * `data`, agent cards), and the models stay unaware of it.
+ * This is an input tolerance applied by the SDK where it decodes peer data (JSON-RPC `params`, `result`, the known
+ * entry types of error `data`, agent cards), and the models stay unaware of it.
  */
 @InternalA2AApi
 public object SnakeCaseKeyNormalizer {

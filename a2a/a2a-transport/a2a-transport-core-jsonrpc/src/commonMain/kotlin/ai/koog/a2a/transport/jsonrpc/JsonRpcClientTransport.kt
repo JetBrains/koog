@@ -4,7 +4,9 @@ import ai.koog.a2a.annotations.InternalA2AApi
 import ai.koog.a2a.consts.A2AHeaders
 import ai.koog.a2a.exceptions.A2AClientException
 import ai.koog.a2a.exceptions.A2AException
+import ai.koog.a2a.exceptions.BadRequest
 import ai.koog.a2a.exceptions.ErrorData
+import ai.koog.a2a.exceptions.ErrorInfo
 import ai.koog.a2a.exceptions.GenericErrorData
 import ai.koog.a2a.model.AgentCard
 import ai.koog.a2a.model.AgentInterface
@@ -163,8 +165,9 @@ public abstract class JsonRpcClientTransport(
      * - a single object is treated as a one-element array;
      * - absent `data` or any other value yields no details;
      * - entries that are not objects with a string `@type` are dropped;
-     * - `@type`-tagged entries are decoded with snake_case keys accepted, and those that fail to decode as their known
-     *   type are kept as [GenericErrorData].
+     * - [ErrorInfo] and [BadRequest] entries are decoded with snake_case keys accepted, and those that fail to decode
+     *   are kept as [GenericErrorData] with the entry as received;
+     * - entries of any other `@type` are kept as [GenericErrorData] with the entry as received, keys unchanged.
      *
      * @param data The `data` member of the JSON-RPC error object.
      */
@@ -182,6 +185,9 @@ public abstract class JsonRpcClientTransport(
                 ?.takeIf { it.isString }
                 ?.content
                 ?: return@mapNotNull null
+
+            // The keys of an unknown entry are the sender's data, so it is kept as received
+            if (type !in KNOWN_ERROR_DATA_TYPES) return@mapNotNull GenericErrorData(raw = jsonObject, type = type)
 
             try {
                 A2AJson.decodeFromJsonElement(ErrorData.serializer(), SnakeCaseKeyNormalizer.normalize(jsonObject))
@@ -341,3 +347,8 @@ public abstract class JsonRpcClientTransport(
         request<DeleteTaskPushNotificationConfigRequest, Unit?>(A2AMethod.DeleteTaskPushNotificationConfig, request, ctx)
     }
 }
+
+/**
+ * The `@type`s decoded into their [ErrorData] classes; entries of other types are kept as [GenericErrorData].
+ */
+private val KNOWN_ERROR_DATA_TYPES: Set<String> = setOf(ErrorInfo.TYPE, BadRequest.TYPE)
