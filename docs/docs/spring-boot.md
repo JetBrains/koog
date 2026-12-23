@@ -22,6 +22,10 @@ ready-to-use beans for dependency injection. It supports all major LLM providers
 - Mistral
 - Ollama
 
+If your application already has a Spring AI `ChatModel`, see
+[Choose the Spring AI version](spring-ai-integration.md#choose-the-spring-ai-version)
+for the Spring Boot 3 and 4 adapter coordinates.
+
 ## Getting Started
 
 ### 1. Add Dependency
@@ -51,6 +55,36 @@ Make sure that your Kotlin or Java project has:
 - kotlinx-serialization version 1.10.0 (namely, kotlinx-serialization-core-jvm and kotlinx-serialization-json-jvm)
 
 ### 2. Configure Providers
+
+#### Amazon Bedrock
+
+The direct starter collects Spring beans of type `LLMClient` in its
+`multiLLMPromptExecutor`. To use Bedrock, register a client bean and supply an AWS SDK
+for Kotlin `CredentialsProvider` bean in your application. Choose a region where your
+model is available.
+
+```kotlin
+import ai.koog.prompt.executor.clients.bedrock.BedrockClientSettings
+import ai.koog.prompt.executor.clients.bedrock.BedrockLLMClient
+import aws.smithy.kotlin.runtime.auth.awscredentials.CredentialsProvider
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+
+@Configuration(proxyBeanMethods = false)
+class BedrockConfiguration {
+    @Bean
+    fun bedrockClient(credentials: CredentialsProvider) = BedrockLLMClient(
+        identityProvider = credentials,
+        settings = BedrockClientSettings(region = "us-west-2")
+    )
+}
+```
+
+Select a Bedrock model when constructing the agent. If Spring AI already provides a
+Bedrock Converse `ChatModel`, use the [Spring AI chat adapter](spring-ai-integration.md#chat-model-starter)
+instead of registering a second client.
+
+#### Providers configured by properties
 
 Configure your preferred LLM providers in `application.properties`:
 

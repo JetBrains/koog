@@ -21,6 +21,21 @@ without replacing your existing Spring AI configuration.
 Both approaches are independent.
 For the direct Koog starter approach, see [Spring Boot Integration](spring-boot.md).
 
+## Choose the Spring AI version
+
+Match the Koog adapter to the Spring AI major version used by your application.
+
+| Spring Boot | Spring AI | Koog chat adapter |
+|---|---|---|
+| 3.x | 1.x | `ai.koog:koog-spring-ai-starter-model-chat` |
+| 4.x | 2.x | `ai.koog:koog-spring-ai-v2-starter-model-chat` |
+
+The examples below use the Spring AI 1.x artifact names. For Spring AI 2.x, replace
+`koog-spring-ai-starter-` with `koog-spring-ai-v2-starter-` for **each** Koog adapter
+you use. The suffixes for chat, embeddings, chat memory, and vector stores stay the same.
+Keep only one adapter family on the classpath. Your Spring AI provider dependencies and
+`spring.ai.*` settings still belong to Spring AI.
+
 ## Available Starters
 
 | Module | Purpose |
