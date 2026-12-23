@@ -29,7 +29,7 @@ class AIAgentEdgesTest {
 
     private val node3 by nodeDoNothing<Message.Assistant>()
 
-    private suspend fun checkStrategy(strategy: AIAgentGraphStrategy<String, String>) {
+    private suspend fun checkStrategy(strategy: AIAgentGraphStrategy<String, String>, expected: String = "Done") {
         val results = mutableListOf<Any?>()
 
         val agentConfig = AIAgentConfig(
@@ -55,7 +55,7 @@ class AIAgentEdgesTest {
 
         // After compression, we should have one result
         assertEquals(1, results.size)
-        assertEquals("Done", results.first())
+        assertEquals(expected, results.first())
     }
 
     @Test
@@ -96,5 +96,54 @@ class AIAgentEdgesTest {
         }
 
         checkStrategy(agentStrategy)
+    }
+
+    @Test
+    fun testEdgeOnToolCallsWithConditionForwardsAllToolCalls() = runTest {
+        val agentStrategy = strategy<String, String>("test") {
+            edge(
+                nodeStart forwardTo node1 transformed {
+                    Message.Assistant(
+                        parts = listOf(
+                            MessagePart.Tool.Call("id1", "x", buildJsonObject { put("arg", JsonPrimitive(0)) }),
+                            MessagePart.Tool.Call("id2", "y", buildJsonObject { put("arg", JsonPrimitive(1)) })
+                        ),
+                        ResponseMetaInfo.Empty
+                    )
+                }
+            )
+            edge(
+                node1 forwardTo nodeFinish
+                    onToolCalls { it.tool == "x" }
+                    transformed { it.toolCalls.joinToString(",") { call -> call.tool } }
+            )
+        }
+
+        checkStrategy(agentStrategy, expected = "x,y")
+    }
+
+    @Test
+    fun testEdgeOnToolCallsWithConditionNotMatchingFallsThrough() = runTest {
+        val agentStrategy = strategy<String, String>("test") {
+            edge(
+                nodeStart forwardTo node1 transformed {
+                    Message.Assistant(
+                        parts = listOf(
+                            MessagePart.Tool.Call("id1", "y", buildJsonObject { put("arg", JsonPrimitive(0)) }),
+                            MessagePart.Tool.Call("id2", "z", buildJsonObject { put("arg", JsonPrimitive(1)) })
+                        ),
+                        ResponseMetaInfo.Empty
+                    )
+                }
+            )
+            edge(node1 forwardTo nodeFinish onToolCalls { it.tool == "x" } transformed { "filtered" })
+            edge(
+                node1 forwardTo nodeFinish
+                    onToolCalls { true }
+                    transformed { it.toolCalls.joinToString(",") { call -> call.tool } }
+            )
+        }
+
+        checkStrategy(agentStrategy, expected = "y,z")
     }
 }

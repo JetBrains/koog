@@ -320,6 +320,8 @@ public open class FullAgentEdgeBuilder<IncomingOutput, IntermediateOutput, Outgo
     /**
      * Creates an edge that filters assistant messages containing tool calls matching the provided condition.
      * The default condition `onToolCalls { true }` accepts any message with at least one tool call.
+     * The condition only decides whether the edge is taken. All tool calls of the message are forwarded,
+     * matching or not, so that every call gets a result.
      *
      * @param condition A predicate that determines whether a tool call should be accepted.
      */
@@ -329,7 +331,7 @@ public open class FullAgentEdgeBuilder<IncomingOutput, IntermediateOutput, Outgo
     ): FullAgentEdgeBuilder<IncomingOutput, ToolCalls, OutgoingInput> =
         onMessageParts(MessagePart.Tool.Call::class.java)
             .onCondition { toolCalls -> toolCalls.any { condition.invoke(it) } }
-            .transformed<ToolCalls> { toolCalls -> ToolCalls(toolCalls.filter { condition.invoke(it) }) }
+            .transformed<ToolCalls> { toolCalls -> ToolCalls(toolCalls) }
 
     /**
      * Builds the edge between the source and destination nodes.
