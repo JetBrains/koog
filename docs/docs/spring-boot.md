@@ -422,6 +422,38 @@ The auto-configuration creates the following beans (when configured):
 
 **Solution:** Check that your environment variables are properly set and accessible to your Spring Boot application.
 
+### Bedrock fails with a null OkHttp response body
+
+If `BedrockLLMClient` fails at `ResponseBody.contentLength()` because `Response.body()` returned
+`null`, check the application's runtime classpath for competing OkHttp versions. The AWS SDK for
+Kotlin used by the Bedrock client supplies its own HTTP engine.
+
+Run the command for your build tool in the Spring Boot application module.
+
+=== "Gradle"
+
+    ```shell
+    ./gradlew dependencyInsight --configuration runtimeClasspath --dependency com.squareup.okhttp3
+    ```
+
+=== "Maven"
+
+    ```shell
+    mvn dependency:tree -Dscope=runtime '-Dincludes=com.squareup.okhttp3:*'
+    ```
+
+Look for both `okhttp:4.x` and `okhttp-jvm:5.x`. These artifacts have different names, so both
+can appear on the classpath and provide `okhttp3.Response`. If the JVM loads the 4.x class first,
+code compiled against 5.x can receive a null body where it expects an empty one.
+
+For example, Koog's Bedrock client 1.1.1 pulls in `okhttp-jvm:5.3.2` through the AWS SDK.
+The Spring Cloud 2025.0.3 BOM manages `okhttp` at 4.12.0, but only adds a version constraint.
+Another dependency must request `okhttp` for that JAR to appear.
+
+If you find both versions, trace the 4.x dependency to its source. Remove an unused direct
+dependency or upgrade the library that brings it in to a version compatible with the SDK's
+OkHttp release. Run the report again to confirm that the 4.x JAR is gone, then retry the request.
+
 ## Best Practices
 
 1. **Environment Variables**: Always use environment variables for API keys
