@@ -1,3 +1,40 @@
+# 1.5.0
+> Published 23 December 2026
+
+## Major Features
+
+- **A2A 1.0.1 SDK**: Rewrote Koog's A2A SDK (`a2a-*` and `agents-features-a2a-*`) for [A2A protocol 1.0.1](https://a2a-protocol.org/v1.0.1/specification/) with the JSON-RPC binding. The old A2A 0.3 SDK is frozen and relocated; see Deprecations for details. The core model follows the 1.0.1 `a2a.proto` with the ProtoJSON wire format. Ktor routes (`a2aJsonRpcTransportRoute`, `a2aAgentCardRoute`) replace the standalone HTTP server. The server adds `ListTasks`, `SubscribeToTask`, push notification config CRUD, an authentication/authorization hook, multi-tenancy plumbing, graceful shutdown and bounded stream queues. The client gains `listTasks`, `subscribeToTask`, `getExtendedAgentCard` and typed errors. The A2A docs are rewritten for 1.0, with a migration guide from 0.3 (#931, #2088, #2370)
+
+## Breaking Changes
+
+- **Kotlin 2.4.21**: Koog is now built with Kotlin 2.4.21. Non-JVM klibs (JS, WasmJS, iOS) require Kotlin 2.4+. JVM consumers can stay on Kotlin 2.3.10+ (#2328)
+- **Exposed 1.6.0**: `agents-features-sql` and `agents-features-chat-memory-sql` now use Exposed 1.6.0 (from 0.61.0), which includes the fix for CVE-2026-108474. These modules expose Exposed 1.x types in their public API, so code that passes a `Database`, implements `ExposedPersistenceFilter`, or subclasses `CheckpointsTable` / `ChatHistoryTable` must upgrade to Exposed 1.6.0 and change imports from `org.jetbrains.exposed.sql.*` to `org.jetbrains.exposed.v1.*` (#2321)
+
+## Breaking Changes in Beta modules
+
+- **A2A 1.0 SDK replaces 0.3**: The `a2a-*` and `agents-features-a2a-*` modules now contain the A2A 1.0 SDK, which is neither source- nor wire-compatible with 0.3. To stay on 0.3, switch to the relocated 0.3 SDK described in Deprecations (#2370)
+
+## Deprecations
+
+- **A2A 0.3 SDK**: The A2A 0.3 SDK is frozen and relocated to the `a2a-v0_3-*` / `agents-features-a2a-v0_3-*` artifacts and the `ai.koog.a2a.v0_3` / `ai.koog.agents.a2a.v0_3` packages, with unchanged behaviour and wire format, so both versions can be used side by side. All its public declarations are `@Deprecated(level = WARNING)` and point to the 1.0 SDK (#2370)
+
+## Bug Fixes
+
+- **Lock release on cancellation**: `RWLock` and `KeyedMutex` in `agents-utils` now release locks under `NonCancellable`, so a cancelled waiter or holder can no longer leak a lock (#2370)
+
+## Examples
+
+- **demo-compose-app on Koog 1.4.0**: Migrated the Compose Multiplatform demo from Koog 0.8.0 to 1.4.0 and the new graph DSL, and upgraded Kotlin, AGP, Compose Multiplatform, Gradle and Ktor. Added executable `js` and `wasmJs` binaries and fixed the Ollama provider not being restored from saved settings (#2106)
+
+## Documentation
+
+- **Security policy**: Added `SECURITY.md` describing how to report vulnerabilities privately (#2354)
+
+## Build & CI
+
+- **ABI validation by default**: ABI validation is now enabled by default and the API dumps are regenerated with the new dump tool (#2328)
+- **Dokka documents `protected` members**: The Dokka convention plugin now includes `protected` members in the API reference for all modules (#2370)
+
 # 1.4.0
 > Published 27 November 2026
 
