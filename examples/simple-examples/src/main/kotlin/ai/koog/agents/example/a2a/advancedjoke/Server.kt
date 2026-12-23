@@ -6,39 +6,43 @@ import ai.koog.a2a.model.AgentInterface
 import ai.koog.a2a.model.AgentSkill
 import ai.koog.a2a.model.TransportProtocol
 import ai.koog.a2a.server.A2AServer
-import ai.koog.a2a.transport.server.jsonrpc.http.HttpJSONRPCServerTransport
+import ai.koog.a2a.transport.jsonrpc.JsonRpcServerTransport
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aAgentCardRoute
+import ai.koog.a2a.transport.server.jsonrpc.http.a2aJsonRpcTransportRoute
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.server.cio.CIO
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
 
 private val logger = KotlinLogging.logger {}
 
 const val ADVANCED_JOKE_AGENT_PATH = "/advanced-joke-agent"
 const val ADVANCED_JOKE_AGENT_CARD_PATH = "$ADVANCED_JOKE_AGENT_PATH/agent-card.json"
 
-suspend fun main() {
+fun main() {
     logger.info { "Starting Advanced Joke A2A Agent on http://localhost:9999" }
 
     // Create agent card with capabilities - this agent supports streaming and tasks
     val agentCard = AgentCard(
-        protocolVersion = "0.3.0",
         name = "Advanced Joke Generator",
         description = "A sophisticated AI agent that generates jokes with clarifying questions and structured task flow",
         version = "1.0.0",
-        url = "http://localhost:9999$ADVANCED_JOKE_AGENT_PATH",
-        preferredTransport = TransportProtocol.JSONRPC,
-        additionalInterfaces = listOf(
+        supportedInterfaces = listOf(
             AgentInterface(
                 url = "http://localhost:9999$ADVANCED_JOKE_AGENT_PATH",
-                transport = TransportProtocol.JSONRPC,
+                protocolBinding = TransportProtocol.JSONRPC,
+                protocolVersion = "1.0",
             )
         ),
         capabilities = AgentCapabilities(
             streaming = true,  // Supports streaming responses
             pushNotifications = false,
-            stateTransitionHistory = false,
+            extendedAgentCard = false,
         ),
-        defaultInputModes = listOf("text"),
-        defaultOutputModes = listOf("text"),
+        defaultInputModes = listOf("text/plain"),
+        defaultOutputModes = listOf("text/plain"),
         skills = listOf(
             AgentSkill(
                 id = "advanced_joke_generation",
@@ -52,7 +56,6 @@ suspend fun main() {
                 tags = listOf("humor", "jokes", "entertainment", "interactive")
             )
         ),
-        supportsAuthenticatedExtendedCard = false
     )
 
     // Create agent executor
@@ -64,16 +67,16 @@ suspend fun main() {
         agentCard = agentCard,
     )
 
-    // Create and start server transport
-    val serverTransport = HttpJSONRPCServerTransport(a2aServer)
+    // Create server transport
+    val serverTransport = JsonRpcServerTransport(a2aServer)
 
     logger.info { "Advanced Joke Generator Agent ready at http://localhost:9999/$ADVANCED_JOKE_AGENT_PATH" }
-    serverTransport.start(
-        engineFactory = CIO,
-        port = 9999,
-        path = ADVANCED_JOKE_AGENT_PATH,
-        wait = true, // Block until server stops
-        agentCard = agentCard,
-        agentCardPath = ADVANCED_JOKE_AGENT_CARD_PATH
-    )
+    embeddedServer(CIO, port = 9999) {
+        install(SSE)
+
+        routing {
+            a2aJsonRpcTransportRoute(ADVANCED_JOKE_AGENT_PATH, serverTransport)
+            a2aAgentCardRoute(ADVANCED_JOKE_AGENT_CARD_PATH, agentCard)
+        }
+    }.start(wait = true) // Block until server stops
 }

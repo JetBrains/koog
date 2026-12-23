@@ -1,0 +1,39 @@
+package ai.koog.a2a.model
+
+import ai.koog.a2a.serialization.A2AJson
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class ResponsesSerializationTest {
+    private val json = A2AJson
+
+    @Test
+    fun testEmptyListTaskPushNotificationConfigsResponseDecodes() {
+        // ProtoJSON omits empty repeated fields, so an empty list arrives as `{}`.
+        assertEquals(
+            ListTaskPushNotificationConfigsResponse(),
+            json.decodeFromString<ListTaskPushNotificationConfigsResponse>("{}")
+        )
+    }
+
+    @Test
+    fun testListTasksResponseWithOmittedFieldsDecodes() {
+        // ProtoJSON omits fields that hold their default value, so an empty last page arrives as `{}`.
+        assertEquals(
+            ListTasksResponse(),
+            json.decodeFromString<ListTasksResponse>("{}")
+        )
+        assertEquals(
+            ListTasksResponse(pageSize = 50),
+            json.decodeFromString<ListTasksResponse>("""{"pageSize": 50}""")
+        )
+    }
+
+    @Test
+    fun testListTasksResponseAlwaysEncodesEveryField() {
+        assertEquals(
+            """{"tasks":[],"nextPageToken":"","pageSize":0,"totalSize":0}""",
+            json.encodeToString(ListTasksResponse())
+        )
+    }
+}

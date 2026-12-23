@@ -32,6 +32,14 @@ dependencies {
     //noinspection UseTomlInstead
     implementation("ai.koog:a2a-transport-client-jsonrpc-http")
     //noinspection UseTomlInstead
+    implementation("ai.koog:agents-features-a2a-v0_3-server")
+    //noinspection UseTomlInstead
+    implementation("ai.koog:agents-features-a2a-v0_3-client")
+    //noinspection UseTomlInstead
+    implementation("ai.koog:a2a-v0_3-transport-server-jsonrpc-http")
+    //noinspection UseTomlInstead
+    implementation("ai.koog:a2a-v0_3-transport-client-jsonrpc-http")
+    //noinspection UseTomlInstead
     implementation("ai.koog:agents-features-acp")
     //noinspection UseTomlInstead
     testImplementation("ai.koog:agents-test")
@@ -154,6 +162,12 @@ registerRunExampleTask("runExampleSimpleJokeAgentClient", "ai.koog.agents.exampl
 // Advanced joke generation
 registerRunExampleTask("runExampleAdvancedJokeAgentServer", "ai.koog.agents.example.a2a.advancedjoke.ServerKt")
 registerRunExampleTask("runExampleAdvancedJokeAgentClient", "ai.koog.agents.example.a2a.advancedjoke.ClientKt")
+
+// Deprecated A2A 0.3 SDK examples
+registerRunExampleTask("runExampleSimpleJokeAgentServerV0_3", "ai.koog.agents.example.a2a.v0_3.simplejoke.ServerKt")
+registerRunExampleTask("runExampleSimpleJokeAgentClientV0_3", "ai.koog.agents.example.a2a.v0_3.simplejoke.ClientKt")
+registerRunExampleTask("runExampleAdvancedJokeAgentServerV0_3", "ai.koog.agents.example.a2a.v0_3.advancedjoke.ServerKt")
+registerRunExampleTask("runExampleAdvancedJokeAgentClientV0_3", "ai.koog.agents.example.a2a.v0_3.advancedjoke.ClientKt")
 
 
 /*

@@ -63,9 +63,27 @@ nav:
       - Model Context Protocol: model-context-protocol.md
       - A2A Protocol:
           - a2a/index.md
-          - A2A server implementation: a2a/a2a-server.md
-          - A2A client implementation: a2a/a2a-client.md
+          - Getting started: a2a/getting-started.md
+          - A2A server:
+              - a2a/server/index.md
+              - HTTP transport: a2a/server/transport.md
+              - Agent executor: a2a/server/agent-executor.md
+              - Responses and streaming: a2a/server/streaming.md
+              - Storage and tenants: a2a/server/storage.md
+              - Push notifications: a2a/server/push-notifications.md
+              - Security: a2a/server/security.md
+              - Shutdown: a2a/server/shutdown.md
+          - A2A client:
+              - a2a/client/index.md
+              - Calls and streaming: a2a/client/calls.md
+          - Errors: a2a/errors.md
           - A2A and Koog integration: a2a/a2a-koog-integration.md
+          - Migrating from 0.3: a2a/migration-from-v0_3.md
+          - A2A 0.3 (deprecated):
+              - a2a/v0_3/index.md
+              - A2A 0.3 server: a2a/v0_3/a2a-server.md
+              - A2A 0.3 client: a2a/v0_3/a2a-client.md
+              - A2A 0.3 and Koog integration: a2a/v0_3/a2a-koog-integration.md
       - Agent Client Protocol: agent-client-protocol.md
       - LLM parameters: llm-parameters.md
       - Model capabilities: model-capabilities.md
@@ -157,8 +175,10 @@ plugins:
         'class-based-tools.md': 'tools/class-based-tools.md'
         'annotation-based-tools.md': 'tools/annotation-based-tools.md'
         'a2a-protocol-overview.md': 'a2a/index.md'
-        'a2a-server.md': 'a2a/a2a-server.md'
-        'a2a-client.md': 'a2a/a2a-client.md'
+        'a2a-server.md': 'a2a/server/index.md'
+        'a2a/a2a-server.md': 'a2a/server/index.md'
+        'a2a-client.md': 'a2a/client/index.md'
+        'a2a/a2a-client.md': 'a2a/client/index.md'
         'a2a-koog-integration.md':  'a2a/a2a-koog-integration.md'
   - llmstxt:
       markdown_description: Koog is a Kotlin-based framework designed to build and run AI agents entirely in idiomatic Kotlin.
@@ -168,7 +188,7 @@ plugins:
         Documentation:
           - index.md: This page provides a general overview of the Koog framework, its key features and setup.
           - key-features.md: This page provides a list of key features of the Koog framework.
-          - module-versioning.md: This page explains the Koog module stability model — stable modules (1.4.0) have guaranteed APIs, while beta modules (1.4.0-beta) are experimental and may change.
+          - module-versioning.md: This page explains the Koog module stability model — stable modules (1.5.0) have guaranteed APIs, while beta modules (1.5.0-beta) are experimental and may change.
           - llm-providers.md: This page provides a list of LLM providers supported by Koog.
           - glossary.md: This page provides explanations of key terms and concepts related to Koog and agentic development.
         Quickstart:
@@ -218,10 +238,21 @@ plugins:
         Model Context Protocol:
           - model-context-protocol.md: This page provides details about Koog integration with MCP servers, which allows you to incorporate MCP tools into your Koog agents.
         A2A Protocol:
-          - a2a/index.md: This page provides an overview of the A2A (Agent-to-Agent) protocol implementation in the Koog agentic framework.
-          - a2a/a2a-server.md: This page provides details about the A2A server implementation in the Koog agentic framework. The A2A server is responsible for handling requests from A2A clients according to the A2A protocol specification.
-          - a2a/a2a-client.md: This page provides details about the A2A client implementation in the Koog agentic framework. The A2A client is responsible for sending requests to A2A servers according to the A2A protocol specification.
-          - a2a/a2a-koog-integration.md: This page provides details about the integration of A2A with Koog agents. It includes information about how to define your agent as A2A server and connect it to the Koog agent system.
+          - a2a/index.md: This page provides an overview of the A2A (Agent-to-Agent) protocol, the protocol concepts, the modules of the A2A implementation in the Koog agentic framework, and the supported protocol versions (1.0 and the deprecated 0.3).
+          - a2a/getting-started.md: This page shows how to build a minimal A2A server with an echo agent, serve it over HTTP JSON-RPC with Ktor, and call it with an A2A client.
+          - a2a/server/index.md: This page explains how to set up an A2A server in the Koog agentic framework, including the A2AServer parameters, the agent card, the extended agent card, and how to extend the server.
+          - a2a/server/transport.md: This page describes the HTTP JSON-RPC transport of the A2A server, including the Ktor routes, the agent card route and its HTTP caching, the call context, extensions, protocol version checks, and the SSE heartbeat.
+          - a2a/server/agent-executor.md: This page describes how to implement the logic of an A2A agent with AgentExecutor, including turns, request context, sending events, task states, failures, cancellation, and conversation memory with MessageStorage.
+          - a2a/server/streaming.md: This page describes what the A2A server sends for SendMessage, SendStreamingMessage, and SubscribeToTask, the historyLength limit, and how StreamDeliveryConfig (Evict and Suspend) handles clients that read streams too slowly, including the SLOW_CONSUMER error and how to recover from it.
+          - a2a/server/storage.md: This page describes the storages of the A2A server (TaskStorage, PushNotificationConfigStorage, MessageStorage), what the server guarantees to a storage, how to scope data by the caller, and how tenants work.
+          - a2a/server/push-notifications.md: This page describes how to enable push notifications in the A2A server, how push notification configs are managed and validated, how events are delivered to webhooks (PushDeliveryConfig), how failures are handled, and how to use or write a PushNotificationSender.
+          - a2a/server/security.md: This page describes how to secure an A2A server with Ktor authentication, passing the user in the ServerCallContext, authorizing operations in checkRequest, the authentication and permission errors, and scoping storages by user.
+          - a2a/server/shutdown.md: This page describes how to shut down an A2AServer gracefully with shutdown and cancel, what happens to running turns, streams, and push notifications, and the order of stopping the server and the Ktor application.
+          - a2a/errors.md: This page lists the A2A error codes and exceptions shared by the A2A server and client, the error details (ErrorInfo reasons), how the server maps exceptions to error responses, and how the client reports errors.
+          - a2a/client/index.md: This page explains how to connect an A2A client to an agent in the Koog agentic framework, including agent card resolvers, interface selection, HttpJsonRpcClientTransport, tenants, the A2A-Version header, ClientCallContext and extensions, and timeouts.
+          - a2a/client/calls.md: This page describes the operations of the A2A client, including SendMessage (blocking and non-blocking) and the Message or Task result, streaming and SubscribeToTask, recovery from ended or slow-client streams, GetTask, ListTasks, CancelTask, push notification configs, the extended agent card, and capability checks.
+          - a2a/a2a-koog-integration.md: This page describes the integration of A2A with Koog agents, including serving a Koog agent over A2A with the A2AAgentServer feature, calling A2A agents from a Koog agent with the A2AAgentClient feature, writing your own nodes and node factory functions, converting between A2A and Koog messages (MessageA2AMetadata), and the simplejoke and advancedjoke examples.
+          - a2a/migration-from-v0_3.md: This page explains how to migrate from the deprecated A2A 0.3 SDK to the A2A 1.0 SDK in Koog, including the 0.3 artifacts and packages, the deprecation warnings, the metadata key of stored messages, the protocol and API changes, the wire compatibility of the two versions, and how to run both versions in one Ktor application during a transition.
         Agent Client Protocol:
           - agent-client-protocol.md: This page provides details about the Agent Client Protocol (ACP) integration in Koog, which enables AI agents to communicate with client applications through a standardized, bidirectional interface.
         LLM Parameters:
@@ -303,6 +334,7 @@ copyright: Copyright © 2000-2025 JetBrains s.r.o.
 extra:
   status:
     beta: Beta — experimental API, may change in future releases
+    deprecated: Deprecated — use A2A 1.0
   social:
     - icon: fontawesome/brands/slack
       link: https://docs.koog.ai/koog-slack-channel/

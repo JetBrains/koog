@@ -1,8 +1,11 @@
 package ai.koog.agents.a2a.server.feature
 
-import ai.koog.a2a.model.MessageSendParams
-import ai.koog.a2a.server.session.RequestContext
-import ai.koog.a2a.server.session.SessionEventProcessor
+import ai.koog.a2a.model.Message
+import ai.koog.a2a.model.SendMessageRequest
+import ai.koog.a2a.server.agent.AgentExecutor
+import ai.koog.a2a.server.turn.RequestContext
+import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.sendStatusUpdate
 import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.agent.context.AIAgentContext
 import ai.koog.agents.core.agent.context.featureOrThrow
@@ -20,45 +23,76 @@ import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
 
 /**
- * Agent feature that enables A2A server mode by providing access to the request context and event processor
- * from within agent strategies.
+ * Agent feature that gives every node of the agent access to the current A2A turn: the [RequestContext] of the
+ * request and the [TurnEventProcessor] the events are sent to.
  *
- * This feature is designed to be used within agents that are hosted as A2A servers via [ai.koog.a2a.server.agent.AgentExecutor].
- * When installed, it makes the [context] and [eventProcessor] available to agent nodes, allowing them to:
- * - Access incoming A2A messages and task information
- * - Send outgoing messages and task events back to the client
- * - Interact with message and task storage
- * - Manage the A2A session lifecycle
+ * The feature adds no nodes: write the nodes your workflow needs, and read the turn through [withA2AAgentServer].
+ * Install it from an [AgentExecutor], which creates the agent for each turn.
  *
- * The feature provides convenience nodes for common A2A operations like
- * sending messages, updating task status, and accessing storage.
+ * ### Turn rules
  *
- * @property context The A2A [RequestContext] from [ai.koog.a2a.server.agent.AgentExecutor.execute]
- * @property eventProcessor The A2A [SessionEventProcessor] from [ai.koog.a2a.server.agent.AgentExecutor.execute]
+ * The rules are owned by [AgentExecutor.execute] and [TurnEventProcessor]. In short:
+ * - The turn ends when [AgentExecutor.execute] returns, so the executor must run the agent to completion.
+ * - Before the agent finishes, send a terminal or an interrupted task status, e.g. with [sendStatusUpdate].
+ * - A [Message] reply closes the turn, and is allowed only for a turn that doesn't continue a task.
  *
- * @see ai.koog.a2a.server.agent.AgentExecutor
- * @see ai.koog.a2a.server.session.RequestContext
- * @see ai.koog.a2a.server.session.SessionEventProcessor
+ * ### Message storage
+ *
+ * The feature has no message storage: bind your own, e.g.
+ * `ContextMessageStorage(context.contextId, context.callContext, storage)`.
+ *
+ * ### Example
+ *
+ * Install the feature in an executor:
+ * ```kotlin
+ * class MyAgentExecutor : AgentExecutor {
+ *     override suspend fun execute(context: RequestContext<SendMessageRequest>, eventProcessor: TurnEventProcessor) {
+ *         val agent = AIAgent(promptExecutor, strategy = strategy, llmModel = model) {
+ *             install(A2AAgentServer) {
+ *                 this.context = context
+ *                 this.eventProcessor = eventProcessor
+ *             }
+ *         }
+ *         agent.run(context.params.message.parts.filterIsInstance<TextPart>().joinToString("\n") { it.text })
+ *     }
+ * }
+ * ```
+ *
+ * Then use the turn in a node, for example a node factory that completes the task with the agent's answer:
+ * ```kotlin
+ * fun nodeCompleteA2ATask(name: String? = null): AIAgentNodeDelegate<String, String> =
+ *     node(name) { answer ->
+ *         withA2AAgentServer {
+ *             eventProcessor.sendTask(TaskState.TASK_STATE_WORKING)
+ *             eventProcessor.sendStatusUpdate(
+ *                 TaskState.TASK_STATE_COMPLETED,
+ *                 eventProcessor.agentMessage(listOf(TextPart(answer))),
+ *             )
+ *         }
+ *         answer
+ *     }
+ * ```
+ *
+ * @property context The [RequestContext] passed to [AgentExecutor.execute].
+ * @property eventProcessor The [TurnEventProcessor] passed to [AgentExecutor.execute].
  */
 public class A2AAgentServer(
-    public val context: RequestContext<MessageSendParams>,
-    public val eventProcessor: SessionEventProcessor
+    public val context: RequestContext<SendMessageRequest>,
+    public val eventProcessor: TurnEventProcessor
 ) {
     /**
-     * Configuration for the [A2AAgentServer] feature.
+     * Configuration of the [A2AAgentServer] feature; both properties must be set.
      */
     public class Config : FeatureConfig() {
         /**
-         * The A2A [RequestContext] from [ai.koog.a2a.server.agent.AgentExecutor.execute]
-         * @see RequestContext
+         * The [RequestContext] passed to [AgentExecutor.execute].
          */
-        public lateinit var context: RequestContext<MessageSendParams>
+        public lateinit var context: RequestContext<SendMessageRequest>
 
         /**
-         * The A2A [SessionEventProcessor] from [ai.koog.a2a.server.agent.AgentExecutor.execute]
-         * @see SessionEventProcessor
+         * The [TurnEventProcessor] passed to [AgentExecutor.execute].
          */
-        public lateinit var eventProcessor: SessionEventProcessor
+        public lateinit var eventProcessor: TurnEventProcessor
     }
 
     /**
@@ -106,20 +140,16 @@ public class A2AAgentServer(
 }
 
 /**
- * Retrieves the [A2AAgentServer] feature from the agent context.
+ * Returns the [A2AAgentServer] feature installed in the agent.
  *
- * @return The installed A2AAgentExecutor feature
- * @throws IllegalStateException if the feature is not installed
+ * @throws IllegalStateException If the feature is not installed.
  */
 public fun AIAgentContext.a2aAgentServer(): A2AAgentServer = featureOrThrow(A2AAgentServer.Feature)
 
 /**
- * Executes an action with the [A2AAgentServer] feature as the receiver.
- * This is a convenience function that retrieves the feature and provides it as the receiver for the action block.
+ * Runs [action] with the [A2AAgentServer] feature installed in the agent as the receiver, and returns its result.
  *
- * @param action The action to execute with A2AAgentExecutor as receiver
- * @return The result of the action
- * @throws IllegalStateException if the feature is not installed
+ * @throws IllegalStateException If the feature is not installed.
  */
 @OptIn(ExperimentalContracts::class)
 public inline fun <T> AIAgentContext.withA2AAgentServer(action: A2AAgentServer.() -> T): T {

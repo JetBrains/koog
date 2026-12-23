@@ -69,6 +69,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
 
       - name: Assemble with Gradle Wrapper
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096M"
         run: ./gradlew assemble ktlintCheck
 
       - name: Check ABI compatibility

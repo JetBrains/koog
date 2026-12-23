@@ -242,8 +242,26 @@ tasks {
 }
 
 dependencies {
+    dokka(project(":a2a-v0_3:a2a-v0_3-client"))
+    dokka(project(":a2a-v0_3:a2a-v0_3-core"))
+    dokka(project(":a2a-v0_3:a2a-v0_3-server"))
+    dokka(project(":a2a-v0_3:a2a-v0_3-transport:a2a-v0_3-transport-client-jsonrpc-http"))
+    dokka(project(":a2a-v0_3:a2a-v0_3-transport:a2a-v0_3-transport-core-jsonrpc"))
+    dokka(project(":a2a-v0_3:a2a-v0_3-transport:a2a-v0_3-transport-server-jsonrpc-http"))
+    dokka(project(":a2a-v0_3:agents-features-a2a-v0_3-client"))
+    dokka(project(":a2a-v0_3:agents-features-a2a-v0_3-core"))
+    dokka(project(":a2a-v0_3:agents-features-a2a-v0_3-server"))
+    dokka(project(":a2a:a2a-client"))
+    dokka(project(":a2a:a2a-core"))
+    dokka(project(":a2a:a2a-server"))
+    dokka(project(":a2a:a2a-transport:a2a-transport-client-jsonrpc-http"))
+    dokka(project(":a2a:a2a-transport:a2a-transport-core-jsonrpc"))
+    dokka(project(":a2a:a2a-transport:a2a-transport-server-jsonrpc-http"))
     dokka(project(":agents:agents-core"))
     dokka(project(":agents:agents-ext"))
+    dokka(project(":agents:agents-features:agents-features-a2a-client"))
+    dokka(project(":agents:agents-features:agents-features-a2a-core"))
+    dokka(project(":agents:agents-features:agents-features-a2a-server"))
     dokka(project(":agents:agents-features:agents-features-event-handler"))
     dokka(project(":agents:agents-features:agents-features-longterm-memory"))
     dokka(project(":agents:agents-features:agents-features-memory"))
@@ -421,7 +439,7 @@ tasks.register("listModules") {
 apply<CheckSplitPackagesPlugin>()
 
 extensions.getByType<CheckSplitPackagesExtension>().apply {
-    includeProjects = setOf(":agents:", ":embeddings:", ":prompt:", ":koog-spring-boot-starter", ":rag:")
+    includeProjects = setOf(":agents:", ":embeddings:", ":prompt:", ":koog-spring-boot-starter", ":rag:", ":a2a:", ":a2a-v0_3:")
     failOnError = true
     includePackages = setOf("ai.koog")
 }

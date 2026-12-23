@@ -1,229 +1,169 @@
 package ai.koog.a2a.test.tck
 
-import ai.koog.a2a.model.Artifact
-import ai.koog.a2a.model.Message
-import ai.koog.a2a.model.MessageSendParams
-import ai.koog.a2a.model.Role
-import ai.koog.a2a.model.Task
-import ai.koog.a2a.model.TaskArtifactUpdateEvent
-import ai.koog.a2a.model.TaskIdParams
+import ai.koog.a2a.model.CancelTaskRequest
+import ai.koog.a2a.model.DataPart
+import ai.koog.a2a.model.FileBytesPart
+import ai.koog.a2a.model.FileUrlPart
+import ai.koog.a2a.model.Part
+import ai.koog.a2a.model.SendMessageRequest
 import ai.koog.a2a.model.TaskState
-import ai.koog.a2a.model.TaskStatus
-import ai.koog.a2a.model.TaskStatusUpdateEvent
 import ai.koog.a2a.model.TextPart
 import ai.koog.a2a.server.agent.AgentExecutor
-import ai.koog.a2a.server.session.RequestContext
-import ai.koog.a2a.server.session.SessionEventProcessor
-import io.ktor.utils.io.CancellationException
+import ai.koog.a2a.server.turn.RequestContext
+import ai.koog.a2a.server.turn.TurnEventProcessor
+import ai.koog.a2a.server.turn.agentMessage
+import ai.koog.a2a.server.turn.sendArtifact
+import ai.koog.a2a.server.turn.sendStatusUpdate
+import ai.koog.a2a.server.turn.sendTask
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlin.time.Clock
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.seconds
 
-@OptIn(ExperimentalUuidApi::class)
+/**
+ * Agent of the TCK system under test. The TCK selects the behavior by the prefix of the message id
+ * (`tck-<scenario>-<session>`), see [Scenario].
+ *
+ * For a new task the first event is the [ai.koog.a2a.model.Task]; for an existing task only status and artifact updates are sent.
+ * Every scenario reaches a terminal or an interrupted state, so that no stream stays open.
+ */
 class TckAgentExecutor : AgentExecutor {
-    override suspend fun execute(
-        context: RequestContext<MessageSendParams>,
-        eventProcessor: SessionEventProcessor
-    ) {
-        val userMessage = context.params.message
-        val userInput = userMessage.parts.filterIsInstance<TextPart>()
-            .joinToString(" ") { it.text }
-            .lowercase()
+    private enum class Scenario(val prefix: String) {
+        COMPLETE_TASK("tck-complete-task"),
+        INPUT_REQUIRED("tck-input-required"),
+        ARTIFACT_TEXT("tck-artifact-text"),
+        ARTIFACT_FILE("tck-artifact-file"),
+        ARTIFACT_FILE_URL("tck-artifact-file-url"),
+        ARTIFACT_DATA("tck-artifact-data"),
+        MESSAGE_RESPONSE("tck-message-response"),
+        REJECT_TASK("tck-reject-task"),
+        STREAM_COMPLETE("tck-stream-002"),
+        STREAM_001("tck-stream-001"),
+        STREAM_003("tck-stream-003"),
+        STREAM_ORDERING("tck-stream-ordering-001"),
+        STREAM_ARTIFACT_TEXT("tck-stream-artifact-text"),
+        STREAM_ARTIFACT_FILE("tck-stream-artifact-file"),
+        STREAM_ARTIFACT_CHUNKED("tck-stream-artifact-chunked"),
+        RESUBSCRIBE("test-resubscribe-message-id"),
+    }
 
-        if (userInput.isBlank()) {
+    // Longest prefix first, so that `tck-artifact-file-url` wins over `tck-artifact-file`.
+    private val scenarios = Scenario.entries.sortedByDescending { it.prefix.length }
+
+    override suspend fun execute(
+        context: RequestContext<SendMessageRequest>,
+        eventProcessor: TurnEventProcessor
+    ) {
+        val messageId = context.params.message.messageId
+        val scenario = scenarios.firstOrNull { messageId.startsWith(it.prefix) }
+
+        if (scenario == Scenario.MESSAGE_RESPONSE) {
             eventProcessor.sendMessage(
-                Message(
-                    messageId = Uuid.random().toString(),
-                    role = Role.Agent,
-                    parts = listOf(TextPart("Hello! Please provide a message for me to respond to.")),
-                    contextId = context.contextId
-                )
+                eventProcessor.agentMessage(listOf(TextPart("Direct message response")), taskId = null)
             )
             return
         }
 
-        val taskId = context.taskId
+        val events = Events(eventProcessor)
 
-        try {
-            if (context.task == null) {
-                processNewTask(context, eventProcessor, userMessage, userInput)
-            } else {
-                processExistingTask(context, eventProcessor, userMessage, userInput)
+        if (context.task == null) {
+            eventProcessor.sendTask()
+        }
+
+        when (scenario) {
+            Scenario.INPUT_REQUIRED -> events.status(TaskState.TASK_STATE_INPUT_REQUIRED)
+
+            Scenario.ARTIFACT_TEXT -> {
+                events.artifact(TextPart("Generated text content"))
+                events.status(TaskState.TASK_STATE_COMPLETED)
             }
-        } catch (e: CancellationException) {
-            // Propagate cancellation exception
-            throw e
-        } catch (e: Exception) {
-            // Handle errors by marking task as failed
-            val errorMessage = "Error processing request: ${e.message}"
-            val failedStatus = TaskStatusUpdateEvent(
-                contextId = context.contextId,
-                taskId = taskId,
-                status = TaskStatus(
-                    state = TaskState.Failed,
-                    message = Message(
-                        messageId = Uuid.random().toString(),
-                        role = Role.Agent,
-                        parts = listOf(TextPart(errorMessage)),
-                        contextId = context.contextId,
-                        taskId = taskId
-                    ),
-                    timestamp = Clock.System.now()
-                ),
-                final = true
-            )
-            eventProcessor.sendTaskEvent(failedStatus)
+
+            Scenario.ARTIFACT_FILE -> {
+                events.artifact(FileBytesPart(raw = "tck".encodeToByteArray(), filename = "output.txt", mediaType = "text/plain"))
+                events.status(TaskState.TASK_STATE_COMPLETED)
+            }
+
+            Scenario.ARTIFACT_FILE_URL -> {
+                events.artifact(
+                    FileUrlPart(url = "https://example.com/output.txt", filename = "output.txt", mediaType = "text/plain")
+                )
+                events.status(TaskState.TASK_STATE_COMPLETED)
+            }
+
+            Scenario.ARTIFACT_DATA -> {
+                events.artifact(
+                    DataPart(
+                        buildJsonObject {
+                            put("key", "value")
+                            put("count", 42)
+                        }
+                    )
+                )
+                events.status(TaskState.TASK_STATE_COMPLETED)
+            }
+
+            Scenario.REJECT_TASK -> events.status(TaskState.TASK_STATE_REJECTED)
+
+            Scenario.STREAM_COMPLETE -> events.status(TaskState.TASK_STATE_COMPLETED)
+
+            Scenario.STREAM_001,
+            Scenario.STREAM_003,
+            Scenario.STREAM_ORDERING,
+            Scenario.STREAM_ARTIFACT_TEXT,
+            Scenario.STREAM_ARTIFACT_FILE -> {
+                events.status(TaskState.TASK_STATE_WORKING)
+                events.artifact(TextPart("Generated text content"))
+                events.status(TaskState.TASK_STATE_COMPLETED)
+            }
+
+            Scenario.STREAM_ARTIFACT_CHUNKED -> {
+                events.status(TaskState.TASK_STATE_WORKING)
+                events.artifact(TextPart("chunk-1 "), append = false, lastChunk = false)
+                events.artifact(TextPart("chunk-2"), append = true, lastChunk = true)
+                events.status(TaskState.TASK_STATE_COMPLETED)
+            }
+
+            Scenario.RESUBSCRIBE -> {
+                events.status(TaskState.TASK_STATE_WORKING)
+                // Two times the TCK streaming timeout, so that a client can resubscribe to the running task.
+                delay(4.seconds)
+                events.status(TaskState.TASK_STATE_COMPLETED)
+            }
+
+            Scenario.COMPLETE_TASK -> events.status(TaskState.TASK_STATE_COMPLETED, "Hello from TCK")
+
+            // Unknown prefixes complete the task as well, so that the TCK never waits on an open stream.
+            else -> events.status(TaskState.TASK_STATE_COMPLETED, "Unhandled messageId prefix: $messageId")
         }
     }
 
     override suspend fun cancel(
-        context: RequestContext<TaskIdParams>,
-        eventProcessor: SessionEventProcessor,
+        context: RequestContext<CancelTaskRequest>,
+        eventProcessor: TurnEventProcessor,
         agentJob: Deferred<Unit>?
     ) {
-        val taskId = context.taskId
-        // Cancel the coroutine job if provided
         agentJob?.cancelAndJoin()
-
-        // Send cancellation event
-        val canceledStatus = TaskStatusUpdateEvent(
-            contextId = context.contextId,
-            taskId = taskId,
-            status = TaskStatus(
-                state = TaskState.Canceled,
-                timestamp = Clock.System.now()
-            ),
-            final = true
+        eventProcessor.sendStatusUpdate(
+            TaskState.TASK_STATE_CANCELED,
+            eventProcessor.agentMessage(listOf(TextPart("Task canceled"))),
         )
-        eventProcessor.sendTaskEvent(canceledStatus)
     }
 
-    private suspend fun processNewTask(
-        context: RequestContext<MessageSendParams>,
-        eventProcessor: SessionEventProcessor,
-        userMessage: Message,
-        userInput: String,
-    ) {
-        val task = Task(
-            id = context.taskId,
-            contextId = context.contextId,
-            status = TaskStatus(
-                state = TaskState.Submitted,
-                timestamp = Clock.System.now()
-            ),
-            history = listOf(userMessage)
+    private class Events(private val eventProcessor: TurnEventProcessor) {
+        suspend fun status(state: TaskState, text: String? = null) = eventProcessor.sendStatusUpdate(
+            state,
+            text?.let { eventProcessor.agentMessage(listOf(TextPart(it))) },
         )
 
-        // Send initial task event
-        eventProcessor.sendTaskEvent(task)
-
-        // Short delay to allow tests to see submitted state
-        delay(200)
-
-        // Update to working state
-        val workingStatus = TaskStatusUpdateEvent(
-            contextId = context.contextId,
-            taskId = task.id,
-            status = TaskStatus(
-                state = TaskState.Working,
-                timestamp = Clock.System.now()
-            ),
-            final = false
-        )
-        eventProcessor.sendTaskEvent(workingStatus)
-
-        // Short delay for working state
-        delay(200)
-
-        // Process the request
-        val result = processUserInput(userInput)
-        delay(200) // Brief processing delay
-
-        // Create artifact with result
-        val artifact = Artifact(
-            artifactId = "response",
-            parts = listOf(TextPart(result)),
-            description = "Agent response to user message."
-        )
-
-        val artifactEvent = TaskArtifactUpdateEvent(
-            taskId = task.id,
-            contextId = context.contextId,
-            artifact = artifact,
-            append = false
-        )
-        eventProcessor.sendTaskEvent(artifactEvent)
-
-        // Mark task as completed
-        val completedStatus = TaskStatusUpdateEvent(
-            contextId = context.contextId,
-            taskId = task.id,
-            status = TaskStatus(
-                state = TaskState.InputRequired,
-                message = Message(
-                    messageId = Uuid.random().toString(),
-                    role = Role.Agent,
-                    parts = listOf(TextPart(result)),
-                    contextId = context.contextId,
-                    taskId = task.id
-                ),
-                timestamp = Clock.System.now()
-            ),
-            final = true
-        )
-        eventProcessor.sendTaskEvent(completedStatus)
-    }
-
-    private suspend fun processExistingTask(
-        context: RequestContext<MessageSendParams>,
-        eventProcessor: SessionEventProcessor,
-        userMessage: Message,
-        userInput: String,
-    ) {
-        eventProcessor.sendTaskEvent(
-            TaskStatusUpdateEvent(
-                taskId = context.taskId,
-                contextId = context.contextId,
-                status = TaskStatus(
-                    state = TaskState.Working,
-                    timestamp = Clock.System.now(),
-                    message = userMessage
-                ),
-                final = false
+        suspend fun artifact(part: Part, append: Boolean? = null, lastChunk: Boolean? = null) =
+            eventProcessor.sendArtifact(
+                parts = listOf(part),
+                artifactId = "tck-artifact",
+                name = "tck-artifact",
+                append = append,
+                lastChunk = lastChunk,
             )
-        )
-
-        delay(100)
-
-        eventProcessor.sendTaskEvent(
-            TaskStatusUpdateEvent(
-                taskId = context.taskId,
-                contextId = context.contextId,
-                status = TaskStatus(
-                    state = TaskState.Completed,
-                    timestamp = Clock.System.now(),
-                    message = Message(
-                        messageId = Uuid.random().toString(),
-                        role = Role.Agent,
-                        parts = listOf(TextPart("Task completed successfully!")),
-                        contextId = context.contextId,
-                        taskId = context.taskId
-                    )
-                ),
-                final = true
-            )
-        )
-    }
-
-    private fun processUserInput(input: String): String {
-        return when {
-            "hello" in input || "hi" in input -> "Hello World! Nice to meet you!"
-            "how are you" in input -> "I'm doing great! Thanks for asking. How can I help you today?"
-            "goodbye" in input || "bye" in input -> "Goodbye! Have a wonderful day!"
-            else -> "Hello World! You said: '$input'. Thanks for your message!"
-        }
     }
 }
