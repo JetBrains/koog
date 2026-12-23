@@ -2,6 +2,7 @@ name: Deploy Docs to GitHub Pages
 
 on:
   workflow_dispatch:
+  workflow_call:  # Reused by deploy-all-docs.yml
 
 jobs:
   check-branch:
@@ -15,6 +16,7 @@ jobs:
           exit 1
 
   deploy-docs-koog-ai:
+    needs: check-branch
     runs-on: ubuntu-latest
 
     permissions:

@@ -15,68 +15,13 @@ jobs:
           exit 1
 
   deploy-dokka-docs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      BRANCH_KOOG_IS_RELEASING_FROM: ${{ github.ref_name }}
-    steps:
-      - name: Checkout project
-        uses: actions/checkout@v6
-
-      - name: Set up JDK
-        uses: actions/setup-java@v5
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Build Dokka docs
-        run: ./gradlew dokkaGenerate
-
-      - name: Debug listing build folder
-        run: ls -R build
-
-      - name: Push to docs repo
-        run: |
-          git config --global user.name "github-actions"
-          git config --global user.email "github-actions@github.com"
-
-          cd build/dokka/html
-
-          echo "api.koog.ai" > CNAME
-
-          git init
-          git remote add origin https://x-access-token:${{ secrets.DOCS_DEPLOY_TOKEN }}@github.com/JetBrains/koog-api-docs.git
-          git checkout -b main
-          git add .
-          git commit -m "Update docs"
-          git push --force origin main
+    needs: check-branch
+    uses: ./.github/workflows/deploy-dokka-docs.yml
+    secrets:
+      DOCS_DEPLOY_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
 
   deploy-gh-pages:
-    runs-on: ubuntu-latest
-
+    needs: check-branch
     permissions:
       contents: write
-
-    steps:
-      - name: Configure Git
-        run: |
-          git config --global core.autocrlf input
-      - uses: actions/checkout@v6
-
-      # Using setup-python on CI to install Python might be faster than with uv (official uv recommendation)
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: "./docs/.python-version"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.8.15"
-          enable-cache: true
-
-      - name: Deploy docs
-        working-directory: ./docs
-        run: |
-          uv sync --frozen --all-extras
-          uv run mkdocs gh-deploy --force
+    uses: ./.github/workflows/deploy-koog-ai-docs.yml
