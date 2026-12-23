@@ -23,7 +23,8 @@ You can find ready-to-use MCP servers in the [MCP Marketplace](https://mcp.so/) 
 The MCP servers support the following transport protocols to communicate with agents:
 
 * Standard input/output (stdio) transport protocol used to communicate with the MCP servers running as separate processes. For example, a Docker container or a CLI tool.
-* Server-sent events (SSE) transport protocol (optional) used to communicate with the MCP servers over HTTP.
+* Streamable HTTP transport protocol used to communicate with remote MCP servers over HTTP.
+* Server-sent events (SSE) transport protocol (optional) used for legacy HTTP-based MCP servers.
 
 ## Integration with Koog
 
@@ -31,7 +32,7 @@ The Koog framework integrates with MCP using the [MCP SDK](https://github.com/mo
 
 This integration lets the Koog agents perform the following:
 
-* Connect to MCP servers through various transport mechanisms (stdio, SSE).
+* Connect to MCP servers through various transport mechanisms (stdio, Streamable HTTP, SSE).
 * Retrieve available tools from an MCP server.
 * Transform MCP tools into the Koog tool interface.
 * Register the transformed tools in a tool registry.
@@ -45,7 +46,7 @@ Here are the main components of the MCP integration in Koog:
 |---------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
 | [`McpTool`](api:agents-mcp::ai.koog.agents.mcp.McpTool)                                                                          | Serves as a bridge between the Koog tool interface and the MCP SDK.                  |                                                                              |
 | [`McpToolDescriptorParser`](api:agents-mcp::ai.koog.agents.mcp.McpToolDescriptorParser)                                        | Parses MCP tool definitions into the Koog tool descriptor format.                                          |
-| [`McpToolRegistryProvider`](api:agents-mcp::ai.koog.agents.mcp.McpToolRegistryProvider) | Creates MCP tool registries that connect to MCP servers through various transport mechanisms (stdio, SSE). |
+| [`McpToolRegistryProvider`](api:agents-mcp::ai.koog.agents.mcp.McpToolRegistryProvider) | Creates MCP tool registries that connect to MCP servers through various transport mechanisms (stdio, Streamable HTTP, SSE). |
 
 ## Getting started
 
@@ -56,7 +57,7 @@ To use MCP with Koog, you need to set up a connection:
 1. Start an MCP server (either as a process, Docker container, or web service).
 2. Create a transport mechanism to communicate with the server. 
 
-MCP servers support the stdio and SSE transport mechanisms to communicate with the agent, so you can connect using one of them.
+MCP servers support stdio, Streamable HTTP, and SSE transport mechanisms to communicate with the agent, so you can connect using any of them.
 
 #### Connect with stdio
 
@@ -87,6 +88,31 @@ import ai.koog.agents.mcp.McpToolRegistryProvider
 val transport = McpToolRegistryProvider.defaultSseTransport("http://localhost:8931")
 ```
 <!--- KNIT example-model-context-protocol-02.kt -->
+
+#### Connect with Streamable HTTP
+
+This protocol is the recommended transport when an MCP server runs as a remote HTTP service. Pass a URL (and an optional custom Ktor `HttpClient` if the endpoint requires headers such as `User-Agent`) to `McpToolRegistryProvider.streamableHttp`:
+
+```kotlin
+import ai.koog.agents.mcp.McpToolRegistryProvider
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.DefaultRequest
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.request.header
+
+val httpClient = HttpClient {
+    install(SSE)
+    install(DefaultRequest) {
+        header("User-Agent", "koog-mcp-client/1.0")
+    }
+}
+
+// Example: public zero-auth Streamable HTTP server (Health Vietnam, 12 read-only tools)
+val toolRegistry = McpToolRegistryProvider.streamableHttp {
+    url = "https://healthvietnam.com/mcp"
+    this.httpClient = httpClient
+}
+```
 
 ### 2. Create a tool registry
 
