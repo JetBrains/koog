@@ -195,6 +195,12 @@ public class DeepSeekLLMClient @JvmOverloads constructor(
 
         response.collect { chunk ->
             chunk.choices.firstOrNull()?.let { choice ->
+                // A chunk can carry the last reasoning token together with the first content or tool call token,
+                // so reasoning goes first to keep the order the model produced them in.
+                choice.delta.reasoningContent
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { emitReasoningDelta(text = it, index = choice.index) }
+
                 choice.delta.content?.let { emitTextDelta(it) }
 
                 choice.delta.toolCalls?.forEach { toolCall ->
@@ -204,10 +210,6 @@ public class DeepSeekLLMClient @JvmOverloads constructor(
                     val index = toolCall.index
                     emitToolCallDelta(id, name, arguments, index)
                 }
-
-                choice.delta.reasoningContent
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { emitReasoningDelta(text = it, index = choice.index) }
 
                 choice.finishReason?.let { finishReason = it }
             }

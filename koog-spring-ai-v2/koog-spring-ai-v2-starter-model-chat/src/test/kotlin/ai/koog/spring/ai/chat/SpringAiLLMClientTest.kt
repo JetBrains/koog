@@ -45,6 +45,14 @@ class SpringAiLLMClientTest {
 
     private fun requestMeta() = RequestMetaInfo.create(KoogClock.System)
 
+    private fun chunk(text: String, reasoning: String): ChatResponse {
+        val message = AssistantMessage.builder()
+            .content(text)
+            .properties(mapOf("reasoningContent" to reasoning))
+            .build()
+        return ChatResponse(listOf(Generation(message)))
+    }
+
     // ---- llmProvider ----
 
     @Test
@@ -338,6 +346,34 @@ class SpringAiLLMClientTest {
         val textFrames = frames.filterIsInstance<StreamFrame.TextDelta>()
         assertEquals(1, textFrames.size)
         assertEquals("Hi", textFrames[0].text)
+    }
+
+    @Test
+    fun `executeStreaming emits reasoning before text from the same chunk`() = runBlocking {
+        // A provider can send the switch from reasoning to answering as one chunk carrying both.
+        val client = SpringAiLLMClient.builder().chatModel(object : ChatModel {
+            override fun call(prompt: SpringPrompt) = throw UnsupportedOperationException()
+            override fun stream(prompt: SpringPrompt) = Flux.just(
+                chunk(text = "", reasoning = "Let me think"),
+                chunk(text = "I", reasoning = "."),
+                ChatResponse(listOf(Generation(AssistantMessage(" know."))))
+            )
+        }).build()
+        val prompt = createPrompt(Message.User("Hello", requestMeta()))
+        val frames = client.executeStreaming(prompt, testModel, emptyList()).toList()
+
+        assertEquals(
+            listOf(
+                "ReasoningDelta",
+                "ReasoningDelta",
+                "ReasoningComplete",
+                "TextDelta",
+                "TextDelta",
+                "TextComplete",
+                "End",
+            ),
+            frames.map { it::class.simpleName },
+        )
     }
 
     // ---- moderate ----
