@@ -149,6 +149,7 @@ public open class MistralAILLMClient @JvmOverloads constructor(
             parallelToolCalls = mistralAIParams.parallelToolCalls,
             promptMode = mistralAIParams.promptMode,
             safePrompt = mistralAIParams.safePrompt,
+            additionalProperties = mistralAIParams.additionalProperties,
         )
 
         return json.encodeToString(MistralAIChatCompletionRequestSerializer, request)

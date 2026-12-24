@@ -115,6 +115,7 @@ public class DashscopeLLMClient @JvmOverloads constructor(
             enableSearch = dashscopeParams.enableSearch,
             parallelToolCalls = dashscopeParams.parallelToolCalls,
             enableThinking = dashscopeParams.enableThinking,
+            additionalProperties = dashscopeParams.additionalProperties,
         )
 
         return json.encodeToString(DashscopeChatCompletionRequestSerializer, request)

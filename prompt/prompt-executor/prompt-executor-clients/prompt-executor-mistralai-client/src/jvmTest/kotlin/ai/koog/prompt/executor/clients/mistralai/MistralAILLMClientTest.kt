@@ -16,8 +16,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
@@ -216,6 +218,37 @@ class MistralAILLMClientTest {
         assertEquals(1, responses.parts.size)
         val textPart = assertIs<MessagePart.Text>(responses.parts.first())
         assertEquals(content, textPart.text)
+    }
+
+    @Test
+    fun testAdditionalPropertiesAreSentInRequest() = runTest {
+        var capturedBody: String? = null
+        val engine = MockEngine.Companion { req ->
+            val content = req.body as TextContent
+            capturedBody = content.text
+
+            respond(
+                content = body,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val http = HttpClient(engine) {}
+        val client = MistralAILLMClient(httpClientFactory = KtorKoogHttpClient.Factory(http), apiKey = key, clock = FixedClock)
+
+        val prompt = Prompt.build(
+            id = "p-additional",
+            clock = FixedClock,
+            params = MistralAIParams(additionalProperties = mapOf("custom_flag" to JsonPrimitive(true)))
+        ) {
+            user("Hello")
+        }
+
+        client.execute(prompt, MistralAIModels.Chat.MistralMedium31)
+
+        assertNotNull(capturedBody, "Captured body should not be null")
+        val json = Json.parseToJsonElement(capturedBody).jsonObject
+        assertEquals(JsonPrimitive(true), json["custom_flag"], "custom_flag should be a top level field")
     }
 
     @Test
