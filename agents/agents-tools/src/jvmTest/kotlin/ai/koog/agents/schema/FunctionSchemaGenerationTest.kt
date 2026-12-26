@@ -285,6 +285,8 @@ class FunctionSchemaGenerationTest {
                     description = "Sample parameter",
                     type = ToolParameterType.String,
                 ),
+            ),
+            optionalParameters = listOf(
                 ToolParameterDescriptor(
                     name = "b",
                     description = "Another sample parameter",
