@@ -110,9 +110,9 @@ You can extend the previous strategy to make multiple sequential LLM calls:
         // The first LLM call produces an initial draft based on the user input
         val draft = requestLLM("Draft: $input").text()
         // The second LLM call improves the initial draft
-        val improved = requestLLM("Improve and clarify.").text()
+        val improved = requestLLM("Improve and clarify this draft:\n$draft").text()
         // The final LLM call formats the improved text and returns the result
-        requestLLM("Format the result as bold.").text()
+        requestLLM("Format this result as bold:\n$improved").text()
     }
     ```
     <!--- KNIT example-functional-agent-02.kt -->
@@ -139,14 +139,14 @@ You can extend the previous strategy to make multiple sequential LLM calls:
             }
 
             // The second LLM call improves the initial draft
-            Message.Response improvedResponse = context.requestLLM("Improve and clarify.");
+            Message.Response improvedResponse = context.requestLLM("Improve and clarify this draft:\n" + draft);
             String improved = "";
             if (improvedResponse instanceof Message.Assistant) {
                 improved = ((Message.Assistant) improvedResponse).getContent();
             }
 
             // The final LLM call formats the improved text and returns the result
-            Message.Response finalResponse = context.requestLLM("Format the result as bold.");
+            Message.Response finalResponse = context.requestLLM("Format this result as bold:\n" + improved);
             if (finalResponse instanceof Message.Assistant) {
                 return ((Message.Assistant) finalResponse).getContent();
             }

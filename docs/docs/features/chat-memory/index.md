@@ -1,6 +1,6 @@
 # Chat memory
 
-The `ChatMemory` feature enagles AI agents to store conversation history and retrieve it across multiple runs.
+The `ChatMemory` feature enables AI agents to store conversation history and retrieve it across multiple runs.
 When installed, the agent automatically loads previous messages at the start of each run and
 stores the updated conversation when the run completes, enabling natural multi-turn chat.
 
